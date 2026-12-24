@@ -299,6 +299,18 @@ export async function flushSetting(key: SettingKey): Promise<boolean> {
   return persist(key, ensureRef(key, spec).value)
 }
 
+/** 立即更新并写入某个设置的指定值（跳过防抖，等待写入完成） */
+export async function setSettingValue<K extends SettingKey>(
+  key: K,
+  value: SettingValue<K>,
+): Promise<boolean> {
+  cancelPending(key)
+  const spec = specFor(key)
+  const next = decode(spec, value)
+  ensureRef(key, spec).value = next
+  return persist(key, next)
+}
+
 /** 将单个设置恢复为默认值：立即更新内存并写回后端 */
 export async function resetSetting(key: SettingKey): Promise<boolean> {
   const spec = specFor(key)

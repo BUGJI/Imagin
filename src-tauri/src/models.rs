@@ -67,6 +67,8 @@ pub struct ImageItem {
     pub ext: String,
     pub size: u64,
     pub mtime: i64,
+    /// 修改时间在毫秒内的纳秒余数，与 mtime、size 一起构成原图缓存版本。
+    pub mtime_rem_ns: u32,
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub has_thumb: bool,

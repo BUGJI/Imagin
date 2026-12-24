@@ -4,8 +4,9 @@ mod db;
 pub mod models;
 mod protocol;
 mod state;
+mod tray;
 
-use tauri::Manager;
+use tauri::{Manager, WindowEvent};
 
 pub fn run() {
     tauri::Builder::default()
@@ -22,7 +23,13 @@ pub fn run() {
             let app_state =
                 state::AppState::new(app_db).map_err(|e| std::io::Error::other(e.to_string()))?;
             app.manage(app_state);
+            tray::setup_tray(app)?;
             Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                tray::handle_close_requested(window, api);
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
@@ -53,6 +60,7 @@ pub fn run() {
             commands::start_cache_job,
             commands::cancel_cache_job,
             commands::get_job_status,
+            tray::resolve_close_request,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Imagin");

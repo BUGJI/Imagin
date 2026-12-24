@@ -7,9 +7,10 @@ import {
   ZOOM_MAX_MAX,
   ZOOM_MAX_MIN,
   ZOOM_MIN,
+  type SettingKey,
   type SettingValue,
 } from '../types/settings'
-import { flushSetting, useSetting } from './settings'
+import { flushSetting, resetSetting, useSetting } from './settings'
 
 export {
   COLUMN_BASE_WIDTH,
@@ -41,6 +42,9 @@ export const favoriteButtonMode = useSetting('cardFavMode')
 export const animationsEnabled = useSetting('animationsEnabled')
 export const disableBlur = useSetting('disableBlur')
 export const nativeTitlebar = useSetting('nativeTitlebar')
+/** 关闭主窗口时的行为：询问 / 直接关闭 / 最小化到托盘 */
+export type CloseBehavior = SettingValue<'closeBehavior'>
+export const closeBehavior = useSetting('closeBehavior')
 export const sidebarCollapsed = useSetting('sidebarCollapsed')
 export const favoritesEnabled = useSetting('favoritesEnabled')
 export const tagsEnabled = useSetting('tagsEnabled')
@@ -60,6 +64,21 @@ export const imageTallCap = useSetting('imageTallCap')
 export const thumbFilter = useSetting('thumbFilter')
 export const thumbSkipMaxBytes = useSetting('thumbSkipMaxBytes')
 export const scanExcludeHidden = useSetting('scanExcludeHidden')
+
+/** 开发者选项页内的可调策略（关闭开发者选项时全部恢复默认值） */
+export const DEV_OPTION_KEYS = [
+  'imageBufferLazy',
+  'imagePreload',
+  'imageTallCap',
+  'thumbFilter',
+  'thumbSkipMaxBytes',
+] as const satisfies readonly SettingKey[]
+
+// 关闭开发者选项时把内部策略恢复默认，避免高级参数在关闭后残留
+watch(devOptions, (enabled) => {
+  if (enabled) return
+  void Promise.all(DEV_OPTION_KEYS.map((key) => resetSetting(key)))
+})
 
 function roundZoom(value: number): number {
   return Math.round(value * 10) / 10

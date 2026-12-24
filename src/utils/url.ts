@@ -13,7 +13,7 @@ export function imageUrl(
   rootId: number,
   rel: string,
   kind: 'thumb' | 'orig',
-  version: number,
+  version: number | string,
 ): string {
   const encoded = rel.split('/').map(encodeURIComponent).join('/')
   return `${protocolBase}/${rootId}/${kind}/${encoded}?v=${version}`

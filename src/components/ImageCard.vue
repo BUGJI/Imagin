@@ -8,6 +8,7 @@ import { isFavorite } from '../stores/favorites'
 import { copyImageFile, copyImagePath } from '../stores/imageActions'
 import { job } from '../stores/job'
 import { favoriteButtonMode } from '../stores/preferences'
+import { origImageVersion } from '../utils/imageKey'
 import { imageUrl } from '../utils/url'
 
 const props = withDefaults(
@@ -51,8 +52,9 @@ watch(previewSuppressed, (suppressed) => {
 
 const src = computed(() => {
   if (mode.value === 'failed') return ''
-  // 缩略图使用版本号，重建后 URL 变化以绕过 WebView 缓存；原图使用文件 mtime
-  const version = mode.value === 'thumb' ? props.item.thumbVersion : props.item.mtime
+  // 缩略图使用重建版本号；原图使用 mtime(含毫秒内余数) + size，内容变化后切换 URL
+  const version =
+    mode.value === 'thumb' ? props.item.thumbVersion : origImageVersion(props.item)
   return imageUrl(props.rootId, props.item.rel, mode.value, version)
 })
 const usingOrig = computed(() => mode.value === 'orig')

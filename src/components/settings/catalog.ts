@@ -110,6 +110,23 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     keywords: ['标题栏', '窗口', '系统标题栏', '原生', '边框'],
   },
   {
+    key: 'closeBehavior',
+    section: 'interface',
+    label: '关闭主窗口时',
+    desc: '询问 / 直接关闭 / 最小化到托盘',
+    keywords: [
+      '关闭',
+      '退出',
+      '托盘',
+      '系统托盘',
+      '最小化',
+      '常驻',
+      '后台',
+      '询问',
+      '窗口',
+    ],
+  },
+  {
     key: 'sidebarCollapsed',
     section: 'interface',
     label: '折叠侧栏',

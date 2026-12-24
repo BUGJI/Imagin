@@ -130,6 +130,13 @@ export function setSettings(settings: Record<string, string>): Promise<void> {
   return invoke<void>('set_settings', { settings })
 }
 
+export type CloseRequestAction = 'minimizeToTray' | 'close'
+
+/** 响应“询问”关闭模式下的用户选择：隐藏到托盘或退出软件 */
+export function resolveCloseRequest(action: CloseRequestAction): Promise<void> {
+  return invoke<void>('resolve_close_request', { action })
+}
+
 export function startCacheJob(rootId: number, mode: CacheJobMode): Promise<void> {
   return invoke<void>('start_cache_job', { rootId, mode })
 }
@@ -163,4 +170,9 @@ export async function onJobDone(cb: (payload: JobDone) => void): Promise<Unliste
 
 export async function onLibraryChanged(cb: (payload: LibraryChanged) => void): Promise<Unlisten> {
   return listen<LibraryChanged>('library-changed', (event) => cb(event.payload))
+}
+
+/** 后端在“询问”关闭模式下拦截关闭请求后触发 */
+export async function onCloseRequested(cb: () => void): Promise<Unlisten> {
+  return listen('close-requested', () => cb())
 }

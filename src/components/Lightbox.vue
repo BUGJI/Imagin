@@ -31,7 +31,7 @@ import {
   tagsEnabled,
   wheelAction,
 } from '../stores/preferences'
-import { imageKey } from '../utils/imageKey'
+import { imageKey, origImageVersion } from '../utils/imageKey'
 import { imageUrl } from '../utils/url'
 import { createWheelNavigator } from '../utils/wheelNav'
 import LightboxInfoPanel from './lightbox/LightboxInfoPanel.vue'
@@ -106,7 +106,9 @@ const fav = computed(() =>
 )
 
 const origSrc = computed(() =>
-  current.value ? imageUrl(itemRootId.value, current.value.rel, 'orig', current.value.mtime) : '',
+  current.value
+    ? imageUrl(itemRootId.value, current.value.rel, 'orig', origImageVersion(current.value))
+    : '',
 )
 const thumbSrc = computed(() =>
   current.value
@@ -384,7 +386,15 @@ watch(loading, (isLoading) => {
 }, { immediate: true })
 
 watch(
-  () => [props.index, current.value?.rel, current.value?.rootId, current.value?.mtime] as const,
+  () =>
+    [
+      props.index,
+      current.value?.rel,
+      current.value?.rootId,
+      current.value?.mtime,
+      current.value?.mtimeRemNs,
+      current.value?.size,
+    ] as const,
   () => {
     copied.value = ''
     window.clearTimeout(copiedTimer)

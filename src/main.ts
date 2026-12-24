@@ -11,7 +11,7 @@ import App from './App.vue'
 import { applyAnimationPreference, applyBlurPreference } from './stores/preferences'
 import { initSettings } from './stores/settings'
 import { applyTheme } from './stores/theme'
-import { applyTitlebarPreference } from './stores/window'
+import { applyTitlebarPreference, initCloseBehavior } from './stores/window'
 import './styles/main.css'
 
 async function bootstrap(): Promise<void> {
@@ -25,6 +25,7 @@ async function bootstrap(): Promise<void> {
   applyAnimationPreference()
   applyBlurPreference()
   await applyTitlebarPreference()
+  await initCloseBehavior()
   createApp(App).use(ElementPlus, { locale: zhCn }).mount('#app')
 }
 

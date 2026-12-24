@@ -74,6 +74,12 @@ export const SETTINGS = {
   disableBlur: { type: 'bool', default: false },
   // false = 隐藏系统标题栏，由应用自绘；true = 使用系统原生标题栏
   nativeTitlebar: { type: 'bool', default: false },
+  // 关闭主窗口时的行为：ask = 每次询问；close = 直接退出；minimizeToTray = 隐藏到系统托盘继续运行
+  closeBehavior: {
+    type: 'enum',
+    default: 'ask',
+    values: ['ask', 'close', 'minimizeToTray'],
+  },
   sidebarCollapsed: { type: 'bool', default: false },
 
   // ---------- 文件夹（侧栏根目录） ----------

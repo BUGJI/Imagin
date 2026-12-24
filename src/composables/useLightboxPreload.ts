@@ -1,5 +1,5 @@
 import type { ImageItem } from '../api/types'
-import { imageVersionKey } from '../utils/imageKey'
+import { imageVersionKey, origImageVersion } from '../utils/imageKey'
 import { imageUrl } from '../utils/url'
 
 // 预载前后各 2 张原图，保留当前附近已发起的请求，避免快速滚动时反复取消
@@ -70,7 +70,12 @@ export function useLightboxPreload(
       } catch {
         // ignore
       }
-      img.src = imageUrl(item.rootId ?? fallbackRootId(), item.rel, 'orig', item.mtime)
+      img.src = imageUrl(
+        item.rootId ?? fallbackRootId(),
+        item.rel,
+        'orig',
+        origImageVersion(item),
+      )
       preloads.set(key, img)
     }
   }

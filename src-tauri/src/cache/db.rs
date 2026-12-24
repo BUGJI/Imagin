@@ -36,19 +36,21 @@ pub const THUMB_STATE_PROCESSING: &str = "processing";
 const THUMB_AVAILABLE_SQL: &str =
     "thumb_state = 'ok' AND thumb_cache_state IN ('valid', 'unknown')";
 
-/// 旧缓存库可能尚未添加 thumb_cache_state 列（只读打开时无法迁移），
-/// 此时退回仅按 thumb_state 判断，保持升级前行为。
-fn thumb_available_sql(conn: &Connection) -> String {
-    let has_cache_state = conn
-        .prepare("PRAGMA table_info(files)")
+fn table_has_column(conn: &Connection, column: &str) -> bool {
+    conn.prepare("PRAGMA table_info(files)")
         .and_then(|mut stmt| {
             let names = stmt
                 .query_map([], |r| r.get::<_, String>(1))?
                 .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(names.iter().any(|name| name == "thumb_cache_state"))
+            Ok(names.iter().any(|name| name == column))
         })
-        .unwrap_or(false);
-    if has_cache_state {
+        .unwrap_or(false)
+}
+
+/// 旧缓存库可能尚未添加 thumb_cache_state 列（只读打开时无法迁移），
+/// 此时退回仅按 thumb_state 判断，保持升级前行为。
+fn thumb_available_sql(conn: &Connection) -> String {
+    if table_has_column(conn, "thumb_cache_state") {
         THUMB_AVAILABLE_SQL.to_string()
     } else {
         "thumb_state = 'ok'".to_string()
@@ -57,10 +59,17 @@ fn thumb_available_sql(conn: &Connection) -> String {
 
 fn image_columns(conn: &Connection) -> String {
     let available = thumb_available_sql(conn);
+    // 旧库在迁移前可能缺少 mtime_ns 列，缺失时按 0 返回（版本退化为毫秒精度）。
+    let mtime_ns = if table_has_column(conn, "mtime_ns") {
+        "mtime_ns"
+    } else {
+        "0"
+    };
     format!(
         "rel, name, ext, size, mtime, width, height,
          ({available}),
-         CASE WHEN {available} THEN updated_at ELSE 0 END"
+         CASE WHEN {available} THEN updated_at ELSE 0 END,
+         {mtime_ns}"
     )
 }
 
@@ -217,6 +226,7 @@ pub fn list_images(root: &Path, root_id: i64, folder: &str) -> Result<Vec<ImageI
 }
 
 fn map_image(r: &rusqlite::Row<'_>, root_id: i64) -> rusqlite::Result<ImageItem> {
+    let mtime_ns: i64 = r.get(9)?;
     Ok(ImageItem {
         root_id,
         rel: r.get(0)?,
@@ -224,6 +234,7 @@ fn map_image(r: &rusqlite::Row<'_>, root_id: i64) -> rusqlite::Result<ImageItem>
         ext: r.get(2)?,
         size: r.get::<_, i64>(3)?.max(0) as u64,
         mtime: r.get(4)?,
+        mtime_rem_ns: mtime_ns.rem_euclid(1_000_000) as u32,
         width: r.get(5)?,
         height: r.get(6)?,
         has_thumb: r.get::<_, i64>(7)? != 0,
@@ -447,6 +458,27 @@ mod tests {
     }
 
     #[test]
+    fn exposes_sub_millisecond_mtime_remainder_for_orig_cache_version() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        {
+            let conn = open_job_conn(root).unwrap();
+            conn.execute(
+                "INSERT INTO files (rel, name, ext, size, mtime, mtime_ns, thumb_state, updated_at)
+                 VALUES ('a.png', 'a.png', 'png', 42, 1000, 1000000456789, 'ok', 5)",
+                [],
+            )
+            .unwrap();
+        }
+
+        let items = list_images(root, 1, "").unwrap();
+        assert_eq!(items.len(), 1);
+        assert_eq!(items[0].mtime, 1000);
+        assert_eq!(items[0].mtime_rem_ns, 456_789);
+        assert_eq!(items[0].size, 42);
+    }
+
+    #[test]
     fn migrates_legacy_schema_and_tracks_thumb_cache_validity_separately() {
         let dir = tempdir().unwrap();
         let root = dir.path();
@@ -480,13 +512,9 @@ mod tests {
         // 旧库在尚未迁移前通过只读连接查询也不能报错，并按旧规则显示可用缩略图
         let legacy_items = list_images(root, 1, "").unwrap();
         assert_eq!(legacy_items.len(), 2);
-        assert!(
-            legacy_items
-                .iter()
-                .find(|i| i.rel == "legacy.png")
-                .unwrap()
-                .has_thumb
-        );
+        let legacy_item = legacy_items.iter().find(|i| i.rel == "legacy.png").unwrap();
+        assert!(legacy_item.has_thumb);
+        assert_eq!(legacy_item.mtime_rem_ns, 0);
         assert_eq!(root_stats(root), (2, 1));
 
         let conn = open_job_conn(root).unwrap();

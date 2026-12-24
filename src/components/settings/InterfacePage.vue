@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import {
   animationsEnabled,
+  closeBehavior,
   disableBlur,
   nativeTitlebar,
   sidebarCollapsed,
@@ -18,6 +19,7 @@ import SettingRow from './SettingRow.vue'
         'animationsEnabled',
         'disableBlur',
         'nativeTitlebar',
+        'closeBehavior',
         'sidebarCollapsed',
       ]"
     />
@@ -38,6 +40,20 @@ import SettingRow from './SettingRow.vue'
       </SettingRow>
       <SettingRow label="折叠侧栏" setting-key="sidebarCollapsed">
         <el-switch v-model="sidebarCollapsed" aria-label="折叠侧栏" />
+      </SettingRow>
+    </SettingCard>
+
+    <SettingCard title="窗口与托盘">
+      <SettingRow
+        label="关闭主窗口时"
+        desc="询问：每次关闭时确认；直接关闭：退出软件；最小化到托盘：隐藏窗口并继续在后台运行"
+        setting-key="closeBehavior"
+      >
+        <el-radio-group v-model="closeBehavior" aria-label="关闭主窗口时">
+          <el-radio-button value="ask">询问</el-radio-button>
+          <el-radio-button value="close">直接关闭</el-radio-button>
+          <el-radio-button value="minimizeToTray">最小化到托盘</el-radio-button>
+        </el-radio-group>
       </SettingRow>
     </SettingCard>
   </div>

@@ -22,6 +22,8 @@ export interface ImageItem {
   ext: string
   size: number
   mtime: number
+  /** 修改时间在毫秒内的纳秒余数，与 mtime、size 一起构成原图缓存版本 */
+  mtimeRemNs: number
   width: number | null
   height: number | null
   hasThumb: boolean

@@ -24,6 +24,9 @@ const MAX_IN_FLIGHT_ORIG_RESPONSES: usize = 6;
 const MAX_IN_FLIGHT_ORIG_RESPONSE_BYTES: u64 = 512 * 1024 * 1024;
 /// 等待响应预算的最长时间，超时返回 503。
 const RESPONSE_BUDGET_TIMEOUT: Duration = Duration::from_secs(30);
+/// 缩略图版本为 updated_at；原图版本为 mtime（含毫秒内余数）+ size。
+/// 版本变化时 URL 随之变化，同一 URL 的内容永不改变，可长期不可变缓存。
+const IMMUTABLE_CACHE_CONTROL: &str = "public, max-age=31536000, immutable";
 
 struct BudgetState {
     in_flight: usize,
@@ -110,7 +113,7 @@ static ORIG_RESPONSE_BUDGET: ResponseBudget = ResponseBudget::new(
 );
 
 /// 自定义协议 `imagin://` 的异步入口（Windows/Android 下实际为 `http://imagin.localhost/`）。
-/// URL 形式：`/<rootId>/<thumb|orig>/<percent-encoded rel path>?v=<mtime>`
+/// URL 形式：`/<rootId>/<thumb|orig>/<percent-encoded rel path>?v=<version>`
 pub fn handle(
     ctx: UriSchemeContext<'_, Wry>,
     request: Request<Vec<u8>>,
@@ -159,11 +162,13 @@ async fn serve(
         root.join(rel_to_os_path(&rel))
     };
 
+    // 原图 URL 带 mtime+size 版本：扫描更新索引后版本变化，WebView 可直接复用缓存，
+    // 不再像 no-cache 那样在预载/回访时反复发起 304 校验；仍保留 ETag/If-None-Match 兼容。
     let (mime, cache_control) = if is_thumb {
-        ("image/webp", "public, max-age=31536000, immutable")
+        ("image/webp", IMMUTABLE_CACHE_CONTROL)
     } else {
         match mime_for(&rel) {
-            Some(mime) => (mime, "no-cache"),
+            Some(mime) => (mime, IMMUTABLE_CACHE_CONTROL),
             None => return (text_response(StatusCode::FORBIDDEN, "forbidden"), None),
         }
     };

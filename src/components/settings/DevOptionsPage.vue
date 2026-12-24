@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 
 import {
+  DEV_OPTION_KEYS,
   devOptions,
   imageBufferLazy,
   imagePreload,
@@ -17,13 +18,7 @@ import SettingSlider from './SettingSlider.vue'
 
 const disabled = computed(() => !devOptions.value)
 
-const resetKeys: SettingKey[] = [
-  'imageBufferLazy',
-  'imagePreload',
-  'imageTallCap',
-  'thumbFilter',
-  'thumbSkipMaxBytes',
-]
+const resetKeys: SettingKey[] = [...DEV_OPTION_KEYS]
 
 const FILTER_OPTIONS = [
   { value: 'triangle', label: '三角（最快）' },

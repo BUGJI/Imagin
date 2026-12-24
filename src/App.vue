@@ -14,6 +14,7 @@ import {
 
 import type { RootInfo } from './api/types'
 import type { SettingsSection } from './types/settings'
+import CloseConfirmDialog from './components/CloseConfirmDialog.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import ImageGrid from './components/ImageGrid.vue'
 import JobOverlay from './components/JobOverlay.vue'
@@ -40,7 +41,13 @@ import { sidebarCollapsed } from './stores/preferences'
 import { rootManagerOpen } from './stores/rootManager'
 import { rootDisplayName, touchRecentRoot } from './stores/rootPrefs'
 import { errorText, toast } from './stores/toast'
-import { customTitlebarVisible } from './stores/window'
+import {
+  cancelClosePrompt,
+  closePromptBusy,
+  closePromptOpen,
+  customTitlebarVisible,
+  resolveClosePrompt,
+} from './stores/window'
 
 const booting = ref(true)
 const bootError = ref('')
@@ -207,6 +214,14 @@ function startActiveScan(): void {
   const root = activeRoot.value
   if (root && !job.running) enqueue(root.id, 'update')
 }
+
+function onClosePromptMinimize(remember: boolean): void {
+  void resolveClosePrompt('minimizeToTray', remember)
+}
+
+function onClosePromptClose(remember: boolean): void {
+  void resolveClosePrompt('close', remember)
+}
 </script>
 
 <template>
@@ -359,6 +374,14 @@ function startActiveScan(): void {
       :section="settingsSection"
       @close="settingsOpen = false"
       @rebuild="onRebuildFromSettings"
+    />
+
+    <CloseConfirmDialog
+      v-if="closePromptOpen"
+      :busy="closePromptBusy"
+      @minimize="onClosePromptMinimize"
+      @close="onClosePromptClose"
+      @cancel="cancelClosePrompt"
     />
 
     <ConfirmDialog

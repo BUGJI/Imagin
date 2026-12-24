@@ -148,3 +148,20 @@ test('支持页面名、多词组合与空查询', () => {
   assert.ok(appearance.includes('theme'))
   assert.ok(appearance.includes('interface'))
 })
+
+test('关闭行为设置包含三档选项并可被托盘等关键词搜索到', () => {
+  assert.deepEqual(SETTINGS.closeBehavior.values, ['ask', 'close', 'minimizeToTray'])
+  assert.equal(SETTINGS.closeBehavior.default, 'ask')
+
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'closeBehavior')
+  assert.equal(entry?.section, 'interface')
+  assert.equal(entry?.label, '关闭主窗口时')
+
+  const tray = searchSettings('托盘')
+  assert.equal(tray[0]?.entry.key, 'closeBehavior')
+  assert.equal(tray[0]?.pageLabel, '界面')
+  assert.equal(tray[0]?.groupLabel, '外观')
+
+  const resident = searchSettings('常驻').map((result) => result.entry.key)
+  assert.ok(resident.includes('closeBehavior'))
+})
