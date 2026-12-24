@@ -6,7 +6,7 @@ use tauri::{AppHandle, State};
 use crate::cache::db as cache_db;
 use crate::cache::db::rel_to_os_path;
 use crate::db::now_ms;
-use crate::models::{AppInfo, CacheSettings, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo};
+use crate::models::{AppInfo, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo};
 use crate::state::AppState;
 
 fn err_str(err: impl std::fmt::Display) -> String {
@@ -111,15 +111,48 @@ pub fn open_root(state: State<'_, AppState>, root_id: i64) -> Result<(), String>
     open_directory(&root)
 }
 
+#[cfg(target_os = "windows")]
+fn explorer_quoted_arg(path: &Path) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from("\"");
+    arg.push(path.as_os_str());
+    arg.push("\"");
+    arg
+}
+
+#[cfg(target_os = "windows")]
+fn explorer_open_command(path: &Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    let mut command = Command::new("explorer");
+    // explorer 使用自己的命令行解析规则，必须原样传入带引号的参数，
+    // 不能交给 std 再转义引号。
+    command.raw_arg(explorer_quoted_arg(path));
+    command.creation_flags(0x0800_0000);
+    command
+}
+
+#[cfg(target_os = "windows")]
+fn explorer_reveal_arg(path: &Path) -> std::ffi::OsString {
+    let mut arg = std::ffi::OsString::from("/select,\"");
+    arg.push(path.as_os_str());
+    arg.push("\"");
+    arg
+}
+
+#[cfg(target_os = "windows")]
+fn explorer_reveal_command(path: &Path) -> std::process::Command {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    let mut command = Command::new("explorer");
+    command.raw_arg(explorer_reveal_arg(path));
+    command.creation_flags(0x0800_0000);
+    command
+}
+
 fn open_directory(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
-        let arg = format!("\"{}\"", path.display());
-        Command::new("explorer")
-            .arg(arg)
-            .creation_flags(0x0800_0000)
+        explorer_open_command(path)
             .spawn()
             .map_err(|e| format!("无法打开资源管理器: {e}"))?;
         Ok(())
@@ -242,12 +275,7 @@ fn resolve_image_path(state: &AppState, root_id: i64, rel: &str) -> Result<PathB
 fn reveal_path(path: &Path) -> Result<(), String> {
     #[cfg(target_os = "windows")]
     {
-        use std::os::windows::process::CommandExt;
-        use std::process::Command;
-        let arg = format!("/select,\"{}\"", path.display());
-        Command::new("explorer")
-            .arg(arg)
-            .creation_flags(0x0800_0000)
+        explorer_reveal_command(path)
             .spawn()
             .map_err(|e| format!("无法打开资源管理器: {e}"))?;
         Ok(())
@@ -331,6 +359,27 @@ fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
 pub fn reveal_image(state: State<'_, AppState>, root_id: i64, rel: String) -> Result<(), String> {
     let path = resolve_image_path(&state, root_id, &rel)?;
     reveal_path(&path)
+}
+
+/// 把图片像素内容（RGBA）写入系统剪贴板，可直接粘贴到聊天、文档等应用。
+#[tauri::command(async)]
+pub fn copy_image_content(
+    state: State<'_, AppState>,
+    root_id: i64,
+    rel: String,
+) -> Result<(), String> {
+    let path = resolve_image_path(&state, root_id, &rel)?;
+    let (width, height, bytes) =
+        crate::cache::thumb::decode_full_image_rgba(&path, &state.copy_budget)?;
+    let mut clipboard =
+        arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
+    clipboard
+        .set_image(arboard::ImageData {
+            width: width as usize,
+            height: height as usize,
+            bytes: std::borrow::Cow::Owned(bytes),
+        })
+        .map_err(|e| format!("复制图片内容到剪贴板失败: {e}"))
 }
 
 #[tauri::command]
@@ -496,20 +545,6 @@ pub fn set_settings(
 }
 
 #[tauri::command]
-pub fn get_cache_settings(state: State<'_, AppState>) -> Result<CacheSettings, String> {
-    state.cache_settings().map_err(err_str)
-}
-
-#[tauri::command]
-pub fn set_cache_settings(
-    state: State<'_, AppState>,
-    settings: CacheSettings,
-) -> Result<(), String> {
-    settings.validate()?;
-    state.db.set_cache_settings(&settings).map_err(err_str)
-}
-
-#[tauri::command]
 pub fn start_cache_job(
     app: AppHandle,
     state: State<'_, AppState>,
@@ -531,4 +566,41 @@ pub fn cancel_cache_job(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub fn get_job_status(state: State<'_, AppState>) -> Option<RunningJob> {
     state.jobs.status()
+}
+
+#[cfg(all(test, target_os = "windows"))]
+mod tests {
+    use super::*;
+    use std::ffi::OsString;
+
+    #[test]
+    fn reveal_arg_keeps_select_switch_and_raw_quotes() {
+        let path = Path::new(r"C:\Users\测试 用户\Pictures\图 1.png");
+        assert_eq!(
+            explorer_reveal_arg(path),
+            OsString::from(r#"/select,"C:\Users\测试 用户\Pictures\图 1.png""#)
+        );
+    }
+
+    #[test]
+    fn reveal_command_passes_select_arg_without_escaping() {
+        let path = Path::new(r"C:\Users\测试 用户\Pictures\图 1.png");
+        let command = explorer_reveal_command(path);
+        // Debug 在 Windows 上展示实际传给 CreateProcess 的命令行：
+        // 引号必须原样保留，不能被 std 转义成 \"。
+        assert_eq!(
+            format!("{command:?}"),
+            r#""explorer" /select,"C:\Users\测试 用户\Pictures\图 1.png""#
+        );
+    }
+
+    #[test]
+    fn open_command_quotes_directory_without_escaping() {
+        let path = Path::new(r"C:\Users\测试 用户\Pictures");
+        let command = explorer_open_command(path);
+        assert_eq!(
+            format!("{command:?}"),
+            r#""explorer" "C:\Users\测试 用户\Pictures""#
+        );
+    }
 }

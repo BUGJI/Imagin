@@ -18,7 +18,7 @@ import SettingRow from './SettingRow.vue'
     />
 
     <SettingCard title="灯箱交互">
-      <SettingRow label="滚轮行为">
+      <SettingRow label="滚轮行为" setting-key="lightboxWheelAction">
         <el-radio-group v-model="wheelAction" aria-label="灯箱滚轮行为">
           <el-radio-button value="zoom">缩放图片</el-radio-button>
           <el-radio-button value="navigate">切换图片</el-radio-button>
@@ -27,7 +27,7 @@ import SettingRow from './SettingRow.vue'
     </SettingCard>
 
     <SettingCard title="灯箱缩放">
-      <SettingRow label="最小缩放倍数" desc="1 = 恰好适配窗口">
+      <SettingRow label="最小缩放倍数" desc="1 = 恰好适配窗口" setting-key="lightboxZoomMin">
         <el-input-number
           v-model="lightboxZoomMin"
           :min="0.1"
@@ -39,7 +39,7 @@ import SettingRow from './SettingRow.vue'
           aria-label="灯箱最小缩放倍数"
         />
       </SettingRow>
-      <SettingRow label="最大缩放倍数">
+      <SettingRow label="最大缩放倍数" setting-key="lightboxZoomMax">
         <el-input-number
           v-model="lightboxZoomMax"
           :min="0.1"
@@ -51,7 +51,7 @@ import SettingRow from './SettingRow.vue'
           aria-label="灯箱最大缩放倍数"
         />
       </SettingRow>
-      <SettingRow label="每档缩放倍率" desc="如 1.2 = 每次放大 20%">
+      <SettingRow label="每档缩放倍率" desc="如 1.2 = 每次放大 20%" setting-key="lightboxZoomStep">
         <el-input-number
           v-model="lightboxZoomStep"
           :min="1.01"

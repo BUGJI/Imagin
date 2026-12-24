@@ -163,6 +163,8 @@ function resolveAccent(selection: string, dark: boolean): ResolvedAccent {
 }
 
 export const theme = useSetting('theme', { default: systemTheme() })
+/** 暗色默认使用纯黑：开启后主界面切到暗色时进入 black */
+export const darkDefaultBlack = useSetting('darkDefaultBlack')
 export const isDark = computed(() => theme.value !== 'light')
 export const accentColor = useSetting('accentColor', { normalize: normalizeAccentSelection })
 export const isCustomAccent = computed(() => normalizeHex(accentColor.value) !== null)
@@ -204,7 +206,11 @@ export function setTheme(mode: ThemeMode): void {
 }
 
 export function toggleTheme(): void {
-  setTheme(isDark.value ? 'light' : 'dark')
+  if (isDark.value) {
+    setTheme('light')
+  } else {
+    setTheme(darkDefaultBlack.value ? 'black' : 'dark')
+  }
 }
 
 export function setAccentColor(value: string): void {

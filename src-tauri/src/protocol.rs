@@ -7,19 +7,21 @@ use percent_encoding::percent_decode_str;
 use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
-use crate::cache::db::{
-    image_is_indexed, rel_to_os_path, thumb_path, CACHE_DIR_NAME, THUMBS_DIR_NAME,
-};
+use crate::cache::db::{rel_to_os_path, thumb_path};
 use crate::cache::thumb::image_format_of;
 use crate::state::AppState;
 
 const MAX_REL_DEPTH: usize = 64;
 /// 自定义协议响应在内存中缓冲的单文件上限（Tauri 协议 API 要求完整响应体）。
 const MAX_RESPONSE_BYTES: u64 = 256 * 1024 * 1024;
-/// 同时在途响应占用的总字节上限，避免并发请求大图把内存翻倍。
-const MAX_IN_FLIGHT_RESPONSE_BYTES: u64 = 512 * 1024 * 1024;
-/// 同时在途响应数量上限。
-const MAX_IN_FLIGHT_RESPONSES: usize = 4;
+/// 缩略图响应：体积小、数量多，不应与灯箱原图共用低并发额度。
+/// WebView 同源连接数通常为 6，留出余量避免后端额度成为瓶颈。
+const MAX_IN_FLIGHT_THUMB_RESPONSES: usize = 16;
+const MAX_IN_FLIGHT_THUMB_RESPONSE_BYTES: u64 = 128 * 1024 * 1024;
+/// 原图响应：数量与总字节双重限制，避免并发大图把内存翻倍。
+/// 数量至少覆盖「当前图 + 前后各 2 张预载」的 5 个并发请求，避免当前图排在预载后面等待。
+const MAX_IN_FLIGHT_ORIG_RESPONSES: usize = 6;
+const MAX_IN_FLIGHT_ORIG_RESPONSE_BYTES: u64 = 512 * 1024 * 1024;
 /// 等待响应预算的最长时间，超时返回 503。
 const RESPONSE_BUDGET_TIMEOUT: Duration = Duration::from_secs(30);
 
@@ -96,9 +98,14 @@ impl Drop for ResponsePermit {
     }
 }
 
-static RESPONSE_BUDGET: ResponseBudget = ResponseBudget::new(
-    MAX_IN_FLIGHT_RESPONSES,
-    MAX_IN_FLIGHT_RESPONSE_BYTES,
+static THUMB_RESPONSE_BUDGET: ResponseBudget = ResponseBudget::new(
+    MAX_IN_FLIGHT_THUMB_RESPONSES,
+    MAX_IN_FLIGHT_THUMB_RESPONSE_BYTES,
+    RESPONSE_BUDGET_TIMEOUT,
+);
+static ORIG_RESPONSE_BUDGET: ResponseBudget = ResponseBudget::new(
+    MAX_IN_FLIGHT_ORIG_RESPONSES,
+    MAX_IN_FLIGHT_ORIG_RESPONSE_BYTES,
     RESPONSE_BUDGET_TIMEOUT,
 );
 
@@ -151,11 +158,6 @@ async fn serve(
     } else {
         root.join(rel_to_os_path(&rel))
     };
-    let allowed_dir = if is_thumb {
-        root.join(CACHE_DIR_NAME).join(THUMBS_DIR_NAME)
-    } else {
-        root.clone()
-    };
 
     let (mime, cache_control) = if is_thumb {
         ("image/webp", "public, max-age=31536000, immutable")
@@ -174,19 +176,27 @@ async fn serve(
     let is_head = method == Method::HEAD;
 
     let root_for_check = root.clone();
+    let app_for_check = app.clone();
     let read_result = tauri::async_runtime::spawn_blocking(move || -> ReadOutcome {
+        let state = app_for_check.state::<AppState>();
         // 规范化后再确认目标仍在允许的目录内，防止符号链接/路径逃逸。
         let Ok(canonical) = dunce::canonicalize(&target) else {
             return ReadOutcome::NotFound;
         };
-        let Ok(allowed_root) = dunce::canonicalize(&allowed_dir) else {
-            return ReadOutcome::NotFound;
+        let allowed_root = if is_thumb {
+            match state.canonical_thumbs_dir(root_id) {
+                Some(path) => path,
+                None => return ReadOutcome::NotFound,
+            }
+        } else {
+            // state 中保存的根目录路径在注册时已规范化，无需逐请求重复 canonicalize。
+            root_for_check
         };
         if !canonical.starts_with(&allowed_root) {
             return ReadOutcome::Forbidden;
         }
         // 原图/缩略图都必须对应缓存索引中的图片记录，不能读取根目录内任意文件。
-        if !image_is_indexed(&root_for_check, &rel) {
+        if !state.is_image_indexed(root_id, &rel) {
             return ReadOutcome::Forbidden;
         }
         let meta = match fs::metadata(&canonical) {
@@ -220,7 +230,12 @@ async fn serve(
         if file_len > MAX_RESPONSE_BYTES {
             return ReadOutcome::TooLarge;
         }
-        let Some(permit) = RESPONSE_BUDGET.acquire(file_len) else {
+        let budget = if is_thumb {
+            &THUMB_RESPONSE_BUDGET
+        } else {
+            &ORIG_RESPONSE_BUDGET
+        };
+        let Some(permit) = budget.acquire(file_len) else {
             return ReadOutcome::Busy;
         };
         match read_bounded(&canonical, file_len, MAX_RESPONSE_BYTES) {
@@ -338,7 +353,8 @@ fn read_bounded(
     max_bytes: u64,
 ) -> Result<Vec<u8>, BoundedReadError> {
     let file = fs::File::open(path).map_err(|_| BoundedReadError::Io)?;
-    let mut bytes = Vec::with_capacity(expected_len.min(8 * 1024 * 1024) as usize);
+    // 按元数据声明的长度一次性分配，避免大图 read_to_end 时多次扩容拷贝。
+    let mut bytes = Vec::with_capacity(expected_len.min(max_bytes) as usize);
     file.take(max_bytes.saturating_add(1))
         .read_to_end(&mut bytes)
         .map_err(|_| BoundedReadError::Io)?;

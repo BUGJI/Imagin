@@ -5,7 +5,6 @@ import { open } from '@tauri-apps/plugin-dialog'
 import type {
   AppInfo,
   CacheJobMode,
-  CacheSettings,
   FolderInfo,
   ImageItem,
   JobDone,
@@ -57,6 +56,11 @@ export function revealImage(rootId: number, rel: string): Promise<void> {
 
 export function copyImageFile(rootId: number, rel: string): Promise<void> {
   return invoke<void>('copy_image_file', { rootId, rel })
+}
+
+/** 把图片像素内容（位图）复制到系统剪贴板 */
+export function copyImageContent(rootId: number, rel: string): Promise<void> {
+  return invoke<void>('copy_image_content', { rootId, rel })
 }
 
 // ---------- 收藏 ----------
@@ -124,14 +128,6 @@ export function setSetting(key: string, value: string): Promise<void> {
 
 export function setSettings(settings: Record<string, string>): Promise<void> {
   return invoke<void>('set_settings', { settings })
-}
-
-export function getCacheSettings(): Promise<CacheSettings> {
-  return invoke<CacheSettings>('get_cache_settings')
-}
-
-export function setCacheSettings(settings: CacheSettings): Promise<void> {
-  return invoke<void>('set_cache_settings', { settings })
 }
 
 export function startCacheJob(rootId: number, mode: CacheJobMode): Promise<void> {

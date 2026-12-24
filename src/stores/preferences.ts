@@ -39,11 +39,15 @@ export const cardNameMode = useSetting('cardNameMode')
 export const cardExtMode = useSetting('cardExtMode')
 export const favoriteButtonMode = useSetting('cardFavMode')
 export const animationsEnabled = useSetting('animationsEnabled')
+export const disableBlur = useSetting('disableBlur')
 export const nativeTitlebar = useSetting('nativeTitlebar')
 export const sidebarCollapsed = useSetting('sidebarCollapsed')
 export const favoritesEnabled = useSetting('favoritesEnabled')
 export const tagsEnabled = useSetting('tagsEnabled')
 export const wheelAction = useSetting('lightboxWheelAction')
+/** 灯箱 Ctrl+C 复制行为：复制原文件 / 复制图片内容（位图） */
+export type LightboxCopyAction = SettingValue<'lightboxCopyAction'>
+export const lightboxCopyAction = useSetting('lightboxCopyAction')
 
 // ---------- 开发者选项中的可调策略 ----------
 export const devOptions = useSetting('devOptions')
@@ -98,3 +102,9 @@ export function applyAnimationPreference(): void {
 }
 
 watch(animationsEnabled, () => applyAnimationPreference())
+
+export function applyBlurPreference(): void {
+  document.documentElement.classList.toggle('no-blur', disableBlur.value)
+}
+
+watch(disableBlur, () => applyBlurPreference())

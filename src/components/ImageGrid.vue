@@ -15,6 +15,7 @@ import {
   viewMode,
 } from '../stores/preferences'
 import { findNavigationTarget } from '../utils/masonryNav'
+import { imageVersionKey } from '../utils/imageKey'
 import ImageCard from './ImageCard.vue'
 import ImageContextMenu from './ImageContextMenu.vue'
 
@@ -233,11 +234,12 @@ defineExpose({ scrollToIndex })
     >
       <ImageCard
         v-for="entry in visible"
-        :key="`${entry.item.rootId ?? props.rootId}:${entry.item.rel}:${entry.item.mtime}:${entry.item.hasThumb ? 1 : 0}:${entry.item.thumbVersion}`"
+        :key="imageVersionKey(entry.item, props.rootId)"
         :item="entry.item"
         :root-id="entry.item.rootId ?? props.rootId"
         :index="entry.index"
         :eager="!imageBufferLazy || !scrolling || entry.strict"
+        :priority="entry.strict ? 'high' : 'low'"
         :tabbable="entry.index === tabbableIndex"
         :style="{
           width: `${entry.box.w}px`,

@@ -86,7 +86,7 @@ function viewTag(tag: { id: number; name: string }): void {
     <SettingPageHeader title="标签" :keys="['tagsEnabled']" />
 
     <SettingCard title="标签">
-      <SettingRow label="标签功能">
+      <SettingRow label="标签功能" setting-key="tagsEnabled">
         <el-switch v-model="tagsEnabled" aria-label="标签功能" />
       </SettingRow>
 

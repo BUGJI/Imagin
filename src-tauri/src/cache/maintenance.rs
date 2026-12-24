@@ -625,8 +625,7 @@ mod tests {
             _ => panic!("PermissionDenied must be treated as indeterminate"),
         }
 
-        let other =
-            classify_source_metadata(Err(io::Error::new(io::ErrorKind::Other, "disk error")));
+        let other = classify_source_metadata(Err(io::Error::other("disk error")));
         assert!(matches!(other, SourceState::Inaccessible(_)));
     }
 

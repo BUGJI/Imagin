@@ -1,43 +1,41 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import {
   ChevronLeft,
   ChevronRight,
-  Files,
-  FolderOpen,
   ImageOff,
   Info,
-  Link2,
   RotateCcw,
-  Star,
-  Tags,
-  X,
   ZoomIn,
   ZoomOut,
 } from 'lucide-vue-next'
 
-import type { ImageItem, TagInfo } from '../api/types'
-import {
-  saveImageTagsAndSync,
-  toggleFavoriteAndSync,
-} from '../stores/coordinator'
+import type { ImageItem } from '../api/types'
+import { useLightboxPreload } from '../composables/useLightboxPreload'
+import { useLightboxTags } from '../composables/useLightboxTags'
+import { useLightboxTransform } from '../composables/useLightboxTransform'
+import { toggleFavoriteAndSync } from '../stores/coordinator'
 import { isFavorite } from '../stores/favorites'
-import { copyImageFile, copyImagePath, revealImage } from '../stores/imageActions'
+import {
+  copyImageContent,
+  copyImageFile,
+  copyImagePath,
+  revealImage,
+} from '../stores/imageActions'
 import {
   favoritesEnabled,
+  lightboxCopyAction,
   lightboxZoomMax,
   lightboxZoomMin,
   lightboxZoomStep,
   tagsEnabled,
   wheelAction,
 } from '../stores/preferences'
-import {
-  fetchImageTagNames,
-  fetchRootTags,
-  tagState,
-} from '../stores/tags'
-import { formatBytes, formatDate } from '../utils/format'
+import { imageKey } from '../utils/imageKey'
 import { imageUrl } from '../utils/url'
+import { createWheelNavigator } from '../utils/wheelNav'
+import LightboxInfoPanel from './lightbox/LightboxInfoPanel.vue'
+import LightboxToolbar from './lightbox/LightboxToolbar.vue'
 
 const props = defineProps<{ items: ImageItem[]; rootId: number; index: number }>()
 const emit = defineEmits<{
@@ -45,7 +43,7 @@ const emit = defineEmits<{
   (e: 'close'): void
 }>()
 
-const NAV_COOLDOWN_MS = 150
+const LOADING_INDICATOR_DELAY_MS = 180
 const FOCUSABLE_SELECTOR =
   'a[href], button:not([disabled]), textarea:not([disabled]), input:not([disabled]), select:not([disabled]), [tabindex]:not([tabindex="-1"])'
 
@@ -53,58 +51,60 @@ const rootRef = ref<HTMLDivElement | null>(null)
 const stageRef = ref<HTMLDivElement | null>(null)
 const imgRef = ref<HTMLImageElement | null>(null)
 const infoOpen = ref(false)
-const scale = ref(1)
-const tx = ref(0)
-const ty = ref(0)
-const dragging = ref(false)
 const loading = ref(true)
+const showLoading = ref(false)
 const failed = ref(false)
 const useThumbFallback = ref(false)
 const naturalW = ref(0)
 const naturalH = ref(0)
-const baseW = ref(0)
-const baseH = ref(0)
-const copied = ref<'' | 'file' | 'path'>('')
-const tagNames = ref<string[]>([])
-const otherRootTags = ref<TagInfo[]>([])
+const copied = ref<'' | 'file' | 'content' | 'path'>('')
+/** 复制原文件 / 图片内容进行中：避免连按 Ctrl+C 并发解码大图 */
+const copying = ref(false)
 const tagPickerOpen = ref(false)
 
-// 当前会话中确认无法解码的图片，←/→ 切换时跳过它们
-const failedKeys = new Set<string>()
 let previouslyFocused: HTMLElement | null = null
 let copiedTimer = 0
+let loadingDelayTimer = 0
 
 // 灯箱缩放上下限与步长由「设置 - 开发者选项」控制（修改后立即生效）
 const zoomMin = computed(() => Math.max(0.05, lightboxZoomMin.value))
 const zoomMaxLimit = computed(() => Math.max(zoomMin.value, lightboxZoomMax.value))
 const zoomStep = computed(() => Math.max(1.01, lightboxZoomStep.value))
-/** 重置视图时的缩放值：适配窗口（1×），但收敛到当前允许范围 */
-function fitScale(): number {
-  return Math.min(Math.max(1, zoomMin.value), zoomMaxLimit.value)
-}
 
 const current = computed<ImageItem | null>(() => props.items[props.index] ?? null)
 /** 当前图片所属根目录（跨根目录搜索结果可能来自其他根） */
 const itemRootId = computed(() => current.value?.rootId ?? props.rootId)
-const itemKey = (item: ImageItem): string => `${item.rootId ?? props.rootId}:${item.rel}`
-/** 包含文件版本信息的 key：文件在同路径被替换后，旧的失败记录自动失效。 */
-const itemVersionKey = (item: ImageItem): string =>
-  `${itemKey(item)}:${item.mtime}:${item.size}:${item.hasThumb ? 1 : 0}:${item.thumbVersion}`
-const tagSavingCounts = reactive(new Map<string, number>())
-const tagSaving = computed(() => {
-  const item = current.value
-  return item ? (tagSavingCounts.get(itemKey(item)) ?? 0) > 0 : false
-})
-let tagNamesSeq = 0
-function isCurrentItem(key: string): boolean {
-  return current.value !== null && itemKey(current.value) === key
-}
+
+const {
+  scale,
+  tx,
+  ty,
+  dragging,
+  clampPan,
+  resetTransform,
+  setBaseSize,
+  zoomBy,
+  onPointerDown,
+  onPointerMove,
+  onPointerUp,
+} = useLightboxTransform({ imgRef, stageRef, zoomMin, zoomMax: zoomMaxLimit })
+
+const { isFailed, markFailed, preloadNeighbors, cancelPreload } = useLightboxPreload(
+  () => props.items,
+  () => props.index,
+  () => props.rootId,
+)
+
+const { tagNames, tagSaving, tagOptions, refreshCurrentMeta, onTagNamesChange } =
+  useLightboxTags(
+    () => current.value,
+    () => props.rootId,
+  )
+
 const fav = computed(() =>
   current.value ? isFavorite(itemRootId.value, current.value.rel) : false,
 )
-const tagOptions = computed<TagInfo[]>(() =>
-  tagState.rootId === itemRootId.value ? tagState.tags : otherRootTags.value,
-)
+
 const origSrc = computed(() =>
   current.value ? imageUrl(itemRootId.value, current.value.rel, 'orig', current.value.mtime) : '',
 )
@@ -114,6 +114,17 @@ const thumbSrc = computed(() =>
     : '',
 )
 const src = computed(() => (useThumbFallback.value ? thumbSrc.value : origSrc.value))
+
+/** Ctrl+C 的行为由「设置 → 快捷键」决定：复制原文件或复制图片内容 */
+const copyModeLabel = computed(() =>
+  lightboxCopyAction.value === 'content' ? '复制图片内容' : '复制原文件',
+)
+const copyTooltip = computed(() => {
+  if (copying.value) return '正在复制…'
+  if (copied.value === 'file') return '已复制原文件'
+  if (copied.value === 'content') return '已复制图片内容'
+  return `${copyModeLabel.value} (Ctrl+C)`
+})
 
 const dimsText = computed(() => {
   const item = current.value
@@ -130,28 +141,6 @@ const thumbStateText = computed(() => {
   return item.hasThumb ? '已缓存' : '未缓存 · 原图'
 })
 
-async function refreshCurrentMeta(): Promise<void> {
-  const item = current.value
-  if (!item || !tagsEnabled.value) {
-    tagNamesSeq++
-    tagNames.value = []
-    otherRootTags.value = []
-    return
-  }
-  const rid = item.rootId ?? props.rootId
-  const key = itemKey(item)
-  const seq = ++tagNamesSeq
-  // 当前图片属于其他根目录时，单独读取该根的标签列表
-  if (tagState.rootId !== rid) {
-    const tags = await fetchRootTags(rid)
-    if (seq === tagNamesSeq && isCurrentItem(key)) otherRootTags.value = tags
-  } else {
-    otherRootTags.value = []
-  }
-  const names = await fetchImageTagNames(rid, item.rel)
-  if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = names
-}
-
 async function toggleFav(): Promise<void> {
   const item = current.value
   if (!item || !favoritesEnabled.value) return
@@ -159,82 +148,21 @@ async function toggleFav(): Promise<void> {
   await toggleFavoriteAndSync(rid, item.rel)
 }
 
-async function onTagNamesChange(): Promise<void> {
-  const item = current.value
-  if (!item) return
-  const rid = item.rootId ?? props.rootId
-  const key = itemKey(item)
-  const seq = ++tagNamesSeq
-  const names = [...tagNames.value]
-  tagSavingCounts.set(key, (tagSavingCounts.get(key) ?? 0) + 1)
-  try {
-    const ok = await saveImageTagsAndSync(rid, item.rel, names)
-    if (!ok) {
-      const refreshed = await fetchImageTagNames(rid, item.rel)
-      if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = refreshed
-      return
-    }
-    const refreshed = await fetchImageTagNames(rid, item.rel)
-    if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = refreshed
-    if (isCurrentItem(key) && tagState.rootId !== rid) {
-      const tags = await fetchRootTags(rid)
-      if (seq === tagNamesSeq && isCurrentItem(key)) otherRootTags.value = tags
-    }
-  } finally {
-    const remaining = (tagSavingCounts.get(key) ?? 1) - 1
-    if (remaining > 0) tagSavingCounts.set(key, remaining)
-    else tagSavingCounts.delete(key)
-  }
-}
-
 function resetView(): void {
-  scale.value = fitScale()
-  tx.value = 0
-  ty.value = 0
-  dragging.value = false
+  resetTransform()
+  setBaseSize(0, 0)
   loading.value = true
   failed.value = false
   useThumbFallback.value = false
   naturalW.value = 0
   naturalH.value = 0
-  baseW.value = 0
-  baseH.value = 0
-  dragPointerId = -1
-}
-
-function resetTransform(): void {
-  scale.value = fitScale()
-  tx.value = 0
-  ty.value = 0
-  dragging.value = false
-  dragPointerId = -1
-}
-
-function clampPan(): void {
-  if (scale.value <= 1.0001) {
-    tx.value = 0
-    ty.value = 0
-    return
-  }
-  const stage = stageRef.value
-  // 信息面板展开 / 窗口缩放会改变图片的基础显示尺寸，优先读取实时尺寸
-  const img = imgRef.value
-  const w = img && img.clientWidth > 0 ? img.clientWidth : baseW.value
-  const h = img && img.clientHeight > 0 ? img.clientHeight : baseH.value
-  if (!stage || w <= 0 || h <= 0) return
-  const rect = stage.getBoundingClientRect()
-  const maxX = Math.max(0, (w * scale.value - rect.width) / 2)
-  const maxY = Math.max(0, (h * scale.value - rect.height) / 2)
-  tx.value = Math.min(maxX, Math.max(-maxX, tx.value))
-  ty.value = Math.min(maxY, Math.max(-maxY, ty.value))
 }
 
 function onImgLoad(event: Event): void {
   const img = event.target as HTMLImageElement
   naturalW.value = img.naturalWidth
   naturalH.value = img.naturalHeight
-  baseW.value = img.clientWidth
-  baseH.value = img.clientHeight
+  setBaseSize(img.clientWidth, img.clientHeight)
   loading.value = false
   failed.value = false
   clampPan()
@@ -245,7 +173,7 @@ function onImgError(): void {
   if (!useThumbFallback.value) {
     // 浏览器/WebView 无法直接解码原图（如 TIFF/TGA 等）：尝试降级到缓存缩略图
     if (item && !item.hasThumb) {
-      if (item) failedKeys.add(itemVersionKey(item))
+      markFailed(item)
       loading.value = false
       failed.value = true
       return
@@ -253,139 +181,53 @@ function onImgError(): void {
     useThumbFallback.value = true
     loading.value = true
   } else {
-    if (item) failedKeys.add(itemVersionKey(item))
+    if (item) markFailed(item)
     loading.value = false
     failed.value = true
   }
 }
 
-/** 以中心为锚点按倍率缩放（对齐 image_browser） */
-function applyZoom(factor: number): void {
-  const next = Math.min(zoomMaxLimit.value, Math.max(zoomMin.value, scale.value * factor))
-  if (Math.abs(next - scale.value) < 0.0001) return
-  scale.value = next
-  clampPan()
-}
-
-function zoomBy(factor: number): void {
-  applyZoom(factor)
-}
-
-// 滚轮：zoom 模式缩放（中心锚点）；navigate 模式节流翻页
-let navCooldownAt = 0
-function onWheel(event: WheelEvent): void {
-  if (wheelAction.value === 'navigate') {
-    const now = Date.now()
-    if (now - navCooldownAt < NAV_COOLDOWN_MS) return
-    if (event.deltaY === 0) return
-    navCooldownAt = now
-    go(event.deltaY > 0 ? 1 : -1)
-    return
-  }
-  if (event.deltaY === 0) return
-  zoomBy(event.deltaY > 0 ? 1 / zoomStep.value : zoomStep.value)
-}
-
-let dragPointerId = -1
-let dragStartX = 0
-let dragStartY = 0
-let dragStartTx = 0
-let dragStartTy = 0
-
-function onPointerDown(event: PointerEvent): void {
-  if (event.button !== 0 || scale.value <= 1.001) return
-  dragging.value = true
-  dragPointerId = event.pointerId
-  dragStartX = event.clientX
-  dragStartY = event.clientY
-  dragStartTx = tx.value
-  dragStartTy = ty.value
-  ;(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId)
-}
-
-function onPointerMove(event: PointerEvent): void {
-  if (!dragging.value || event.pointerId !== dragPointerId) return
-  tx.value = dragStartTx + (event.clientX - dragStartX)
-  ty.value = dragStartTy + (event.clientY - dragStartY)
-  clampPan()
-}
-
-function onPointerUp(event: PointerEvent): void {
-  if (event.pointerId !== dragPointerId) return
-  dragging.value = false
-  dragPointerId = -1
-}
-
 /** 切换图片：到首尾即停（不循环回绕），自动跳过本次会话中无法解码的图片 */
-function go(delta: number): void {
+function go(delta: number): boolean {
   const count = props.items.length
-  if (count <= 1) return
+  if (count <= 1) return false
   let candidate = props.index + delta
   while (candidate >= 0 && candidate < count) {
     const item = props.items[candidate]
-    if (item && !failedKeys.has(itemVersionKey(item))) {
+    if (item && !isFailed(item)) {
       if (candidate !== props.index) emit('update:index', candidate)
-      return
+      return true
     }
     candidate += delta
   }
+  return false
+}
+
+const wheelNav = createWheelNavigator({
+  navigate: (direction) => go(direction),
+})
+
+function onWheel(event: WheelEvent): void {
+  if (wheelAction.value !== 'navigate') {
+    if (event.deltaY === 0) return
+    zoomBy(event.deltaY > 0 ? 1 / zoomStep.value : zoomStep.value)
+    return
+  }
+  wheelNav.handleWheel(event.deltaY, event.deltaMode)
 }
 
 function onBackdropClick(): void {
   emit('close')
 }
 
-// 相邻原图预载：不再相邻的项显式取消在途请求
-const preloads = new Map<string, HTMLImageElement>()
-function preloadNeighbors(): void {
-  const count = props.items.length
-  const want = new Map<string, ImageItem>()
-  if (count > 1) {
-    for (const delta of [1, -1]) {
-      const item = props.items[props.index + delta]
-      if (!item) continue
-      const key = itemVersionKey(item)
-      if (current.value && key === itemVersionKey(current.value)) continue
-      if (failedKeys.has(key)) continue
-      want.set(key, item)
-    }
-  }
-  for (const [key, img] of preloads) {
-    if (!want.has(key)) {
-      try {
-        img.src = ''
-      } catch {
-        // ignore
-      }
-      preloads.delete(key)
-    }
-  }
-  for (const [key, item] of want) {
-    if (preloads.has(key)) continue
-    const img = new Image()
-    img.decoding = 'async'
-    try {
-      ;(img as HTMLImageElement & { fetchPriority?: string }).fetchPriority = 'low'
-    } catch {
-      // ignore
-    }
-    img.src = imageUrl(item.rootId ?? props.rootId, item.rel, 'orig', item.mtime)
-    preloads.set(key, img)
-  }
+function currentItemKey(): string | null {
+  const item = current.value
+  return item ? imageKey(item, props.rootId) : null
 }
 
-function cancelPreload(): void {
-  for (const img of preloads.values()) {
-    try {
-      img.src = ''
-    } catch {
-      // ignore
-    }
-  }
-  preloads.clear()
-}
-
-function flashCopied(kind: 'file' | 'path'): void {
+function flashCopied(kind: 'file' | 'content' | 'path', key: string): void {
+  // 解码 / 复制期间可能已切到其他图片：不要把“已复制”标记打到新图上
+  if (currentItemKey() !== key) return
   copied.value = kind
   window.clearTimeout(copiedTimer)
   copiedTimer = window.setTimeout(() => {
@@ -396,13 +238,37 @@ function flashCopied(kind: 'file' | 'path'): void {
 async function copyFile(): Promise<void> {
   const item = current.value
   if (!item) return
-  if (await copyImageFile(itemRootId.value, item.rel)) flashCopied('file')
+  if (await copyImageFile(itemRootId.value, item.rel)) {
+    flashCopied('file', imageKey(item, props.rootId))
+  }
+}
+
+async function copyContent(): Promise<void> {
+  const item = current.value
+  if (!item) return
+  if (await copyImageContent(itemRootId.value, item.rel)) {
+    flashCopied('content', imageKey(item, props.rootId))
+  }
 }
 
 async function copyPath(): Promise<void> {
   const item = current.value
   if (!item) return
-  if (await copyImagePath(itemRootId.value, item.rel)) flashCopied('path')
+  if (await copyImagePath(itemRootId.value, item.rel)) {
+    flashCopied('path', imageKey(item, props.rootId))
+  }
+}
+
+/** 复制按钮 / Ctrl+C：按设置复制原文件或图片内容；同一时间只允许一个复制任务 */
+async function copyCurrent(): Promise<void> {
+  if (copying.value) return
+  copying.value = true
+  try {
+    if (lightboxCopyAction.value === 'content') await copyContent()
+    else await copyFile()
+  } finally {
+    copying.value = false
+  }
 }
 
 async function reveal(): Promise<void> {
@@ -462,7 +328,7 @@ function onKeyDown(event: KeyboardEvent): void {
     if (key === 'c') {
       event.preventDefault()
       if (event.shiftKey) void copyPath()
-      else void copyFile()
+      else void copyCurrent()
     }
     return
   }
@@ -503,12 +369,28 @@ function onKeyDown(event: KeyboardEvent): void {
   }
 }
 
+// 加载提示延迟出现，快速切换命中缓存时不闪烁；仅在长时间加载时显示在角落
+watch(loading, (isLoading) => {
+  window.clearTimeout(loadingDelayTimer)
+  if (!isLoading) {
+    showLoading.value = false
+    return
+  }
+  showLoading.value = false
+  loadingDelayTimer = window.setTimeout(() => {
+    loadingDelayTimer = 0
+    if (loading.value) showLoading.value = true
+  }, LOADING_INDICATOR_DELAY_MS)
+}, { immediate: true })
+
 watch(
   () => [props.index, current.value?.rel, current.value?.rootId, current.value?.mtime] as const,
   () => {
+    copied.value = ''
+    window.clearTimeout(copiedTimer)
     resetView()
     const item = current.value
-    if (item && failedKeys.has(itemVersionKey(item))) {
+    if (item && isFailed(item)) {
       loading.value = false
       failed.value = true
     }
@@ -520,15 +402,6 @@ watch(
 // 信息面板展开 / 收起会改变舞台宽度，重新校正放大后的平移边界
 watch(infoOpen, () => {
   void nextTick(clampPan)
-})
-
-// 开发者选项中的灯箱缩放参数变化时，把当前缩放收敛回允许范围
-watch([zoomMin, zoomMaxLimit], () => {
-  const clamped = Math.min(zoomMaxLimit.value, Math.max(zoomMin.value, scale.value))
-  if (Math.abs(clamped - scale.value) > 0.0001) {
-    scale.value = clamped
-    clampPan()
-  }
 })
 
 function onWindowResize(): void {
@@ -552,6 +425,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKeyDown)
   window.removeEventListener('resize', onWindowResize)
   window.clearTimeout(copiedTimer)
+  window.clearTimeout(loadingDelayTimer)
+  wheelNav.dispose()
   cancelPreload()
   // preventScroll：关闭灯箱时网格已主动滚动到当前图片，避免焦点归还又把网格滚回原卡片
   previouslyFocused?.focus?.({ preventScroll: true })
@@ -573,114 +448,27 @@ onBeforeUnmount(() => {
           <span class="lb-name" :title="current?.rel">{{ current?.name }}</span>
           <span class="lb-count">{{ index + 1 }} / {{ items.length }}</span>
         </div>
-        <div class="lb-top-actions">
-          <el-tooltip
-            v-if="favoritesEnabled"
-            :content="fav ? '取消收藏 (S)' : '收藏 (S)'"
-            placement="bottom"
-            :show-after="250"
-          >
-            <button
-              class="lb-icon-btn fav-btn"
-              :class="{ active: fav }"
-              :aria-label="fav ? '取消收藏' : '收藏'"
-              :aria-pressed="fav"
-              @click="toggleFav"
-            >
-              <Star :size="18" :fill="fav ? 'currentColor' : 'none'" />
-            </button>
-          </el-tooltip>
-          <el-popover
-            v-if="tagsEnabled"
-            v-model:visible="tagPickerOpen"
-            placement="bottom-end"
-            :width="290"
-            trigger="click"
-            popper-class="lb-tag-popper"
-          >
-            <template #reference>
-              <button
-                class="lb-icon-btn"
-                :class="{ active: tagNames.length > 0 }"
-                aria-label="图片标签"
-                title="图片标签"
-              >
-                <Tags :size="18" />
-              </button>
-            </template>
-            <div class="lb-tag-editor">
-              <div class="lb-tag-title">图片标签</div>
-              <el-select
-                v-model="tagNames"
-                multiple
-                filterable
-                allow-create
-                default-first-option
-                :reserve-keyword="false"
-                :disabled="tagSaving"
-                placeholder="选择或输入标签"
-                class="lb-tag-select"
-                @change="onTagNamesChange"
-              >
-                <el-option
-                  v-for="tag in tagOptions"
-                  :key="tag.id"
-                  :label="tag.name"
-                  :value="tag.name"
-                />
-              </el-select>
-              <p class="lb-tag-tip">输入新名称后回车创建</p>
-            </div>
-          </el-popover>
-          <el-tooltip content="图片信息 (I)" placement="bottom" :show-after="250">
-            <button
-              class="lb-icon-btn"
-              :class="{ active: infoOpen }"
-              aria-label="图片信息"
-              @click="infoOpen = !infoOpen"
-            >
-              <Info :size="19" />
-            </button>
-          </el-tooltip>
-          <el-tooltip
-            :content="copied === 'file' ? '已复制原文件' : '复制原文件 (Ctrl+C)'"
-            placement="bottom"
-            :show-after="250"
-          >
-            <button
-              class="lb-icon-btn"
-              :class="{ copied: copied === 'file' }"
-              aria-label="复制原文件"
-              @click="copyFile"
-            >
-              <Files :size="18" />
-            </button>
-          </el-tooltip>
-          <el-tooltip
-            :content="copied === 'path' ? '已复制路径' : '复制完整路径 (Ctrl+Shift+C)'"
-            placement="bottom"
-            :show-after="250"
-          >
-            <button
-              class="lb-icon-btn"
-              :class="{ copied: copied === 'path' }"
-              aria-label="复制完整路径"
-              @click="copyPath"
-            >
-              <Link2 :size="18" />
-            </button>
-          </el-tooltip>
-          <el-tooltip content="在资源管理器中显示" placement="bottom" :show-after="250">
-            <button class="lb-icon-btn" aria-label="在资源管理器中显示" @click="reveal">
-              <FolderOpen :size="18" />
-            </button>
-          </el-tooltip>
-          <el-tooltip content="关闭 (Esc)" placement="bottom" :show-after="250">
-            <button class="lb-icon-btn" aria-label="关闭" @click="emit('close')">
-              <X :size="20" />
-            </button>
-          </el-tooltip>
-        </div>
+        <LightboxToolbar
+          v-model:tagNames="tagNames"
+          v-model:tagPickerOpen="tagPickerOpen"
+          v-model:infoOpen="infoOpen"
+          :favorite="fav"
+          :favorites-enabled="favoritesEnabled"
+          :tags-enabled="tagsEnabled"
+          :tag-options="tagOptions"
+          :tag-saving="tagSaving"
+          :copied="copied"
+          :copy-mode="lightboxCopyAction"
+          :copy-mode-label="copyModeLabel"
+          :copy-tooltip="copyTooltip"
+          :copying="copying"
+          @toggle-favorite="toggleFav"
+          @save-tags="onTagNamesChange"
+          @copy-current="copyCurrent"
+          @copy-path="copyPath"
+          @reveal="reveal"
+          @close="emit('close')"
+        />
       </header>
 
       <div class="lb-body">
@@ -718,6 +506,7 @@ onBeforeUnmount(() => {
             :src="thumbSrc"
             alt=""
             aria-hidden="true"
+            decoding="async"
             draggable="false"
           />
           <img
@@ -727,6 +516,8 @@ onBeforeUnmount(() => {
             :class="{ 'is-loading': loading }"
             :src="src"
             :alt="current.name"
+            decoding="async"
+            fetchpriority="high"
             draggable="false"
             :style="{ transform: `translate(${tx}px, ${ty}px) scale(${scale})` }"
             @load="onImgLoad"
@@ -734,10 +525,12 @@ onBeforeUnmount(() => {
           />
         </div>
 
-        <div v-if="loading && !failed" class="lb-loading">
-          <span class="spinner"></span>
-          <span>{{ useThumbFallback ? '加载缩略图中' : '加载原图中' }}</span>
-        </div>
+        <Transition name="lb-fade">
+          <div v-if="showLoading && !failed" class="lb-loading" role="status" aria-live="polite">
+            <span class="spinner small"></span>
+            <span>{{ useThumbFallback ? '加载缩略图中' : '加载原图中' }}</span>
+          </div>
+        </Transition>
 
         <div v-if="failed" class="lb-failed">
           <ImageOff :size="40" />
@@ -784,38 +577,21 @@ onBeforeUnmount(() => {
 
         <div class="lb-hint">
           <kbd>←</kbd><kbd>→</kbd> 切换 · <kbd>Esc</kbd> 关闭 · 滚轮{{ wheelAction === 'navigate' ? '翻页' : '缩放' }} · 双击复位 ·
-          <kbd>I</kbd> 信息 · <kbd>Ctrl+C</kbd> 复制原文件
+          <kbd>I</kbd> 信息 · <kbd>Ctrl+C</kbd> {{ lightboxCopyAction === 'content' ? '复制图片内容' : '复制原文件' }}
         </div>
 
         </div>
 
-        <aside v-if="infoOpen && current" class="lb-info" @click.stop @wheel.stop>
-          <h3>图片信息</h3>
-          <dl>
-            <dt>文件名</dt>
-            <dd :title="current.name">{{ current.name }}</dd>
-            <dt>相对路径</dt>
-            <dd :title="current.rel">{{ current.rel }}</dd>
-            <dt>尺寸</dt>
-            <dd>{{ dimsText }}</dd>
-            <dt>格式</dt>
-            <dd>{{ current.ext.toUpperCase() }}</dd>
-            <dt>大小</dt>
-            <dd>{{ formatBytes(current.size) }}</dd>
-            <dt>修改时间</dt>
-            <dd>{{ formatDate(current.mtime) }}</dd>
-            <dt>缩略图</dt>
-            <dd>{{ thumbStateText }}</dd>
-            <template v-if="favoritesEnabled">
-              <dt>收藏</dt>
-              <dd>{{ fav ? '已收藏' : '未收藏' }}</dd>
-            </template>
-            <template v-if="tagsEnabled">
-              <dt>标签</dt>
-              <dd>{{ tagNames.length ? tagNames.join('、') : '无' }}</dd>
-            </template>
-          </dl>
-        </aside>
+        <LightboxInfoPanel
+          v-if="infoOpen && current"
+          :item="current"
+          :dims-text="dimsText"
+          :thumb-state-text="thumbStateText"
+          :favorite="fav"
+          :favorites-enabled="favoritesEnabled"
+          :tags-enabled="tagsEnabled"
+          :tag-names="tagNames"
+        />
       </div>
     </div>
   </Teleport>

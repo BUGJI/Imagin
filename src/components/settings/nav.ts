@@ -2,6 +2,7 @@ import type { Component } from 'vue'
 import { Image as ImageIcon, Info, Palette, Puzzle, Wrench } from 'lucide-vue-next'
 
 import type { SettingsSection } from '../../types/settings'
+import { SETTINGS_GROUPS, SETTINGS_PAGES } from './catalog'
 
 export interface NavLeaf {
   key: SettingsSection
@@ -25,40 +26,42 @@ export type NavNode = NavGroup | NavItem
 
 /**
  * 设置导航分组：外观 / 浏览与缓存 / 扩展，开发者选项与关于作为一级入口。
- * 收藏与标签独立成页，便于后续在「扩展」分组下继续增加功能页。
+ * 分组只是静态标题（不可折叠），页面名称统一取自 catalog，供搜索索引共用。
  */
 export const SETTINGS_NAV: NavNode[] = [
   {
     id: 'appearance',
-    label: '外观',
+    label: SETTINGS_GROUPS.appearance,
     icon: Palette,
     children: [
-      { key: 'theme', label: '主题' },
-      { key: 'interface', label: '界面' },
+      { key: 'theme', label: SETTINGS_PAGES.theme.label },
+      { key: 'interface', label: SETTINGS_PAGES.interface.label },
+      { key: 'folders', label: SETTINGS_PAGES.folders.label },
+      { key: 'grid', label: SETTINGS_PAGES.grid.label },
+      { key: 'card', label: SETTINGS_PAGES.card.label },
     ],
   },
   {
     id: 'browse',
-    label: '浏览与缓存',
+    label: SETTINGS_GROUPS.browse,
     icon: ImageIcon,
     children: [
-      { key: 'grid', label: '网格' },
-      { key: 'card', label: '卡片' },
-      { key: 'lightbox', label: '灯箱' },
-      { key: 'cache', label: '缓存' },
+      { key: 'lightbox', label: SETTINGS_PAGES.lightbox.label },
+      { key: 'shortcuts', label: SETTINGS_PAGES.shortcuts.label },
+      { key: 'cache', label: SETTINGS_PAGES.cache.label },
     ],
   },
   {
     id: 'extensions',
-    label: '扩展',
+    label: SETTINGS_GROUPS.extensions,
     icon: Puzzle,
     children: [
-      { key: 'favorites', label: '收藏' },
-      { key: 'tags', label: '标签' },
+      { key: 'favorites', label: SETTINGS_PAGES.favorites.label },
+      { key: 'tags', label: SETTINGS_PAGES.tags.label },
     ],
   },
-  { key: 'dev-options', label: '开发者选项', icon: Wrench },
-  { key: 'about', label: '关于', icon: Info },
+  { key: 'dev-options', label: SETTINGS_PAGES['dev-options'].label, icon: Wrench },
+  { key: 'about', label: SETTINGS_PAGES.about.label, icon: Info },
 ]
 
 export function isNavGroup(node: NavNode): node is NavGroup {

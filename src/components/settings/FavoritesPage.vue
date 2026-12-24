@@ -47,7 +47,7 @@ async function onClearFavorites(): Promise<void> {
     <SettingPageHeader title="收藏" :keys="['favoritesEnabled']" />
 
     <SettingCard title="收藏">
-      <SettingRow label="收藏功能">
+      <SettingRow label="收藏功能" setting-key="favoritesEnabled">
         <el-switch v-model="favoritesEnabled" aria-label="收藏功能" />
       </SettingRow>
       <SettingRow label="当前文件夹收藏">

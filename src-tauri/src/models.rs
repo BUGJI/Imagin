@@ -128,28 +128,6 @@ impl Default for CacheSettings {
     }
 }
 
-impl CacheSettings {
-    pub fn validate(&self) -> Result<(), String> {
-        if !(64..=4096).contains(&self.thumb_width) {
-            return Err("缩略图宽度需在 64 - 4096 px 之间".into());
-        }
-        if !(1..=100).contains(&self.thumb_quality) {
-            return Err("WebP 质量需在 1 - 100 之间".into());
-        }
-        if !(MIN_DECODE_MEMORY_BUDGET_MB..=MAX_DECODE_MEMORY_BUDGET_MB)
-            .contains(&self.decode_memory_budget_mb)
-        {
-            return Err(format!(
-                "解码内存预算需在 {MIN_DECODE_MEMORY_BUDGET_MB} - {MAX_DECODE_MEMORY_BUDGET_MB} MB 之间"
-            ));
-        }
-        if self.thumb_skip_max_bytes > MAX_THUMB_SKIP_MAX_BYTES {
-            return Err("小图跳过上限需在 0 - 16777216 字节之间".into());
-        }
-        Ok(())
-    }
-}
-
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningJob {

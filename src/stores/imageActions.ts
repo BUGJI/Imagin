@@ -41,6 +41,17 @@ export async function copyImageFile(rootId: number, rel: string): Promise<boolea
   }
 }
 
+export async function copyImageContent(rootId: number, rel: string): Promise<boolean> {
+  try {
+    await backend.copyImageContent(rootId, rel)
+    toast.success('已复制图片内容')
+    return true
+  } catch (err) {
+    toast.error(err)
+    return false
+  }
+}
+
 export async function copyImagePath(rootId: number, rel: string): Promise<boolean> {
   try {
     await writeClipboardText(imageFullPath(rootId, rel))

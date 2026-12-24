@@ -77,6 +77,12 @@ pub struct JobManager {
     state: Mutex<JobState>,
 }
 
+impl Default for JobManager {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl JobManager {
     pub fn new() -> Self {
         Self {

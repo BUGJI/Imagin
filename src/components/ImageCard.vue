@@ -11,8 +11,16 @@ import { favoriteButtonMode } from '../stores/preferences'
 import { imageUrl } from '../utils/url'
 
 const props = withDefaults(
-  defineProps<{ item: ImageItem; rootId: number; index: number; eager: boolean; tabbable?: boolean }>(),
-  { tabbable: true },
+  defineProps<{
+    item: ImageItem
+    rootId: number
+    index: number
+    eager: boolean
+    /** 严格位于视口内的卡片优先请求，缓冲区卡片让出连接给视口内容 */
+    priority?: 'high' | 'low'
+    tabbable?: boolean
+  }>(),
+  { priority: 'low', tabbable: true },
 )
 const emit = defineEmits<{
   (e: 'open', index: number): void
@@ -149,6 +157,7 @@ async function onToggleFav(): Promise<void> {
         class="card-img"
         :src="src"
         :alt="item.name"
+        :fetchpriority="priority"
         decoding="async"
         draggable="false"
         @load="onLoad"

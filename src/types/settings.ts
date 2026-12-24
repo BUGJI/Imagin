@@ -60,12 +60,18 @@ export const SETTINGS = {
   cardExtMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
   cardFavMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
   lightboxWheelAction: { type: 'enum', default: 'zoom', values: ['zoom', 'navigate'] },
+  // 灯箱 Ctrl+C 复制行为：file = 复制原文件；content = 复制图片内容（位图）
+  lightboxCopyAction: { type: 'enum', default: 'file', values: ['file', 'content'] },
 
   // ---------- 外观 / 界面 ----------
   // 实际默认值由 theme.ts 按系统配色覆盖
   theme: { type: 'enum', default: 'dark', values: ['light', 'dark', 'black'] },
+  // 暗色默认使用纯黑（AMOLED）：决定主界面切换亮暗色时进入 dark 还是 black
+  darkDefaultBlack: { type: 'bool', default: false },
   accentColor: { type: 'string', default: 'blue' },
   animationsEnabled: { type: 'bool', default: true },
+  // 关闭所有模糊效果（灯箱占位图与面板背景等）
+  disableBlur: { type: 'bool', default: false },
   // false = 隐藏系统标题栏，由应用自绘；true = 使用系统原生标题栏
   nativeTitlebar: { type: 'bool', default: false },
   sidebarCollapsed: { type: 'bool', default: false },
@@ -155,9 +161,11 @@ export const COLUMN_BASE_WIDTH = 200
 export type SettingsSection =
   | 'theme'
   | 'interface'
+  | 'folders'
   | 'grid'
   | 'card'
   | 'lightbox'
+  | 'shortcuts'
   | 'cache'
   | 'favorites'
   | 'tags'

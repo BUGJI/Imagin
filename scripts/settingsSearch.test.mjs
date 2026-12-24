@@ -1,0 +1,150 @@
+import assert from 'node:assert/strict'
+import { readdirSync, readFileSync } from 'node:fs'
+import path from 'node:path'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import {
+  SETTINGS_GROUPS,
+  SETTINGS_PAGES,
+  SETTINGS_SEARCH_INDEX,
+  searchSettings,
+} from '../src/components/settings/catalog.ts'
+import { SHORTCUTS } from '../src/components/settings/shortcuts.ts'
+import { SETTINGS } from '../src/types/settings.ts'
+
+/** 仅内部使用、不出现在设置面板里的键 */
+const INTERNAL_KEYS = new Set(['rootOrder', 'rootPinned', 'rootAliases', 'rootRecent'])
+
+test('设置搜索索引覆盖全部界面设置项且不含内部键', () => {
+  const keys = SETTINGS_SEARCH_INDEX.map((entry) => entry.key)
+  assert.equal(new Set(keys).size, keys.length, '索引中存在重复键')
+
+  for (const key of Object.keys(SETTINGS)) {
+    if (INTERNAL_KEYS.has(key)) {
+      assert.ok(!keys.includes(key), `内部键不应出现在搜索索引：${key}`)
+    } else {
+      assert.ok(keys.includes(key), `搜索索引缺少设置：${key}`)
+    }
+  }
+
+  for (const entry of SETTINGS_SEARCH_INDEX) {
+    const page = SETTINGS_PAGES[entry.section]
+    assert.ok(page, `设置 ${entry.key} 指向了未知页面：${entry.section}`)
+    if (page.group !== null) {
+      assert.ok(page.group in SETTINGS_GROUPS, `页面 ${entry.section} 指向了未知分组`)
+    }
+  }
+})
+
+test('每个搜索索引项都在设置页面中标记了 setting-key', () => {
+  const dir = fileURLToPath(new URL('../src/components/settings', import.meta.url))
+  const marked = new Set()
+  let shortcutRowsBound = false
+  for (const file of readdirSync(dir).filter((name) => name.endsWith('.vue'))) {
+    const source = readFileSync(path.join(dir, file), 'utf8')
+    for (const match of source.matchAll(/setting-key="([^"]+)"/g)) marked.add(match[1])
+    if (file === 'ShortcutsPage.vue' && source.includes(':setting-key="item.id"')) {
+      shortcutRowsBound = true
+    }
+  }
+  assert.ok(shortcutRowsBound, '快捷键速查行应通过 :setting-key="item.id" 绑定到设置行')
+  for (const item of SHORTCUTS) marked.add(item.id)
+  for (const entry of SETTINGS_SEARCH_INDEX) {
+    assert.ok(marked.has(entry.key), `${entry.label}（${entry.key}）缺少 setting-key 标记`)
+  }
+})
+
+test('快捷键速查条目可被设置搜索找到', () => {
+  const focus = searchSettings('Ctrl+F')[0]
+  assert.equal(focus?.entry.key, 'shortcut-gallery-focus-search')
+  assert.equal(focus?.pageLabel, '快捷键')
+  assert.equal(focus?.groupLabel, '浏览与缓存')
+
+  const copyPath = searchSettings('复制完整路径').map((result) => result.entry.key)
+  assert.ok(copyPath.includes('shortcut-lightbox-copy-path'))
+  assert.ok(copyPath.includes('shortcut-gallery-copy-path'))
+
+  const pageDown = searchSettings('PageDown').map((result) => result.entry.key)
+  assert.ok(pageDown.includes('shortcut-gallery-page'))
+
+  const zoom = searchSettings('缩放').map((result) => result.entry.key)
+  assert.ok(zoom.includes('shortcut-lightbox-zoom-in'))
+  assert.ok(zoom.includes('shortcut-lightbox-reset'))
+})
+
+test('按常用别名可以搜到对应设置', () => {
+  const dark = searchSettings('深色').map((result) => result.entry.key)
+  assert.ok(dark.includes('theme'))
+  assert.ok(dark.includes('darkDefaultBlack'))
+
+  const thumb = searchSettings('缩略图').map((result) => result.entry.key)
+  assert.ok(thumb.includes('thumbWidth'))
+  assert.ok(thumb.includes('thumbQuality'))
+
+  const ext = searchSettings('后缀').map((result) => result.entry.key)
+  assert.ok(ext.includes('cardExtMode'))
+})
+
+test('排除隐藏文件夹已归入文件夹与侧栏页并可被搜索到', () => {
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'scanExcludeHidden')
+  assert.equal(entry?.section, 'folders')
+
+  const results = searchSettings('隐藏文件夹')
+  assert.equal(results[0]?.entry.key, 'scanExcludeHidden')
+  assert.equal(results[0]?.pageLabel, '文件夹与侧栏')
+  assert.equal(results[0]?.groupLabel, '外观')
+})
+
+test('外观分组包含主题、界面、文件夹与侧栏、网格和卡片', () => {
+  const appearance = Object.entries(SETTINGS_PAGES)
+    .filter(([, page]) => page.group === 'appearance')
+    .map(([section]) => section)
+    .sort()
+  assert.deepEqual(appearance, ['card', 'folders', 'grid', 'interface', 'theme'])
+
+  const browse = Object.entries(SETTINGS_PAGES)
+    .filter(([, page]) => page.group === 'browse')
+    .map(([section]) => section)
+    .sort()
+  assert.deepEqual(browse, ['cache', 'lightbox', 'shortcuts'])
+
+  const gridResult = searchSettings('卡片缩放')[0]
+  assert.equal(gridResult?.groupLabel, '外观')
+  assert.equal(gridResult?.pageLabel, '网格')
+
+  const cardResult = searchSettings('格式角标')[0]
+  assert.equal(cardResult?.groupLabel, '外观')
+  assert.equal(cardResult?.pageLabel, '卡片')
+})
+
+test('快捷键页可搜到灯箱 Ctrl+C 复制行为设置', () => {
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'lightboxCopyAction')
+  assert.equal(entry?.section, 'shortcuts')
+
+  const results = searchSettings('快捷键')
+  assert.ok(results.some((result) => result.entry.key === 'lightboxCopyAction'))
+
+  const copy = searchSettings('复制图片内容')
+  assert.equal(copy[0]?.entry.key, 'lightboxCopyAction')
+  assert.equal(copy[0]?.pageLabel, '快捷键')
+  assert.equal(copy[0]?.groupLabel, '浏览与缓存')
+})
+
+test('支持页面名、多词组合与空查询', () => {
+  assert.deepEqual(searchSettings('   '), [])
+  assert.deepEqual(searchSettings('不存在的设置项xyz'), [])
+
+  const lightbox = searchSettings('灯箱').map((result) => result.entry.key)
+  assert.ok(lightbox.includes('lightboxWheelAction'))
+  assert.ok(lightbox.includes('lightboxZoomMax'))
+
+  const zoomMax = searchSettings('缩放 最大').map((result) => result.entry.key)
+  assert.ok(zoomMax.includes('zoomMax'))
+  assert.ok(zoomMax.includes('lightboxZoomMax'))
+  assert.ok(!zoomMax.includes('thumbWidth'))
+
+  const appearance = searchSettings('外观').map((result) => result.entry.section)
+  assert.ok(appearance.includes('theme'))
+  assert.ok(appearance.includes('interface'))
+})

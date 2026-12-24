@@ -19,6 +19,8 @@ const ESTIMATED_BYTES_PER_PIXEL: u64 = 8;
 pub const MAX_IMAGE_EDGE: u32 = 65_535;
 /// 允许解码的最大像素总数（约 2 亿像素，覆盖常见高像素全景/中画幅素材）。
 pub const MAX_IMAGE_PIXELS: u64 = 200_000_000;
+/// 复制图片内容到剪贴板时允许读取的源文件大小上限（避免异常大文件被整文件读入内存）。
+pub const MAX_CLIPBOARD_SOURCE_BYTES: u64 = 256 * 1024 * 1024;
 /// 解码器单张图片分配上限（非严格，配合尺寸/像素上限兜底）。
 const MAX_DECODE_ALLOC_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
@@ -291,6 +293,47 @@ pub fn encode_thumbnail(
     })
 }
 
+/// 解码完整原图为 RGBA8 像素（应用 EXIF 方向，受统一尺寸/像素上限与解码内存预算保护），
+/// 返回 `(宽, 高, RGBA 像素字节)`，用于复制图片内容到剪贴板。
+/// 预算许可覆盖整段解码与 RGBA 转换，避免并发复制大图叠加内存。
+/// 支持的格式与缩略图缓存一致；扩展名与内容不符时按文件签名回退识别。
+pub fn decode_full_image_rgba(
+    src: &Path,
+    budget: &DecodeBudget,
+) -> Result<(u32, u32, Vec<u8>), String> {
+    let file_size = fs::metadata(src)
+        .map_err(|e| format!("读取图片失败: {e}"))?
+        .len();
+    if file_size > MAX_CLIPBOARD_SOURCE_BYTES {
+        return Err(format!(
+            "图片文件过大（{:.1} MB），无法复制图片内容",
+            file_size as f64 / (1024.0 * 1024.0)
+        ));
+    }
+    let dimensions = probe_source_dimensions(src);
+    if let Some((width, height)) = dimensions {
+        check_image_dimensions(width, height)?;
+    }
+    let estimate = estimate_file_decode_bytes(dimensions, file_size);
+    let Some(_permit) = budget.reserve(estimate, None) else {
+        return Err("解码内存预算不足，无法复制图片内容".to_string());
+    };
+    let bytes = fs::read(src).map_err(|e| format!("读取图片失败: {e}"))?;
+    let ext = src
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let format = image_format_of(&ext);
+    let mut img = decode(&bytes, format).map_err(|err| err.message)?;
+    apply_exif_orientation(&bytes, &mut img);
+    check_image_dimensions(img.width(), img.height())?;
+    let (width, height) = (img.width(), img.height());
+    let rgba = img.to_rgba8();
+    drop(img);
+    Ok((width, height, rgba.into_raw()))
+}
+
 fn decode(bytes: &[u8], format: Option<ImageFormat>) -> Result<DynamicImage, ThumbErr> {
     // 先按扩展名解码；失败后按文件内容签名再试一次（扩展名与内容不符的素材）。
     let first_err = match decode_with(bytes, format) {
@@ -470,6 +513,35 @@ mod tests {
         let ok = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
         assert_eq!((ok.thumb_width, ok.thumb_height), (220, 150));
         assert!(dst.is_file());
+    }
+
+    #[test]
+    fn decode_full_image_returns_original_pixels() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("full.png");
+        write_png(&src, 48, 32);
+        let budget = DecodeBudget::new(64 * 1024 * 1024);
+        let (width, height, rgba) = decode_full_image_rgba(&src, &budget).unwrap();
+        assert_eq!((width, height), (48, 32));
+        assert_eq!(rgba.len(), 48 * 32 * 4);
+        let offset = (7 * 48 + 5) * 4;
+        assert_eq!(&rgba[offset..offset + 4], &[5, 7, 180, 255]);
+
+        let broken = dir.path().join("broken.png");
+        fs::write(&broken, b"not an image").unwrap();
+        assert!(decode_full_image_rgba(&broken, &budget).is_err());
+    }
+
+    #[test]
+    fn decode_full_image_rejects_oversized_source_before_reading() {
+        let dir = tempdir().unwrap();
+        let big = dir.path().join("big.png");
+        let file = fs::File::create(&big).unwrap();
+        file.set_len(MAX_CLIPBOARD_SOURCE_BYTES + 1).unwrap();
+        drop(file);
+        let budget = DecodeBudget::new(64 * 1024 * 1024);
+        let err = decode_full_image_rgba(&big, &budget).unwrap_err();
+        assert!(err.contains("过大"), "unexpected error: {err}");
     }
 
     #[test]

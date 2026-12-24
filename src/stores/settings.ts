@@ -352,6 +352,15 @@ async function loadSettings(): Promise<void> {
     resolved.set(key, decode(spec, spec.default))
   }
 
+  // 旧版把纯黑直接保存在 theme 中：未显式保存过开关时，迁入“暗色默认纯黑”
+  const darkDefaultStored =
+    (backendOk && hasOwn(stored, 'darkDefaultBlack')) ||
+    legacyRawFor('darkDefaultBlack') !== null
+  if (!darkDefaultStored && resolved.get('theme') === 'black') {
+    resolved.set('darkDefaultBlack', true)
+    migrated.darkDefaultBlack = 'true'
+  }
+
   // 2) itemZoom：未开启“记忆缩放”时始终从默认值开始；旧版仅在开启时才保存过缩放值
   {
     const spec = specFor('itemZoom')

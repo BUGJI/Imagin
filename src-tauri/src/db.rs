@@ -463,47 +463,6 @@ impl AppDb {
             scan_exclude_hidden,
         })
     }
-
-    pub fn set_cache_settings(&self, settings: &CacheSettings) -> Result<()> {
-        let mut conn = self.lock();
-        let tx = conn.transaction()?;
-        {
-            let mut stmt = tx.prepare(
-                "INSERT INTO settings (key, value) VALUES (?1, ?2)
-                 ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-            )?;
-            stmt.execute(params![
-                CACHE_THUMB_WIDTH_KEY,
-                settings.thumb_width.to_string()
-            ])?;
-            stmt.execute(params![
-                CACHE_THUMB_QUALITY_KEY,
-                settings.thumb_quality.to_string()
-            ])?;
-            stmt.execute(params![
-                CACHE_DECODE_MEMORY_BUDGET_MB_KEY,
-                settings.decode_memory_budget_mb.to_string()
-            ])?;
-            stmt.execute(params![
-                CACHE_THUMB_FILTER_KEY,
-                settings.thumb_filter.as_str()
-            ])?;
-            stmt.execute(params![
-                CACHE_THUMB_SKIP_MAX_BYTES_KEY,
-                settings.thumb_skip_max_bytes.to_string()
-            ])?;
-            stmt.execute(params![
-                SCAN_EXCLUDE_HIDDEN_KEY,
-                settings.scan_exclude_hidden.to_string()
-            ])?;
-        }
-        tx.execute(
-            "DELETE FROM settings WHERE key = ?1",
-            params![LEGACY_CACHE_SETTINGS_KEY],
-        )?;
-        tx.commit()?;
-        Ok(())
-    }
 }
 
 #[cfg(test)]
@@ -651,18 +610,15 @@ mod tests {
         assert_eq!(defaults.thumb_quality, 80);
         assert_eq!(defaults.decode_memory_budget_mb, 1024);
 
-        db.set_cache_settings(&CacheSettings {
-            thumb_width: 1024,
-            thumb_quality: 90,
-            decode_memory_budget_mb: 2048,
-            thumb_filter: ThumbFilter::Lanczos3,
-            thumb_skip_max_bytes: 524288,
-            scan_exclude_hidden: false,
-        })
-        .unwrap();
+        db.set_setting(CACHE_THUMB_WIDTH_KEY, "1024").unwrap();
+        db.set_setting(CACHE_THUMB_QUALITY_KEY, "90").unwrap();
+        db.set_setting(CACHE_DECODE_MEMORY_BUDGET_MB_KEY, "2048")
+            .unwrap();
+        db.set_setting(CACHE_THUMB_FILTER_KEY, "lanczos3").unwrap();
+        db.set_setting(CACHE_THUMB_SKIP_MAX_BYTES_KEY, "524288")
+            .unwrap();
+        db.set_setting(SCAN_EXCLUDE_HIDDEN_KEY, "false").unwrap();
         let listed = db.list_settings().unwrap();
-        assert_eq!(listed.get("thumbWidth").map(String::as_str), Some("1024"));
-        assert_eq!(listed.get("thumbQuality").map(String::as_str), Some("90"));
         assert_eq!(
             listed
                 .get(CACHE_DECODE_MEMORY_BUDGET_MB_KEY)
@@ -670,16 +626,8 @@ mod tests {
             Some("2048")
         );
         assert_eq!(
-            listed.get("thumbFilter").map(String::as_str),
+            listed.get(CACHE_THUMB_FILTER_KEY).map(String::as_str),
             Some("lanczos3")
-        );
-        assert_eq!(
-            listed.get("thumbSkipMaxBytes").map(String::as_str),
-            Some("524288")
-        );
-        assert_eq!(
-            listed.get(SCAN_EXCLUDE_HIDDEN_KEY).map(String::as_str),
-            Some("false")
         );
         assert!(!listed.contains_key(LEGACY_CACHE_SETTINGS_KEY));
         let stored = db.get_cache_settings().unwrap();

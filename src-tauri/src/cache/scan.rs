@@ -170,12 +170,11 @@ where
                 }
             }
             // 隐藏过滤：跳过 . 开头的子目录与带隐藏属性的子目录（根目录本身即使隐藏也照常扫描）。
-            if exclude_hidden && entry.depth() > 0 && entry.file_type().is_dir() {
-                if name.to_string_lossy().starts_with('.') || is_hidden_dir(entry) {
-                    return false;
-                }
-            }
-            true
+            let hidden_dir = exclude_hidden
+                && entry.depth() > 0
+                && entry.file_type().is_dir()
+                && (name.to_string_lossy().starts_with('.') || is_hidden_dir(entry));
+            !hidden_dir
         });
 
     for entry in walker {

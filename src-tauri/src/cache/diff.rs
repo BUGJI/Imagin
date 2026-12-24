@@ -73,8 +73,7 @@ pub(super) fn collect_thumb_inventory(dir: &Path, needed: &HashSet<String>) -> T
     inventory
 }
 
-/// 收集缓存目录下的文件（`only_webp` 为真时只收集 `.webp` 缩略图）。
-
+/// 收集缓存目录下的文件（`needed` 中的源图对应缩略图是否存在及 WebP 头是否有效）。
 pub(super) fn load_existing_rows(
     conn: &Connection,
 ) -> rusqlite::Result<HashMap<String, ExistingRow>> {
@@ -241,12 +240,14 @@ pub(super) fn apply_scan(
                                 requeued = true;
                             }
                         }
-                        if !requeued && (old.width.is_none() || old.height.is_none()) {
-                            if file.width.is_some() && file.height.is_some() {
-                                dims_stmt.execute(params![file.width, file.height, file.rel])?;
-                                // 尺寸是此次增量更新产生的真实变更，计入 updated 以便任务结束时刷新列表。
-                                diff.updated += 1;
-                            }
+                        if !requeued
+                            && (old.width.is_none() || old.height.is_none())
+                            && file.width.is_some()
+                            && file.height.is_some()
+                        {
+                            dims_stmt.execute(params![file.width, file.height, file.rel])?;
+                            // 尺寸是此次增量更新产生的真实变更，计入 updated 以便任务结束时刷新列表。
+                            diff.updated += 1;
                         }
                     }
                 }

@@ -1,18 +1,25 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, watch, type Component } from 'vue'
-import { Settings as SettingsIcon } from 'lucide-vue-next'
+import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from 'vue'
+import { Search, Settings as SettingsIcon } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
 import type { SettingsSection } from '../types/settings'
 import AboutPage from './settings/AboutPage.vue'
 import CachePage from './settings/CachePage.vue'
+import {
+  searchSettings,
+  type SettingSearchResult,
+  type SettingsSearchEntry,
+} from './settings/catalog'
 import CardPage from './settings/CardPage.vue'
 import DevOptionsPage from './settings/DevOptionsPage.vue'
 import FavoritesPage from './settings/FavoritesPage.vue'
+import FoldersPage from './settings/FoldersPage.vue'
 import GridPage from './settings/GridPage.vue'
 import InterfacePage from './settings/InterfacePage.vue'
 import LightboxPage from './settings/LightboxPage.vue'
 import SettingsNav from './settings/SettingsNav.vue'
+import ShortcutsPage from './settings/ShortcutsPage.vue'
 import TagsPage from './settings/TagsPage.vue'
 import ThemePage from './settings/ThemePage.vue'
 
@@ -35,9 +42,11 @@ watch(
 const pageMap: Record<SettingsSection, Component> = {
   theme: ThemePage,
   interface: InterfacePage,
+  folders: FoldersPage,
   grid: GridPage,
   card: CardPage,
   lightbox: LightboxPage,
+  shortcuts: ShortcutsPage,
   cache: CachePage,
   favorites: FavoritesPage,
   tags: TagsPage,
@@ -49,10 +58,84 @@ const currentPage = computed(() => pageMap[active.value] ?? ThemePage)
 
 const contentRef = ref<HTMLElement | null>(null)
 watch(active, () => {
+  clearHighlight()
   void nextTick(() => {
     if (contentRef.value) contentRef.value.scrollTop = 0
   })
 })
+
+// ---------- 设置搜索与跳转定位 ----------
+
+const searchQuery = ref('')
+const searching = computed(() => searchQuery.value.trim().length > 0)
+const searchResults = computed(() => searchSettings(searchQuery.value))
+
+/** 正在等待页面切换完成后需要定位的设置项（含快捷键速查条目） */
+const pendingKey = ref<SettingsSearchEntry['key'] | null>(null)
+let highlightedRow: HTMLElement | null = null
+let highlightTimer = 0
+
+function clearHighlight(): void {
+  window.clearTimeout(highlightTimer)
+  highlightTimer = 0
+  highlightedRow?.classList.remove('setting-row-highlight')
+  highlightedRow = null
+}
+
+/** 滚动到待定位的设置行并短暂高亮 */
+function revealPendingSetting(): void {
+  const key = pendingKey.value
+  if (!key) return
+  pendingKey.value = null
+  const container = contentRef.value
+  const row = container?.querySelector<HTMLElement>(`[data-setting-key="${key}"]`)
+  if (!container || !row) return
+  clearHighlight()
+  const containerRect = container.getBoundingClientRect()
+  const rowRect = row.getBoundingClientRect()
+  const top =
+    container.scrollTop +
+    (rowRect.top - containerRect.top) -
+    (container.clientHeight - rowRect.height) / 2
+  container.scrollTo({ top: Math.max(0, top), behavior: 'smooth' })
+  row.classList.add('setting-row-highlight')
+  highlightedRow = row
+  highlightTimer = window.setTimeout(clearHighlight, 2400)
+}
+
+function onPageAfterEnter(): void {
+  revealPendingSetting()
+}
+
+function onSelectResult(result: SettingSearchResult): void {
+  const { entry } = result
+  searchQuery.value = ''
+  pendingKey.value = entry.key
+  if (active.value === entry.section) {
+    void nextTick(revealPendingSetting)
+    return
+  }
+  active.value = entry.section
+}
+
+function isImeEvent(event: Event | KeyboardEvent): boolean {
+  return event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)
+}
+
+function onSearchEnter(event: Event | KeyboardEvent): void {
+  if (isImeEvent(event)) return
+  event.preventDefault()
+  const first = searchResults.value[0]
+  if (first) onSelectResult(first)
+}
+
+function onSearchEsc(event: Event | KeyboardEvent): void {
+  if (isImeEvent(event)) return
+  if (!searchQuery.value) return
+  // 有搜索词时先清空搜索，避免 Esc 直接关闭整个设置弹窗
+  event.stopPropagation()
+  searchQuery.value = ''
+}
 
 function onVisible(visible: boolean): void {
   if (!visible) emit('close')
@@ -61,6 +144,8 @@ function onVisible(visible: boolean): void {
 function onPageRebuild(root: RootInfo): void {
   emit('rebuild', root)
 }
+
+onBeforeUnmount(clearHighlight)
 </script>
 
 <template>
@@ -81,9 +166,59 @@ function onPageRebuild(root: RootInfo): void {
     </template>
 
     <div class="settings-layout">
-      <SettingsNav v-model="active" />
+      <aside class="settings-side">
+        <div class="settings-search">
+          <el-input
+            v-model="searchQuery"
+            placeholder="搜索设置"
+            aria-label="搜索设置"
+            clearable
+            @keydown.enter="onSearchEnter"
+            @keydown.esc="onSearchEsc"
+          >
+            <template #prefix>
+              <el-icon><Search :size="14" /></el-icon>
+            </template>
+          </el-input>
+        </div>
+
+        <SettingsNav v-if="!searching" v-model="active" />
+        <div
+          v-else
+          class="settings-search-results"
+          role="listbox"
+          aria-label="设置搜索结果"
+        >
+          <button
+            v-for="result in searchResults"
+            :key="result.entry.key"
+            type="button"
+            role="option"
+            aria-selected="false"
+            class="settings-search-item"
+            @click="onSelectResult(result)"
+          >
+            <span class="settings-search-item-head">
+              <span class="settings-search-label">{{ result.entry.label }}</span>
+              <span class="settings-search-path">
+                {{ result.groupLabel ? `${result.groupLabel} · ` : '' }}{{ result.pageLabel }}
+              </span>
+            </span>
+            <span v-if="result.entry.desc" class="settings-search-desc">
+              {{ result.entry.desc }}
+            </span>
+          </button>
+          <p v-if="searchResults.length === 0" class="settings-search-empty">
+            没有找到相关设置
+          </p>
+          <p v-else class="settings-search-hint">
+            {{ searchResults.length }} 项结果 · 按 Enter 打开第一项
+          </p>
+        </div>
+      </aside>
+
       <div ref="contentRef" class="settings-content">
-        <Transition name="fade" mode="out-in">
+        <Transition name="fade" mode="out-in" @after-enter="onPageAfterEnter">
           <component
             :is="currentPage"
             :key="active"

@@ -80,8 +80,8 @@ function requestRebuild(): void {
       :keys="['thumbWidth', 'thumbQuality', 'decodeMemoryBudgetMb']"
     />
 
-    <SettingCard title="缩略图缓存">
-      <SettingRow label="缩略图最大宽度" desc="原图超过该宽度时等比缩小">
+    <SettingCard title="缩略图缓存" desc="调整缩略图生成参数，修改后需重建缓存生效">
+      <SettingRow label="缩略图最大宽度" desc="原图超过该宽度时等比缩小" setting-key="thumbWidth">
         <SettingSlider
           v-model="thumbWidth"
           :min="64"
@@ -92,7 +92,7 @@ function requestRebuild(): void {
           aria-label="缩略图最大宽度"
         />
       </SettingRow>
-      <SettingRow label="WebP 编码质量" desc="数值越低体积越小">
+      <SettingRow label="WebP 编码质量" desc="数值越低体积越小" setting-key="thumbQuality">
         <SettingSlider
           v-model="thumbQuality"
           :min="1"
@@ -105,6 +105,7 @@ function requestRebuild(): void {
       <SettingRow
         label="解码内存预算"
         desc="并行解码缩略图时估算的峰值内存上限，超出后排队等待"
+        setting-key="decodeMemoryBudgetMb"
       >
         <div class="setting-inline">
           <el-input-number
@@ -129,7 +130,7 @@ function requestRebuild(): void {
       </p>
     </Transition>
 
-    <SettingCard title="维护工具">
+    <SettingCard title="维护工具" desc="仅更新索引与缓存文件，不会修改或删除原始图片">
       <div class="field maintain-root-field">
         <div class="field-head">
           <label>维护文件夹</label>

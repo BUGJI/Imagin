@@ -231,12 +231,8 @@ fn map_image(r: &rusqlite::Row<'_>, root_id: i64) -> rusqlite::Result<ImageItem>
     })
 }
 
-/// 判断相对路径对应的图片是否存在于该根目录的缓存索引中。
-/// 协议处理器用它限制只能访问已索引的图片资源。
-pub fn image_is_indexed(root: &Path, rel: &str) -> bool {
-    let Some(conn) = open_readonly(root) else {
-        return false;
-    };
+/// 在已打开的只读连接上判断图片是否存在于缓存索引中。
+pub fn image_is_indexed_with(conn: &Connection, rel: &str) -> bool {
     conn.query_row("SELECT 1 FROM files WHERE rel = ?1", params![rel], |_| {
         Ok(())
     })
@@ -244,6 +240,15 @@ pub fn image_is_indexed(root: &Path, rel: &str) -> bool {
     .ok()
     .flatten()
     .is_some()
+}
+
+/// 判断相对路径对应的图片是否存在于该根目录的缓存索引中。
+/// 协议处理器用它限制只能访问已索引的图片资源。
+pub fn image_is_indexed(root: &Path, rel: &str) -> bool {
+    let Some(conn) = open_readonly(root) else {
+        return false;
+    };
+    image_is_indexed_with(&conn, rel)
 }
 
 /// 按给定的相对路径顺序取出图片元数据（不存在的条目会被忽略，例如已被删除的文件）。
@@ -297,6 +302,7 @@ fn wildcard_match(text: &[char], pattern: &[char]) -> bool {
 /// 跨根目录按文件名搜索（仅匹配文件名，不匹配路径）：
 /// - 含 `*` / `?` 时按通配符整体匹配，命中统一权重 60
 /// - 否则按子串匹配：完全相等 100 > 前缀 80 > 子串 60
+///
 /// 结果按权重降序、文件名升序排列。
 pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageItem>> {
     let q = query.trim();
@@ -354,6 +360,41 @@ pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageI
             .then_with(|| a.3.cmp(&b.3))
     });
     Ok(matched.into_iter().map(|(_, _, _, _, item)| item).collect())
+}
+
+/// 列出根目录下的所有文件夹（含多级子目录）及各自（递归）图片数量。
+pub fn list_folders(root: &Path) -> Result<Vec<FolderInfo>> {
+    let Some(conn) = open_readonly(root) else {
+        return Ok(Vec::new());
+    };
+    let mut stmt = conn.prepare("SELECT rel FROM files")?;
+    let rels = stmt
+        .query_map([], |r| r.get::<_, String>(0))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+
+    let mut counts: HashMap<String, u64> = HashMap::new();
+    for rel in rels {
+        for (idx, ch) in rel.char_indices() {
+            if ch == '/' && idx > 0 {
+                *counts.entry(rel[..idx].to_string()).or_insert(0) += 1;
+            }
+        }
+    }
+
+    let mut folders: Vec<FolderInfo> = counts
+        .into_iter()
+        .map(|(rel, count)| {
+            let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
+            FolderInfo { rel, name, count }
+        })
+        .collect();
+    folders.sort_by(|a, b| {
+        a.rel
+            .to_lowercase()
+            .cmp(&b.rel.to_lowercase())
+            .then_with(|| a.rel.cmp(&b.rel))
+    });
+    Ok(folders)
 }
 
 #[cfg(test)]
@@ -572,39 +613,4 @@ mod tests {
 
         assert!(search_images(&roots, "   ").unwrap().is_empty());
     }
-}
-
-/// 列出根目录下的所有文件夹（含多级子目录）及各自（递归）图片数量。
-pub fn list_folders(root: &Path) -> Result<Vec<FolderInfo>> {
-    let Some(conn) = open_readonly(root) else {
-        return Ok(Vec::new());
-    };
-    let mut stmt = conn.prepare("SELECT rel FROM files")?;
-    let rels = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-
-    let mut counts: HashMap<String, u64> = HashMap::new();
-    for rel in rels {
-        for (idx, ch) in rel.char_indices() {
-            if ch == '/' && idx > 0 {
-                *counts.entry(rel[..idx].to_string()).or_insert(0) += 1;
-            }
-        }
-    }
-
-    let mut folders: Vec<FolderInfo> = counts
-        .into_iter()
-        .map(|(rel, count)| {
-            let name = rel.rsplit('/').next().unwrap_or(&rel).to_string();
-            FolderInfo { rel, name, count }
-        })
-        .collect();
-    folders.sort_by(|a, b| {
-        a.rel
-            .to_lowercase()
-            .cmp(&b.rel.to_lowercase())
-            .then_with(|| a.rel.cmp(&b.rel))
-    });
-    Ok(folders)
 }

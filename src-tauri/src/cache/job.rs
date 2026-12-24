@@ -189,7 +189,9 @@ pub(super) fn run_job(
             .thread_name(|i| format!("imagin-probe-{i}"))
             .build()
             .map_err(|e| format!("创建尺寸探测线程池失败: {e}"))?;
-        let results: Vec<(usize, (Option<u32>, Option<u32>))> = probe_pool.install(|| {
+        // 探测结果：(扫描项下标, (宽, 高))
+        type ProbeResult = (usize, (Option<u32>, Option<u32>));
+        let results: Vec<ProbeResult> = probe_pool.install(|| {
             probe_indices
                 .par_iter()
                 .map(|&index| {

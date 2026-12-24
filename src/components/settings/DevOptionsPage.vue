@@ -6,7 +6,6 @@ import {
   imageBufferLazy,
   imagePreload,
   imageTallCap,
-  scanExcludeHidden,
   thumbFilter,
   thumbSkipMaxBytes,
 } from '../../stores/preferences'
@@ -24,7 +23,6 @@ const resetKeys: SettingKey[] = [
   'imageTallCap',
   'thumbFilter',
   'thumbSkipMaxBytes',
-  'scanExcludeHidden',
 ]
 
 const FILTER_OPTIONS = [
@@ -45,7 +43,7 @@ const skipText = computed(() =>
     <SettingPageHeader title="开发者选项" :keys="resetKeys" />
 
     <SettingCard>
-      <SettingRow label="启用开发者选项">
+      <SettingRow label="启用开发者选项" setting-key="devOptions">
         <el-switch v-model="devOptions" aria-label="启用开发者选项" />
       </SettingRow>
     </SettingCard>
@@ -55,10 +53,10 @@ const skipText = computed(() =>
       class="dev-card"
       :class="{ 'is-disabled': disabled }"
     >
-      <SettingRow label="缓冲区图片懒加载">
+      <SettingRow label="缓冲区图片懒加载" setting-key="imageBufferLazy">
         <el-switch v-model="imageBufferLazy" :disabled="disabled" aria-label="缓冲区图片懒加载" />
       </SettingRow>
-      <SettingRow label="预加载距离">
+      <SettingRow label="预加载距离" setting-key="imagePreload">
         <SettingSlider
           v-model="imagePreload"
           :min="0"
@@ -70,19 +68,13 @@ const skipText = computed(() =>
           aria-label="预加载距离"
         />
       </SettingRow>
-      <SettingRow label="卡片比例限制" desc="限制极端长宽比">
+      <SettingRow label="卡片比例限制" desc="限制极端长宽比" setting-key="imageTallCap">
         <el-switch v-model="imageTallCap" :disabled="disabled" aria-label="卡片比例限制" />
       </SettingRow>
     </SettingCard>
 
-    <SettingCard title="目录扫描" class="dev-card" :class="{ 'is-disabled': disabled }">
-      <SettingRow label="排除隐藏文件夹" desc="跳过以 . 开头或带隐藏属性的文件夹">
-        <el-switch v-model="scanExcludeHidden" :disabled="disabled" aria-label="排除隐藏文件夹" />
-      </SettingRow>
-    </SettingCard>
-
     <SettingCard title="图片压缩" class="dev-card" :class="{ 'is-disabled': disabled }">
-      <SettingRow label="缩放算法">
+      <SettingRow label="缩放算法" setting-key="thumbFilter">
         <el-select
           v-model="thumbFilter"
           :disabled="disabled"
@@ -100,6 +92,7 @@ const skipText = computed(() =>
       <SettingRow
         label="小图跳过压缩上限"
         desc="不超过缩略图宽度且文件小于该值时直接显示原图（0 = 不跳过）"
+        setting-key="thumbSkipMaxBytes"
       >
         <div class="setting-inline">
           <el-input-number

@@ -41,9 +41,9 @@ import {
 import { ZOOM_MIN, itemZoom, viewMode, zoomMax } from '../stores/preferences'
 import { rootManagerOpen } from '../stores/rootManager'
 import { rootDisplayName } from '../stores/rootPrefs'
-import { theme, toggleTheme } from '../stores/theme'
+import { darkDefaultBlack, theme, toggleTheme } from '../stores/theme'
 
-const props = defineProps<{ sidebarCollapsed: boolean }>()
+defineProps<{ sidebarCollapsed: boolean }>()
 const emit = defineEmits<{
   (e: 'toggle-sidebar'): void
   (e: 'open-settings'): void
@@ -108,7 +108,10 @@ function focusSearch(): void {
   searchRef.value?.select()
 }
 
-const themeToggleTitle = computed(() => (theme.value === 'light' ? '切换到暗色' : '切换到亮色'))
+const themeToggleTitle = computed(() => {
+  if (theme.value !== 'light') return '切换到亮色'
+  return darkDefaultBlack.value ? '切换到纯黑' : '切换到暗色'
+})
 
 const themeIcon = computed<Component>(() => {
   if (theme.value === 'light') return Sun

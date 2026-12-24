@@ -42,19 +42,8 @@ export interface TagInfo {
   createdAt: number
 }
 
-export type ThumbFilter = 'triangle' | 'catmullrom' | 'lanczos3'
-
 /** 缓存维护模式：更新索引 / 重建缓存 / 扫描缓存 / 清理缓存 */
 export type CacheJobMode = 'update' | 'rebuild' | 'scan-cache' | 'clean'
-
-export interface CacheSettings {
-  thumbWidth: number
-  thumbQuality: number
-  decodeMemoryBudgetMb: number
-  thumbFilter: ThumbFilter
-  thumbSkipMaxBytes: number
-  scanExcludeHidden: boolean
-}
 
 export interface RunningJob {
   rootId: number

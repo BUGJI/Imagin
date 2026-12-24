@@ -195,7 +195,7 @@ pub(super) struct ThumbPhaseOutcome {
 
 /// 执行缩略图生成阶段：共享原子下标 work-stealing，主线程批量落库并回调进度。
 pub(super) fn run_thumbnail_phase<F: FnMut(ThumbPhaseProgress)>(
-    mut conn: &mut Connection,
+    conn: &mut Connection,
     root: &Path,
     settings: &CacheSettings,
     cancel: &AtomicBool,
@@ -267,7 +267,7 @@ pub(super) fn run_thumbnail_phase<F: FnMut(ThumbPhaseProgress)>(
                         || last_flush.elapsed() >= Duration::from_millis(150);
                     if due {
                         if let Err(err) = flush_thumb_batch(
-                            &mut conn,
+                            conn,
                             root,
                             &mut batch,
                             &mut succeeded,
@@ -294,7 +294,7 @@ pub(super) fn run_thumbnail_phase<F: FnMut(ThumbPhaseProgress)>(
                 Err(RecvTimeoutError::Timeout) => {
                     if !batch.is_empty() {
                         if let Err(err) = flush_thumb_batch(
-                            &mut conn,
+                            conn,
                             root,
                             &mut batch,
                             &mut succeeded,
@@ -320,7 +320,7 @@ pub(super) fn run_thumbnail_phase<F: FnMut(ThumbPhaseProgress)>(
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     if let Err(err) = flush_thumb_batch(
-                        &mut conn,
+                        conn,
                         root,
                         &mut batch,
                         &mut succeeded,
@@ -355,9 +355,11 @@ mod tests {
 
     #[test]
     fn small_image_skip_only_applies_to_browser_decodable_formats() {
-        let mut settings = CacheSettings::default();
-        settings.thumb_width = 512;
-        settings.thumb_skip_max_bytes = 1024 * 1024;
+        let settings = CacheSettings {
+            thumb_width: 512,
+            thumb_skip_max_bytes: 1024 * 1024,
+            ..CacheSettings::default()
+        };
         let task = |ext: &str| PendingTask {
             rel: format!("a.{ext}"),
             ext: ext.to_string(),
