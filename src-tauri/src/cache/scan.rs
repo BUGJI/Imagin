@@ -1,11 +1,11 @@
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::UNIX_EPOCH;
 
 use image::ImageReader;
 use walkdir::{DirEntry, WalkDir};
 
 use crate::cache::db::CACHE_DIR_NAME;
+use crate::cache::fingerprint::FileFingerprint;
 use crate::cache::thumb::image_format_of;
 
 /// Windows 下判断目录是否带系统「隐藏」属性（FILE_ATTRIBUTE_HIDDEN）；其它平台无此概念，恒为 false。
@@ -32,10 +32,19 @@ pub struct ScannedFile {
     pub rel: String,
     pub name: String,
     pub ext: String,
-    pub size: u64,
-    pub mtime: i64,
+    pub fingerprint: FileFingerprint,
     pub width: Option<u32>,
     pub height: Option<u32>,
+}
+
+impl ScannedFile {
+    pub fn size(&self) -> u64 {
+        self.fingerprint.size
+    }
+
+    pub fn mtime_ms(&self) -> i64 {
+        self.fingerprint.mtime_ms()
+    }
 }
 
 /// 扫描时遇到的单个非致命错误（无权限/IO 错误的目录或文件）。
@@ -220,21 +229,13 @@ where
         let Some(rel) = rel_string(root, path) else {
             continue;
         };
-        let mtime = meta
-            .modified()
-            .ok()
-            .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-            .map(|d| d.as_millis() as i64)
-            .unwrap_or(0);
         let name = entry.file_name().to_string_lossy().into_owned();
-        let size = meta.len();
 
         files.push(ScannedFile {
             rel,
             name,
             ext,
-            size,
-            mtime,
+            fingerprint: FileFingerprint::from_metadata(&meta),
             width: None,
             height: None,
         });

@@ -14,6 +14,7 @@ import {
   itemZoom,
   viewMode,
 } from '../stores/preferences'
+import { findNavigationTarget } from '../utils/masonryNav'
 import ImageCard from './ImageCard.vue'
 import ImageContextMenu from './ImageContextMenu.vue'
 
@@ -160,71 +161,8 @@ async function focusCard(index: number): Promise<void> {
   el?.focus({ preventScroll: true })
 }
 
-/** 根据几何位置计算方向键 / Home / End / PageUp / PageDown 应移动到的卡片索引。 */
-function findTargetIndex(index: number, key: string): number | null {
-  const { boxes, cols, colW } = layout.value
-  const box = boxes[index]
-  if (!box) return null
-  const count = boxes.length
-  if (key === 'Home') return 0
-  if (key === 'End') return count - 1
-
-  const sameColumn = (candidate: LayoutBox): boolean => Math.abs(candidate.x - box.x) < 1
-  const centerY = box.y + box.h / 2
-
-  if (key === 'ArrowLeft' || key === 'ArrowRight') {
-    const col = Math.round(box.x / (colW + GAP))
-    const targetCol = col + (key === 'ArrowLeft' ? -1 : 1)
-    if (targetCol < 0 || targetCol >= cols) return null
-    const targetX = targetCol * (colW + GAP)
-    let best = -1
-    let bestDist = Infinity
-    for (let i = 0; i < count; i++) {
-      const candidate = boxes[i]!
-      if (Math.abs(candidate.x - targetX) > 1) continue
-      const dist = Math.abs(candidate.y + candidate.h / 2 - centerY)
-      if (dist < bestDist) {
-        bestDist = dist
-        best = i
-      }
-    }
-    return best >= 0 ? best : null
-  }
-
-  if (key === 'ArrowUp' || key === 'ArrowDown') {
-    if (key === 'ArrowDown') {
-      for (let i = index + 1; i < count; i++) {
-        if (sameColumn(boxes[i]!)) return i
-      }
-    } else {
-      for (let i = index - 1; i >= 0; i--) {
-        if (sameColumn(boxes[i]!)) return i
-      }
-    }
-    return null
-  }
-
-  if (key === 'PageUp' || key === 'PageDown') {
-    const targetY = box.y + (key === 'PageDown' ? 1 : -1) * viewportHeight.value * 0.85
-    let best = -1
-    let bestDist = Infinity
-    for (let i = 0; i < count; i++) {
-      const candidate = boxes[i]!
-      if (!sameColumn(candidate)) continue
-      const dist = Math.abs(candidate.y - targetY)
-      if (dist < bestDist) {
-        bestDist = dist
-        best = i
-      }
-    }
-    return best >= 0 && best !== index ? best : null
-  }
-
-  return null
-}
-
 function onCardMove(key: string, index: number): void {
-  const target = findTargetIndex(index, key)
+  const target = findNavigationTarget(layout.value, index, key, viewportHeight.value, GAP)
   if (target === null || target === index) return
   void focusCard(target)
 }

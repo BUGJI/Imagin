@@ -5,7 +5,7 @@ use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
 use std::sync::{Arc, Mutex, MutexGuard};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, Instant};
 
 use rayon::prelude::*;
 use rusqlite::{params, Connection, OptionalExtension};
@@ -14,6 +14,7 @@ use walkdir::WalkDir;
 
 use crate::cache::budget::DecodeBudget;
 use crate::cache::db::{self as cache_db, rel_to_os_path, thumb_path, thumbs_dir};
+use crate::cache::fingerprint::FileFingerprint;
 use crate::cache::scan::{probe_dimensions, scan_root, ScannedFile};
 use crate::cache::thumb::{encode_thumbnail, is_browser_decodable, ThumbErr, ThumbOk};
 use crate::db::now_ms;
@@ -330,8 +331,7 @@ struct DiffCounts {
 }
 
 struct ExistingRow {
-    size: u64,
-    mtime: i64,
+    fingerprint: FileFingerprint,
     width: Option<u32>,
     height: Option<u32>,
     thumb_state: String,
@@ -460,7 +460,7 @@ fn run_job(
         .filter(|(_, file)| match existing.get(&file.rel) {
             None => true,
             Some(old) => {
-                let content_changed = old.size != file.size || old.mtime != file.mtime;
+                let content_changed = old.fingerprint.changed_from(&file.fingerprint);
                 let dims_missing = old.width.is_none() || old.height.is_none();
                 content_changed || (dims_missing && (force || old.thumb_state != "failed"))
             }
@@ -1005,16 +1005,16 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
         let mut state_stmt =
             tx.prepare("SELECT thumb_state, thumb_cache_state FROM files WHERE rel = ?1")?;
         let mut insert_valid_stmt = tx.prepare(
-            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+            "INSERT INTO files (rel, name, ext, size, mtime, mtime_ns, width, height,
                 thumb_state, thumb_cache_state, thumb_width, thumb_height, thumb_bytes,
                 thumb_error, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'ok', 'valid', ?8, ?9, ?10, NULL, ?11)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'ok', 'valid', ?9, ?10, ?11, NULL, ?12)",
         )?;
         let mut insert_corrupt_stmt = tx.prepare(
-            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+            "INSERT INTO files (rel, name, ext, size, mtime, mtime_ns, width, height,
                 thumb_state, thumb_cache_state, thumb_width, thumb_height, thumb_bytes,
                 thumb_error, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', 'corrupt', NULL, NULL, NULL, ?8, ?9)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', 'corrupt', NULL, NULL, NULL, ?9, ?10)",
         )?;
         let mut update_valid_stmt = tx.prepare(
             "UPDATE files SET thumb_state = 'ok', thumb_cache_state = 'valid',
@@ -1069,6 +1069,7 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
             };
 
             let now = now_ms();
+            let source_fp = FileFingerprint::from_metadata(&meta);
             let existing: Option<(String, String)> = state_stmt
                 .query_row(params![src_rel], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
@@ -1085,18 +1086,13 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
                                 .and_then(|s| s.to_str())
                                 .unwrap_or("")
                                 .to_ascii_lowercase();
-                            let mtime = meta
-                                .modified()
-                                .ok()
-                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0);
                             insert_valid_stmt.execute(params![
                                 src_rel,
                                 name,
                                 ext,
-                                meta.len() as i64,
-                                mtime,
+                                source_fp.size as i64,
+                                source_fp.mtime_ms(),
+                                source_fp.mtime_ns,
                                 width,
                                 height,
                                 thumb_width,
@@ -1136,18 +1132,13 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
                                 .and_then(|s| s.to_str())
                                 .unwrap_or("")
                                 .to_ascii_lowercase();
-                            let mtime = meta
-                                .modified()
-                                .ok()
-                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                                .map(|d| d.as_millis() as i64)
-                                .unwrap_or(0);
                             insert_corrupt_stmt.execute(params![
                                 src_rel,
                                 name,
                                 ext,
-                                meta.len() as i64,
-                                mtime,
+                                source_fp.size as i64,
+                                source_fp.mtime_ms(),
+                                source_fp.mtime_ns,
                                 width,
                                 height,
                                 message,
@@ -1390,14 +1381,23 @@ fn run_clean_job(
 
 fn load_existing_rows(conn: &Connection) -> rusqlite::Result<HashMap<String, ExistingRow>> {
     let mut stmt = conn.prepare(
-        "SELECT rel, size, mtime, width, height, thumb_state, thumb_cache_state FROM files",
+        "SELECT rel, size, mtime, width, height, thumb_state, thumb_cache_state, mtime_ns
+         FROM files",
     )?;
     let rows = stmt.query_map([], |r| {
+        let size = r.get::<_, i64>(1)?.max(0) as u64;
+        let mtime_ms: i64 = r.get(2)?;
+        let mtime_ns: i64 = r.get(7)?;
+        // 兼容未写入 mtime_ns 的旧记录/测试数据：回退为毫秒精度。
+        let fingerprint = if mtime_ns == 0 && mtime_ms != 0 {
+            FileFingerprint::from_legacy_ms(size, mtime_ms)
+        } else {
+            FileFingerprint::from_parts(size, mtime_ns)
+        };
         Ok((
             r.get::<_, String>(0)?,
             ExistingRow {
-                size: r.get::<_, i64>(1)?.max(0) as u64,
-                mtime: r.get(2)?,
+                fingerprint,
                 width: r.get(3)?,
                 height: r.get(4)?,
                 thumb_state: r.get(5)?,
@@ -1449,17 +1449,17 @@ fn apply_scan(
     let tx = conn.transaction()?;
     {
         let mut insert_stmt = tx.prepare_cached(
-            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+            "INSERT INTO files (rel, name, ext, size, mtime, mtime_ns, width, height,
                 thumb_state, thumb_cache_state, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', 'missing', ?8)",
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, 'pending', 'missing', ?9)",
         )?;
         let mut update_stmt = tx.prepare_cached(
-            "UPDATE files SET name = ?1, ext = ?2, size = ?3, mtime = ?4,
-                width = ?5, height = ?6,
+            "UPDATE files SET name = ?1, ext = ?2, size = ?3, mtime = ?4, mtime_ns = ?5,
+                width = ?6, height = ?7,
                 thumb_state = 'pending', thumb_cache_state = 'missing',
                 thumb_width = NULL, thumb_height = NULL,
-                thumb_bytes = NULL, thumb_error = NULL, updated_at = ?7
-             WHERE rel = ?8",
+                thumb_bytes = NULL, thumb_error = NULL, updated_at = ?8
+             WHERE rel = ?9",
         )?;
         let mut dims_stmt = tx.prepare_cached(
             "UPDATE files SET width = ?1, height = ?2
@@ -1483,8 +1483,9 @@ fn apply_scan(
                         file.rel,
                         file.name,
                         file.ext,
-                        file.size as i64,
-                        file.mtime,
+                        file.fingerprint.size as i64,
+                        file.mtime_ms(),
+                        file.fingerprint.mtime_ns,
                         file.width,
                         file.height,
                         now
@@ -1492,7 +1493,7 @@ fn apply_scan(
                     diff.added += 1;
                 }
                 Some(old) => {
-                    let content_changed = old.size != file.size || old.mtime != file.mtime;
+                    let content_changed = old.fingerprint.changed_from(&file.fingerprint);
                     if force || content_changed {
                         // 旧缩略图在事务提交后统一删除：事务内不做文件 IO，
                         // 文件删除失败也不会回滚索引。
@@ -1508,8 +1509,9 @@ fn apply_scan(
                         update_stmt.execute(params![
                             file.name,
                             file.ext,
-                            file.size as i64,
-                            file.mtime,
+                            file.fingerprint.size as i64,
+                            file.mtime_ms(),
+                            file.fingerprint.mtime_ns,
                             width,
                             height,
                             now,
@@ -1827,19 +1829,13 @@ mod tests {
         img.save_with_format(&src, image::ImageFormat::Png).unwrap();
 
         let meta = fs::metadata(&src).unwrap();
-        let mtime = meta
-            .modified()
-            .unwrap()
-            .duration_since(UNIX_EPOCH)
-            .unwrap()
-            .as_millis() as i64;
+        let fingerprint = FileFingerprint::from_metadata(&meta);
         let (width, height) = probe_dimensions(&src);
         let file = ScannedFile {
             rel: "album/a.png".to_string(),
             name: "a.png".to_string(),
             ext: "png".to_string(),
-            size: meta.len(),
-            mtime,
+            fingerprint,
             width,
             height,
         };
@@ -1876,8 +1872,10 @@ mod tests {
 
         // 变化：重新排队，旧缩略图在事务完成后被清理
         let mut changed = file.clone();
-        changed.size += 1;
-        changed.mtime += 1;
+        changed.fingerprint = FileFingerprint::from_parts(
+            file.fingerprint.size + 1,
+            file.fingerprint.mtime_ns + 1_000_000,
+        );
         let existing = load_existing_rows(&conn).unwrap();
         let diff3 = apply_scan(&mut conn, root, existing, &[changed], false, true).unwrap();
         assert_eq!(diff3.updated, 1);
@@ -1901,8 +1899,7 @@ mod tests {
             rel: "album/a.png".to_string(),
             name: "a.png".to_string(),
             ext: "png".to_string(),
-            size: 1,
-            mtime: 1,
+            fingerprint: FileFingerprint::from_legacy_ms(1, 1),
             width: Some(1),
             height: Some(1),
         };
@@ -2188,6 +2185,47 @@ mod tests {
     }
 
     #[test]
+    fn apply_scan_detects_same_size_sub_millisecond_change() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("album")).unwrap();
+        let file = |mtime_ns| ScannedFile {
+            rel: "album/a.png".to_string(),
+            name: "a.png".to_string(),
+            ext: "png".to_string(),
+            fingerprint: FileFingerprint::from_parts(10, mtime_ns),
+            width: Some(10),
+            height: Some(10),
+        };
+        let mut conn = db::open_job_conn(root).unwrap();
+        let first = file(1_700_000_000_123_000_001);
+        let existing = load_existing_rows(&conn).unwrap();
+        apply_scan(
+            &mut conn,
+            root,
+            existing,
+            std::slice::from_ref(&first),
+            false,
+            true,
+        )
+        .unwrap();
+
+        let second = file(1_700_000_000_123_000_002);
+        let existing = load_existing_rows(&conn).unwrap();
+        let diff = apply_scan(&mut conn, root, existing, &[second], false, true).unwrap();
+        assert_eq!(diff.updated, 1);
+        assert_eq!(diff.unchanged, 0);
+        let stored_ns: i64 = conn
+            .query_row(
+                "SELECT mtime_ns FROM files WHERE rel = 'album/a.png'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored_ns, 1_700_000_000_123_000_002);
+    }
+
+    #[test]
     fn apply_scan_repairs_corrupt_thumbnail_cache() {
         let dir = tempdir().unwrap();
         let root = dir.path();
@@ -2196,8 +2234,7 @@ mod tests {
             rel: "album/a.png".to_string(),
             name: "a.png".to_string(),
             ext: "png".to_string(),
-            size: 1,
-            mtime: 1,
+            fingerprint: FileFingerprint::from_legacy_ms(1, 1),
             width: Some(10),
             height: Some(10),
         };

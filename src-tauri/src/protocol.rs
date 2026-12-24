@@ -1,14 +1,110 @@
 use std::fs;
-use std::time::UNIX_EPOCH;
+use std::io::Read;
+use std::sync::{Condvar, Mutex};
+use std::time::{Duration, Instant, UNIX_EPOCH};
 
 use percent_encoding::percent_decode_str;
 use tauri::http::{header, Method, Request, Response, StatusCode};
 use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder, Wry};
 
-use crate::cache::db::{rel_to_os_path, thumb_path};
+use crate::cache::db::{
+    image_is_indexed, rel_to_os_path, thumb_path, CACHE_DIR_NAME, THUMBS_DIR_NAME,
+};
+use crate::cache::thumb::image_format_of;
 use crate::state::AppState;
 
 const MAX_REL_DEPTH: usize = 64;
+/// 自定义协议响应在内存中缓冲的单文件上限（Tauri 协议 API 要求完整响应体）。
+const MAX_RESPONSE_BYTES: u64 = 256 * 1024 * 1024;
+/// 同时在途响应占用的总字节上限，避免并发请求大图把内存翻倍。
+const MAX_IN_FLIGHT_RESPONSE_BYTES: u64 = 512 * 1024 * 1024;
+/// 同时在途响应数量上限。
+const MAX_IN_FLIGHT_RESPONSES: usize = 4;
+/// 等待响应预算的最长时间，超时返回 503。
+const RESPONSE_BUDGET_TIMEOUT: Duration = Duration::from_secs(30);
+
+struct BudgetState {
+    in_flight: usize,
+    reserved_bytes: u64,
+}
+
+struct ResponseBudget {
+    max_in_flight: usize,
+    max_bytes: u64,
+    timeout: Duration,
+    state: Mutex<BudgetState>,
+    released: Condvar,
+}
+
+impl ResponseBudget {
+    const fn new(max_in_flight: usize, max_bytes: u64, timeout: Duration) -> Self {
+        Self {
+            max_in_flight,
+            max_bytes,
+            timeout,
+            state: Mutex::new(BudgetState {
+                in_flight: 0,
+                reserved_bytes: 0,
+            }),
+            released: Condvar::new(),
+        }
+    }
+
+    fn acquire(&'static self, bytes: u64) -> Option<ResponsePermit> {
+        let bytes = bytes.max(1);
+        if bytes > self.max_bytes {
+            return None;
+        }
+        let mut state = self.state.lock().unwrap_or_else(|e| e.into_inner());
+        let deadline = Instant::now() + self.timeout;
+        loop {
+            if state.in_flight < self.max_in_flight
+                && state.reserved_bytes.saturating_add(bytes) <= self.max_bytes
+            {
+                state.in_flight += 1;
+                state.reserved_bytes = state.reserved_bytes.saturating_add(bytes);
+                return Some(ResponsePermit {
+                    budget: self,
+                    bytes,
+                });
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            let (guard, _) = self
+                .released
+                .wait_timeout(state, deadline - now)
+                .unwrap_or_else(|e| e.into_inner());
+            state = guard;
+        }
+    }
+}
+
+struct ResponsePermit {
+    budget: &'static ResponseBudget,
+    bytes: u64,
+}
+
+impl Drop for ResponsePermit {
+    fn drop(&mut self) {
+        let mut state = self
+            .budget
+            .state
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        state.in_flight = state.in_flight.saturating_sub(1);
+        state.reserved_bytes = state.reserved_bytes.saturating_sub(self.bytes);
+        drop(state);
+        self.budget.released.notify_all();
+    }
+}
+
+static RESPONSE_BUDGET: ResponseBudget = ResponseBudget::new(
+    MAX_IN_FLIGHT_RESPONSES,
+    MAX_IN_FLIGHT_RESPONSE_BYTES,
+    RESPONSE_BUDGET_TIMEOUT,
+);
 
 /// 自定义协议 `imagin://` 的异步入口（Windows/Android 下实际为 `http://imagin.localhost/`）。
 /// URL 形式：`/<rootId>/<thumb|orig>/<percent-encoded rel path>?v=<mtime>`
@@ -19,21 +115,36 @@ pub fn handle(
 ) {
     let app = ctx.app_handle().clone();
     tauri::async_runtime::spawn(async move {
-        let response = serve(&app, &request).await;
+        let (response, permit) = serve(&app, &request).await;
         responder.respond(response);
+        // 持有响应预算许可直到响应交给 WebView，限制并发缓冲峰值。
+        drop(permit);
     });
 }
 
-async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>> {
+async fn serve(
+    app: &AppHandle,
+    request: &Request<Vec<u8>>,
+) -> (Response<Vec<u8>>, Option<ResponsePermit>) {
+    let method = request.method();
+    if method != Method::GET && method != Method::HEAD {
+        return (text_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"), None);
+    }
+
     let raw_path = request.uri().path();
     let Some((root_id, kind, rel)) = parse_path(raw_path) else {
-        return text_response(StatusCode::BAD_REQUEST, "bad request");
+        return (text_response(StatusCode::BAD_REQUEST, "bad request"), None);
     };
 
     let root = match app.state::<AppState>().root_path(root_id) {
         Some(path) => path,
-        None => return text_response(StatusCode::NOT_FOUND, "root not found"),
+        None => return (text_response(StatusCode::NOT_FOUND, "root not found"), None),
     };
+
+    // 仅允许已支持并与图片相关的扩展名；真正的访问范围还会由索引记录进一步收紧。
+    if !is_allowed_image_rel(&rel) {
+        return (text_response(StatusCode::FORBIDDEN, "forbidden"), None);
+    }
 
     let is_thumb = kind == "thumb";
     let target = if is_thumb {
@@ -41,30 +152,19 @@ async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
     } else {
         root.join(rel_to_os_path(&rel))
     };
-
-    // 规范化后再确认目标仍在允许的目录内，防止符号链接/路径逃逸。
-    let Ok(canonical) = dunce::canonicalize(&target) else {
-        return text_response(StatusCode::NOT_FOUND, "not found");
-    };
-    let allowed = if is_thumb {
-        let thumbs_dir = root
-            .join(crate::cache::db::CACHE_DIR_NAME)
-            .join(crate::cache::db::THUMBS_DIR_NAME);
-        match dunce::canonicalize(&thumbs_dir) {
-            Ok(dir) => canonical.starts_with(&dir),
-            Err(_) => false,
-        }
+    let allowed_dir = if is_thumb {
+        root.join(CACHE_DIR_NAME).join(THUMBS_DIR_NAME)
     } else {
-        canonical.starts_with(&root)
+        root.clone()
     };
-    if !allowed {
-        return text_response(StatusCode::FORBIDDEN, "forbidden");
-    }
 
     let (mime, cache_control) = if is_thumb {
         ("image/webp", "public, max-age=31536000, immutable")
     } else {
-        (mime_for(&rel), "no-cache")
+        match mime_for(&rel) {
+            Some(mime) => (mime, "no-cache"),
+            None => return (text_response(StatusCode::FORBIDDEN, "forbidden"), None),
+        }
     };
 
     let if_none_match = request
@@ -72,79 +172,175 @@ async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
         .get(header::IF_NONE_MATCH)
         .and_then(|v| v.to_str().ok())
         .map(|s| s.to_string());
-    let is_head = request.method() == Method::HEAD;
+    let is_head = method == Method::HEAD;
 
-    let file_path = canonical.clone();
-    let read_result = tauri::async_runtime::spawn_blocking(move || -> std::io::Result<FileRead> {
-        let meta = fs::metadata(&file_path)?;
+    let root_for_check = root.clone();
+    let read_result = tauri::async_runtime::spawn_blocking(move || -> ReadOutcome {
+        // 规范化后再确认目标仍在允许的目录内，防止符号链接/路径逃逸。
+        let Ok(canonical) = dunce::canonicalize(&target) else {
+            return ReadOutcome::NotFound;
+        };
+        let Ok(allowed_root) = dunce::canonicalize(&allowed_dir) else {
+            return ReadOutcome::NotFound;
+        };
+        if !canonical.starts_with(&allowed_root) {
+            return ReadOutcome::Forbidden;
+        }
+        // 原图/缩略图都必须对应缓存索引中的图片记录，不能读取根目录内任意文件。
+        if !image_is_indexed(&root_for_check, &rel) {
+            return ReadOutcome::Forbidden;
+        }
+        let meta = match fs::metadata(&canonical) {
+            Ok(meta) if meta.is_file() => meta,
+            Ok(_) => return ReadOutcome::Forbidden,
+            Err(_) => return ReadOutcome::NotFound,
+        };
         let etag = make_etag(&meta);
         let file_len = meta.len();
         if if_none_match
             .as_deref()
             .is_some_and(|value| etag_matches(value, &etag))
         {
-            return Ok(FileRead {
+            return ReadOutcome::File(FileRead {
                 bytes: Vec::new(),
                 etag,
                 file_len,
                 not_modified: true,
+                permit: None,
             });
         }
-        let bytes = if is_head {
-            Vec::new()
-        } else {
-            fs::read(&file_path)?
+        if is_head {
+            return ReadOutcome::File(FileRead {
+                bytes: Vec::new(),
+                etag,
+                file_len,
+                not_modified: false,
+                permit: None,
+            });
+        }
+        if file_len > MAX_RESPONSE_BYTES {
+            return ReadOutcome::TooLarge;
+        }
+        let Some(permit) = RESPONSE_BUDGET.acquire(file_len) else {
+            return ReadOutcome::Busy;
         };
-        Ok(FileRead {
-            bytes,
-            etag,
-            file_len,
-            not_modified: false,
-        })
+        match read_bounded(&canonical, file_len, MAX_RESPONSE_BYTES) {
+            Ok(bytes) => ReadOutcome::File(FileRead {
+                bytes,
+                etag,
+                file_len,
+                not_modified: false,
+                permit: Some(permit),
+            }),
+            Err(BoundedReadError::TooLarge) => ReadOutcome::TooLarge,
+            Err(BoundedReadError::Io) => ReadOutcome::Failed,
+        }
     })
     .await;
 
-    let read = match read_result {
-        Ok(Ok(read)) => read,
-        Ok(Err(_)) => return text_response(StatusCode::NOT_FOUND, "not found"),
-        Err(_) => return text_response(StatusCode::INTERNAL_SERVER_ERROR, "read failed"),
+    let outcome = match read_result {
+        Ok(outcome) => outcome,
+        Err(_) => return (text_response(StatusCode::INTERNAL_SERVER_ERROR, "read failed"), None),
     };
 
-    if read.not_modified {
-        let mut builder = Response::builder()
-            .status(StatusCode::NOT_MODIFIED)
-            .header(header::ETAG, &read.etag)
-            .header(header::CACHE_CONTROL, cache_control);
-        if cache_control.contains("immutable") {
-            builder = builder.header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+    let read = match outcome {
+        ReadOutcome::File(read) => read,
+        ReadOutcome::NotFound => return (text_response(StatusCode::NOT_FOUND, "not found"), None),
+        ReadOutcome::Forbidden => {
+            return (text_response(StatusCode::FORBIDDEN, "forbidden"), None)
         }
-        return builder.body(Vec::new()).unwrap_or_else(|_| {
+        ReadOutcome::TooLarge => {
+            return (
+                text_response(StatusCode::PAYLOAD_TOO_LARGE, "file too large"),
+                None,
+            )
+        }
+        ReadOutcome::Busy => {
+            return (
+                text_response(StatusCode::SERVICE_UNAVAILABLE, "server busy"),
+                None,
+            )
+        }
+        ReadOutcome::Failed => {
+            return (text_response(StatusCode::INTERNAL_SERVER_ERROR, "read failed"), None)
+        }
+    };
+
+    let FileRead {
+        bytes,
+        etag,
+        file_len,
+        not_modified,
+        permit,
+    } = read;
+
+    // 本应用只通过 <img> 消费该协议，不需要跨源脚本读取；不返回通配
+    // Access-Control-Allow-Origin，避免其他来源的页面读取响应内容。
+    if not_modified {
+        let builder = Response::builder()
+            .status(StatusCode::NOT_MODIFIED)
+            .header(header::ETAG, &etag)
+            .header(header::CACHE_CONTROL, cache_control);
+        let response = builder.body(Vec::new()).unwrap_or_else(|_| {
             text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error")
         });
+        return (response, permit);
     }
 
     // HEAD 不读取文件内容，Content-Length 必须来自文件元数据。
     let content_length = if is_head {
-        read.file_len
+        file_len
     } else {
-        read.bytes.len() as u64
+        bytes.len() as u64
     };
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
         .header(header::CONTENT_LENGTH, content_length.to_string())
         .header(header::CACHE_CONTROL, cache_control)
-        .header(header::ETAG, &read.etag)
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
+        .header(header::ETAG, &etag);
     if is_head {
         builder = builder.header(header::ACCEPT_RANGES, "none");
-        return builder.body(Vec::new()).unwrap_or_else(|_| {
+        let response = builder.body(Vec::new()).unwrap_or_else(|_| {
             text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error")
         });
+        return (response, permit);
     }
-    builder
-        .body(read.bytes)
-        .unwrap_or_else(|_| text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error"))
+    let response = builder
+        .body(bytes)
+        .unwrap_or_else(|_| text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error"));
+    (response, permit)
+}
+
+enum ReadOutcome {
+    File(FileRead),
+    NotFound,
+    Forbidden,
+    TooLarge,
+    Busy,
+    Failed,
+}
+
+#[derive(Debug)]
+enum BoundedReadError {
+    TooLarge,
+    Io,
+}
+
+fn read_bounded(
+    path: &std::path::Path,
+    expected_len: u64,
+    max_bytes: u64,
+) -> Result<Vec<u8>, BoundedReadError> {
+    let file = fs::File::open(path).map_err(|_| BoundedReadError::Io)?;
+    let mut bytes = Vec::with_capacity(expected_len.min(8 * 1024 * 1024) as usize);
+    file.take(max_bytes.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|_| BoundedReadError::Io)?;
+    if bytes.len() as u64 > max_bytes {
+        return Err(BoundedReadError::TooLarge);
+    }
+    Ok(bytes)
 }
 
 struct FileRead {
@@ -152,6 +348,7 @@ struct FileRead {
     etag: String,
     file_len: u64,
     not_modified: bool,
+    permit: Option<ResponsePermit>,
 }
 
 fn make_etag(meta: &fs::Metadata) -> String {
@@ -207,27 +404,35 @@ fn parse_path(raw: &str) -> Option<(i64, &str, String)> {
     Some((root_id, kind, segments.join("/")))
 }
 
-fn mime_for(rel: &str) -> &'static str {
+fn is_allowed_image_rel(rel: &str) -> bool {
+    let ext = rel
+        .rsplit_once('.')
+        .map(|(_, ext)| ext.to_ascii_lowercase())
+        .unwrap_or_default();
+    image_format_of(&ext).is_some()
+}
+
+fn mime_for(rel: &str) -> Option<&'static str> {
     let ext = rel
         .rsplit_once('.')
         .map(|(_, ext)| ext.to_ascii_lowercase())
         .unwrap_or_default();
     match ext.as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        "bmp" => "image/bmp",
-        "ico" => "image/x-icon",
-        "tif" | "tiff" => "image/tiff",
-        "avif" => "image/avif",
-        "tga" => "image/x-tga",
-        "qoi" => "image/qoi",
-        "hdr" => "image/vnd.radiance",
-        "dds" => "image/vnd-ms.dds",
-        "pnm" | "pbm" | "pgm" | "ppm" | "pam" => "image/x-portable-anymap",
-        "svg" => "image/svg+xml",
-        _ => "application/octet-stream",
+        "png" => Some("image/png"),
+        "jpg" | "jpeg" => Some("image/jpeg"),
+        "gif" => Some("image/gif"),
+        "webp" => Some("image/webp"),
+        "bmp" => Some("image/bmp"),
+        "ico" => Some("image/x-icon"),
+        "tif" | "tiff" => Some("image/tiff"),
+        "avif" => Some("image/avif"),
+        "tga" => Some("image/x-tga"),
+        "qoi" => Some("image/qoi"),
+        "hdr" => Some("image/vnd.radiance"),
+        "dds" => Some("image/vnd-ms.dds"),
+        "pnm" | "pbm" | "pgm" | "ppm" | "pam" => Some("image/x-portable-anymap"),
+        "svg" => Some("image/svg+xml"),
+        _ => None,
     }
 }
 
@@ -235,14 +440,13 @@ fn text_response(status: StatusCode, message: &str) -> Response<Vec<u8>> {
     Response::builder()
         .status(status)
         .header(header::CONTENT_TYPE, "text/plain; charset=utf-8")
-        .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*")
         .body(message.as_bytes().to_vec())
         .unwrap_or_else(|_| Response::new(Vec::new()))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::parse_path;
+    use super::*;
 
     #[test]
     fn parses_valid_image_path() {
@@ -270,5 +474,43 @@ mod tests {
         assert!(parse_path("/1/orig/a%2Fb.png").is_none());
         assert!(parse_path("/1/orig/a%5Cb.png").is_none());
         assert!(parse_path("/1/orig/a%00b.png").is_none());
+    }
+
+    #[test]
+    fn allowlist_accepts_images_and_rejects_other_files() {
+        for rel in ["a.png", "dir/photo.JPG", "x.tiff", "a.qoi", "b.webp"] {
+            assert!(is_allowed_image_rel(rel), "{rel} should be allowed");
+            assert!(mime_for(rel).is_some_and(|m| m.starts_with("image/")));
+        }
+        for rel in ["notes.txt", "secret.json", "a.html", "run.exe", "noext", "a.svg"] {
+            assert!(!is_allowed_image_rel(rel), "{rel} should be rejected");
+        }
+    }
+
+    #[test]
+    fn bounded_read_rejects_files_over_limit() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("a.bin");
+        fs::write(&path, b"123456789").unwrap();
+        assert_eq!(read_bounded(&path, 9, 9).unwrap(), b"123456789");
+        assert!(matches!(
+            read_bounded(&path, 9, 8),
+            Err(BoundedReadError::TooLarge)
+        ));
+    }
+
+    #[test]
+    fn response_budget_limits_count_bytes_and_releases() {
+        let budget: &'static ResponseBudget =
+            Box::leak(Box::new(ResponseBudget::new(2, 100, Duration::from_millis(30))));
+        let first = budget.acquire(60).unwrap();
+        assert!(budget.acquire(60).is_none()); // 60 + 60 > 100，等待超时
+        let second = budget.acquire(40).unwrap();
+        assert!(budget.acquire(1).is_none()); // 并发数量已达上限
+        drop(first);
+        let third = budget.acquire(30).unwrap();
+        drop(second);
+        drop(third);
+        assert!(budget.acquire(100).is_some());
     }
 }

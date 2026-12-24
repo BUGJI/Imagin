@@ -115,6 +115,7 @@ pub fn open_job_conn(root: &Path) -> Result<Connection> {
             ext TEXT NOT NULL,
             size INTEGER NOT NULL,
             mtime INTEGER NOT NULL,
+            mtime_ns INTEGER NOT NULL DEFAULT 0,
             width INTEGER,
             height INTEGER,
             thumb_state TEXT NOT NULL DEFAULT 'pending',
@@ -148,6 +149,13 @@ fn migrate_files_schema(conn: &Connection) -> rusqlite::Result<()> {
              END",
             [],
         )?;
+    }
+    if !columns.iter().any(|name| name == "mtime_ns") {
+        conn.execute_batch(
+            "ALTER TABLE files ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;",
+        )?;
+        // 旧记录只保存毫秒时间戳，迁移为纳秒；后续扫描能识别亚毫秒变化。
+        conn.execute("UPDATE files SET mtime_ns = mtime * 1000000", [])?;
     }
     conn.execute(
         "UPDATE files SET thumb_state = 'pending' WHERE thumb_state = ?1",
@@ -223,6 +231,23 @@ fn map_image(r: &rusqlite::Row<'_>, root_id: i64) -> rusqlite::Result<ImageItem>
         has_thumb: r.get::<_, i64>(7)? != 0,
         thumb_version: r.get(8)?,
     })
+}
+
+/// 判断相对路径对应的图片是否存在于该根目录的缓存索引中。
+/// 协议处理器用它限制只能访问已索引的图片资源。
+pub fn image_is_indexed(root: &Path, rel: &str) -> bool {
+    let Some(conn) = open_readonly(root) else {
+        return false;
+    };
+    conn.query_row(
+        "SELECT 1 FROM files WHERE rel = ?1",
+        params![rel],
+        |_| Ok(()),
+    )
+    .optional()
+    .ok()
+    .flatten()
+    .is_some()
 }
 
 /// 按给定的相对路径顺序取出图片元数据（不存在的条目会被忽略，例如已被删除的文件）。
@@ -358,6 +383,9 @@ mod tests {
         let all = list_images(root, 7, "").unwrap();
         assert_eq!(all.len(), 4);
         assert!(all.iter().all(|i| i.root_id == 7));
+        assert!(image_is_indexed(root, "a/1.png"));
+        assert!(!image_is_indexed(root, "a/missing.png"));
+        assert!(!image_is_indexed(root, "../outside.png"));
 
         let folder_a = list_images(root, 7, "a").unwrap();
         assert_eq!(folder_a.len(), 2);
@@ -425,6 +453,14 @@ mod tests {
             )
             .unwrap();
         assert_eq!(legacy, ("ok".to_string(), "unknown".to_string()));
+        let legacy_ns: i64 = conn
+            .query_row(
+                "SELECT mtime_ns FROM files WHERE rel = 'legacy.png'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(legacy_ns, 1_000_000);
         let recovered: String = conn
             .query_row(
                 "SELECT thumb_state FROM files WHERE rel = 'proc.png'",
