@@ -1,7 +1,7 @@
 {
   "name": "imagin",
   "private": true,
-  "version": "0.1.0",
+  "version": "0.1.1",
   "type": "module",
   "description": "Imagin - 轻量高性能本地图片浏览器",
   "scripts": {
