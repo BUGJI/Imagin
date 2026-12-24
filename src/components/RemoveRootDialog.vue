@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 
 import type { RootInfo } from '../api/types'
+import { rootDisplayName } from '../stores/rootPrefs'
 
 const props = defineProps<{ root: RootInfo; busy: boolean }>()
 const emit = defineEmits<{
@@ -29,15 +30,15 @@ function onVisible(visible: boolean): void {
     @update:model-value="onVisible"
   >
     <p class="dialog-text">
-      移除「<strong>{{ props.root.name }}</strong>」？
+      移除「<strong>{{ rootDisplayName(props.root) }}</strong>」？
     </p>
-    <p class="dialog-sub">仅从列表移除，不删除原始图片。</p>
+    <p class="dialog-sub">不删除原图。</p>
 
     <el-checkbox v-model="deleteCache" :disabled="props.busy">
       同时删除缓存目录 <code>.imagin_cache</code>
     </el-checkbox>
     <p v-if="deleteCache" class="dialog-hint">
-      将删除 {{ props.root.path }}/.imagin_cache（全部 WebP 缩略图与索引）。重新添加后需重建缓存。
+      将删除 {{ props.root.path }}/.imagin_cache
     </p>
 
     <template #footer>

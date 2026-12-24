@@ -3,6 +3,7 @@ import { ref } from 'vue'
 import { pickFolder } from '../api/backend'
 import { enqueue } from './job'
 import { addFolder } from './library'
+import { rootDisplayName } from './rootPrefs'
 import { toast } from './toast'
 
 export const addingFolder = ref(false)
@@ -18,7 +19,7 @@ export async function addFolderFlow(path?: string): Promise<void> {
     const folder = path ?? (await pickFolder())
     if (!folder) return
     const root = await addFolder(folder)
-    toast.success(`已添加「${root.name}」`)
+    toast.success(`已添加「${rootDisplayName(root)}」`)
     enqueue(root.id, 'update')
   } catch (err) {
     toast.error(err)

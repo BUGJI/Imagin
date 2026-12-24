@@ -23,6 +23,33 @@ export interface SettingSpec<T = unknown> {
   normalize?: (value: T) => T
 }
 
+/** json 型路径列表：只保留非空字符串并去重 */
+function normalizePathList(value: unknown): string[] {
+  if (!Array.isArray(value)) return []
+  const result: string[] = []
+  for (const item of value) {
+    if (typeof item === 'string' && item !== '' && !result.includes(item)) result.push(item)
+  }
+  return result
+}
+
+/** json 型文件夹别名表：path -> 显示名（非空字符串） */
+function normalizeAliasMap(value: unknown): Record<string, string> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+  const result: Record<string, string> = {}
+  for (const [path, alias] of Object.entries(value as Record<string, unknown>)) {
+    if (!path || typeof alias !== 'string') continue
+    const trimmed = alias.trim()
+    if (trimmed) result[path] = trimmed
+  }
+  return result
+}
+
+/** 最近访问列表：最多保留 30 条 */
+function normalizeRecentList(value: unknown): string[] {
+  return normalizePathList(value).slice(0, 30)
+}
+
 export const SETTINGS = {
   // ---------- 浏览 / 卡片 ----------
   viewMode: { type: 'enum', default: 'masonry', values: ['masonry', 'grid'] },
@@ -39,7 +66,29 @@ export const SETTINGS = {
   theme: { type: 'enum', default: 'dark', values: ['light', 'dark', 'black'] },
   accentColor: { type: 'string', default: 'blue' },
   animationsEnabled: { type: 'bool', default: true },
+  // false = 隐藏系统标题栏，由应用自绘；true = 使用系统原生标题栏
+  nativeTitlebar: { type: 'bool', default: false },
   sidebarCollapsed: { type: 'bool', default: false },
+
+  // ---------- 文件夹（侧栏根目录） ----------
+  // 是否在侧栏显示文件夹列表
+  folderSectionVisible: { type: 'bool', default: true },
+  // list = 全部列出；dropdown = 仅显示当前文件夹（点击展开下拉）；auto = 数量超过阈值时收起为下拉
+  folderSectionMode: { type: 'enum', default: 'list', values: ['list', 'dropdown', 'auto'] },
+  folderAutoCollapseCount: { type: 'number', default: 3, min: 1, max: 20, precision: 0 },
+  rootSortMode: {
+    type: 'enum',
+    default: 'manual',
+    values: ['manual', 'name', 'addedAt', 'imageCount', 'recent'],
+  },
+  // 手动排序（按根目录路径记录，移除后再添加仍保留位置）
+  rootOrder: { type: 'json', default: [], normalize: normalizePathList },
+  // 置顶的根目录路径
+  rootPinned: { type: 'json', default: [], normalize: normalizePathList },
+  // 应用内显示名（按根目录路径记录，不改磁盘上的文件夹名）
+  rootAliases: { type: 'json', default: {}, normalize: normalizeAliasMap },
+  // 最近访问顺序（最新在前，用于“按最近访问”排序）
+  rootRecent: { type: 'json', default: [], normalize: normalizeRecentList },
 
   // ---------- 收藏 / 标签 ----------
   favoritesEnabled: { type: 'bool', default: true },
@@ -105,18 +154,11 @@ export const COLUMN_BASE_WIDTH = 200
 export type SettingsSection =
   | 'theme'
   | 'interface'
+  | 'grid'
   | 'card'
+  | 'lightbox'
   | 'cache'
+  | 'favorites'
   | 'tags'
   | 'dev-options'
   | 'about'
-
-export const SETTINGS_SECTIONS: Array<{ key: SettingsSection; label: string }> = [
-  { key: 'theme', label: '主题' },
-  { key: 'interface', label: '界面' },
-  { key: 'card', label: '网格与卡片' },
-  { key: 'cache', label: '缓存' },
-  { key: 'tags', label: '收藏与标签' },
-  { key: 'dev-options', label: '开发者选项' },
-  { key: 'about', label: '关于' },
-]

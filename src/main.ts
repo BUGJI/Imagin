@@ -11,6 +11,7 @@ import App from './App.vue'
 import { applyAnimationPreference } from './stores/preferences'
 import { initSettings } from './stores/settings'
 import { applyTheme } from './stores/theme'
+import { applyTitlebarPreference } from './stores/window'
 import './styles/main.css'
 
 async function bootstrap(): Promise<void> {
@@ -22,6 +23,7 @@ async function bootstrap(): Promise<void> {
   }
   applyTheme()
   applyAnimationPreference()
+  await applyTitlebarPreference()
   createApp(App).use(ElementPlus, { locale: zhCn }).mount('#app')
 }
 

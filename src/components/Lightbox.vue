@@ -720,7 +720,7 @@ onBeforeUnmount(() => {
         <div v-if="failed" class="lb-failed">
           <ImageOff :size="40" />
           <p>无法显示这张图片</p>
-          <span>当前环境无法直接解码该格式{{ current?.hasThumb ? '，缓存缩略图也不可用。' : '，可先建立缓存后查看缩略图。' }}</span>
+          <span>当前环境无法直接解码该格式</span>
         </div>
 
         <button
@@ -735,7 +735,7 @@ onBeforeUnmount(() => {
 
         <div v-if="useThumbFallback && !failed && !loading" class="lb-notice">
           <Info :size="14" />
-          <span>当前格式不支持原图，已显示缓存缩略图</span>
+          <span>已显示缓存缩略图</span>
         </div>
 
         <div class="lb-controls">

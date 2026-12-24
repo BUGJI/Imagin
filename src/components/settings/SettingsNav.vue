@@ -1,35 +1,9 @@
 <script setup lang="ts">
-import { ref, type Component } from 'vue'
-import {
-  ChevronDown,
-  Image as ImageIcon,
-  Info,
-  Palette,
-  Star,
-  Wrench,
-} from 'lucide-vue-next'
+import { ref, watch } from 'vue'
+import { ChevronDown } from 'lucide-vue-next'
 
 import type { SettingsSection } from '../../types/settings'
-
-interface NavLeaf {
-  key: SettingsSection
-  label: string
-}
-
-interface NavGroup {
-  id: string
-  label: string
-  icon: Component
-  children: NavLeaf[]
-}
-
-interface NavItem {
-  key: SettingsSection
-  label: string
-  icon: Component
-}
-
-type NavNode = NavGroup | NavItem
+import { isNavGroup as isGroup, SETTINGS_NAV as navTree } from './nav'
 
 const props = defineProps<{
   modelValue: SettingsSection
@@ -38,45 +12,24 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: SettingsSection): void
 }>()
 
-// 分组参照 image_browser：外观 / 浏览 / 扩展 / 关于，只列出 Imagin 已实现的功能页
-const navTree: NavNode[] = [
-  {
-    id: 'appearance',
-    label: '外观',
-    icon: Palette,
-    children: [
-      { key: 'theme', label: '主题' },
-      { key: 'interface', label: '界面' },
-    ],
-  },
-  {
-    id: 'browse',
-    label: '浏览',
-    icon: ImageIcon,
-    children: [
-      { key: 'card', label: '网格与卡片' },
-      { key: 'cache', label: '缓存' },
-    ],
-  },
-  {
-    id: 'extensions',
-    label: '扩展',
-    icon: Star,
-    children: [{ key: 'tags', label: '收藏与标签' }],
-  },
-  { key: 'dev-options', label: '开发者选项', icon: Wrench },
-  { key: 'about', label: '关于', icon: Info },
-]
-
 const expanded = ref<Record<string, boolean>>({
   appearance: true,
   browse: true,
   extensions: true,
 })
 
-function isGroup(node: NavNode): node is NavGroup {
-  return 'children' in node
-}
+// 当前页位于折叠分组内时自动展开，避免选中项被隐藏
+watch(
+  () => props.modelValue,
+  (value) => {
+    for (const node of navTree) {
+      if (isGroup(node) && node.children.some((child) => child.key === value)) {
+        expanded.value[node.id] = true
+      }
+    }
+  },
+  { immediate: true },
+)
 
 function isExpanded(id: string): boolean {
   return expanded.value[id] !== false
@@ -99,6 +52,7 @@ function select(key: SettingsSection): void {
           type="button"
           class="settings-nav-item settings-nav-group"
           :aria-expanded="isExpanded(node.id)"
+          :aria-controls="`settings-nav-group-${node.id}`"
           @click="toggle(node.id)"
         >
           <component :is="node.icon" :size="15" />
@@ -109,7 +63,11 @@ function select(key: SettingsSection): void {
             :class="{ open: isExpanded(node.id) }"
           />
         </button>
-        <div v-show="isExpanded(node.id)" class="settings-nav-children">
+        <div
+          :id="`settings-nav-group-${node.id}`"
+          class="settings-nav-children"
+          :class="{ collapsed: !isExpanded(node.id) }"
+        >
           <button
             v-for="child in node.children"
             :key="child.key"

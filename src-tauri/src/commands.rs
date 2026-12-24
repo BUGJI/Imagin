@@ -42,7 +42,9 @@ pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<RootInfo>, String> {
     let rows = state.db.list_root_rows().map_err(err_str)?;
     let mut roots = Vec::with_capacity(rows.len());
     for row in rows {
-        let (image_count, thumb_count) = cache_db::root_stats(Path::new(&row.path));
+        let root_path = Path::new(&row.path);
+        let available = root_path.is_dir();
+        let (image_count, thumb_count) = cache_db::root_stats(root_path);
         roots.push(RootInfo {
             id: row.id,
             path: row.path,
@@ -50,6 +52,7 @@ pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<RootInfo>, String> {
             image_count,
             thumb_count,
             added_at: row.added_at,
+            available,
         });
     }
     Ok(roots)
@@ -95,7 +98,53 @@ pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo, St
         image_count,
         thumb_count,
         added_at,
+        available: true,
     })
+}
+
+/// 在系统资源管理器 / 访达中打开根目录。
+#[tauri::command]
+pub fn open_root(state: State<'_, AppState>, root_id: i64) -> Result<(), String> {
+    let root = state
+        .root_path(root_id)
+        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
+    if !root.is_dir() {
+        return Err("文件夹路径不存在或不可用".into());
+    }
+    open_directory(&root)
+}
+
+fn open_directory(path: &Path) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        let arg = format!("\"{}\"", path.display());
+        Command::new("explorer")
+            .arg(arg)
+            .creation_flags(0x0800_0000)
+            .spawn()
+            .map_err(|e| format!("无法打开资源管理器: {e}"))?;
+        Ok(())
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Command;
+        Command::new("open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("无法打开访达: {e}"))?;
+        Ok(())
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        use std::process::Command;
+        Command::new("xdg-open")
+            .arg(path)
+            .spawn()
+            .map_err(|e| format!("无法打开文件管理器: {e}"))?;
+        Ok(())
+    }
 }
 
 #[tauri::command]

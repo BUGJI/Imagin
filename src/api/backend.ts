@@ -32,6 +32,11 @@ export function removeRoot(rootId: number, deleteCache: boolean): Promise<void> 
   return invoke<void>('remove_root', { rootId, deleteCache })
 }
 
+/** 在系统资源管理器 / 访达中打开根目录 */
+export function openRoot(rootId: number): Promise<void> {
+  return invoke<void>('open_root', { rootId })
+}
+
 /** 一次返回目录（含子目录）全部图片，不分页。 */
 export function getImages(rootId: number, folder: string): Promise<ImageItem[]> {
   return invoke<ImageItem[]>('get_images', { rootId, folder })

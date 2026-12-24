@@ -54,6 +54,8 @@ pub struct RootInfo {
     pub image_count: u64,
     pub thumb_count: u64,
     pub added_at: i64,
+    /// 文件夹路径当前是否可访问（移动硬盘 / 网络盘断开、目录被移动时为 false）
+    pub available: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]

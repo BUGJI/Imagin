@@ -4,6 +4,7 @@ import type { InputInstance } from 'element-plus'
 import {
   ArrowLeft,
   Bell,
+  ChevronDown,
   CircleAlert,
   CircleCheck,
   Grid3x3,
@@ -18,6 +19,9 @@ import {
   Sun,
 } from 'lucide-vue-next'
 
+import type { RootInfo } from '../api/types'
+import RootListPanel from './RootListPanel.vue'
+import { addFolderFlow } from '../stores/actions'
 import type { NoticeKind } from '../stores/notifications'
 import {
   notices,
@@ -32,8 +36,11 @@ import {
   exitSpecialView,
   library,
   searchText,
+  selectRoot,
 } from '../stores/library'
 import { ZOOM_MIN, itemZoom, viewMode, zoomMax } from '../stores/preferences'
+import { rootManagerOpen } from '../stores/rootManager'
+import { rootDisplayName } from '../stores/rootPrefs'
 import { theme, toggleTheme } from '../stores/theme'
 
 const props = defineProps<{ sidebarCollapsed: boolean }>()
@@ -43,27 +50,49 @@ const emit = defineEmits<{
 }>()
 
 const searchRef = ref<InputInstance | null>(null)
+const rootSwitcherOpen = ref(false)
 
 const heading = computed(() => {
   if (library.view === 'favorites') return '收藏'
   if (library.view === 'tag') return `标签 · ${library.activeTagName}`
   if (library.query) return '搜索结果'
-  return activeRoot.value?.name ?? 'Imagin'
+  return activeRoot.value ? rootDisplayName(activeRoot.value) : 'Imagin'
 })
 
 const totalText = computed(() => {
   const root = activeRoot.value
   if (!root) return ''
+  const name = rootDisplayName(root)
   if (library.view === 'favorites') {
-    return `${root.name} · ${library.total} 张收藏`
+    return `${name} · ${library.total} 张收藏`
   }
   if (library.view === 'tag') {
-    return `${root.name} · ${library.total} 张图片`
+    return `${name} · ${library.total} 张图片`
   }
   const count = library.query ? `${library.total} 个搜索结果` : `${library.total} 张图片`
   const folderText = !library.query && library.folder ? ` · ${library.folder}` : ''
   return `${count}${folderText}`
 })
+
+/** 标题可点击切换文件夹：仅在普通目录视图（未搜索）且有当前文件夹时启用 */
+const canSwitchRoot = computed(
+  () => library.view === 'folder' && !library.query && activeRoot.value !== null,
+)
+
+function onRootSelect(root: RootInfo): void {
+  rootSwitcherOpen.value = false
+  void selectRoot(root.id)
+}
+
+function onRootAdd(): void {
+  rootSwitcherOpen.value = false
+  void addFolderFlow()
+}
+
+function onRootManage(): void {
+  rootSwitcherOpen.value = false
+  rootManagerOpen.value = true
+}
 
 function onSearchKeydown(event: Event | KeyboardEvent): void {
   if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return
@@ -127,7 +156,37 @@ defineExpose({ focusSearch })
           <span>返回目录</span>
         </el-button>
         <div class="tb-title">
-          <h1 :title="library.view === 'folder' ? activeRoot?.path : heading">{{ heading }}</h1>
+          <el-popover
+            v-if="canSwitchRoot && activeRoot"
+            v-model:visible="rootSwitcherOpen"
+            placement="bottom-start"
+            :width="288"
+            trigger="click"
+            popper-class="root-popper"
+            :show-arrow="false"
+            :offset="8"
+          >
+            <template #reference>
+              <button
+                type="button"
+                class="tb-root-trigger"
+                :class="{ open: rootSwitcherOpen }"
+                :title="`${activeRoot.path} · 点击切换文件夹`"
+                :aria-expanded="rootSwitcherOpen"
+                aria-haspopup="listbox"
+                aria-label="切换文件夹"
+              >
+                <h1>{{ heading }}</h1>
+                <ChevronDown :size="15" class="tb-root-chevron" />
+              </button>
+            </template>
+            <RootListPanel
+              @select="onRootSelect"
+              @add="onRootAdd"
+              @manage="onRootManage"
+            />
+          </el-popover>
+          <h1 v-else :title="library.view === 'folder' ? activeRoot?.path : heading">{{ heading }}</h1>
           <span v-if="activeRoot" class="tb-meta" :title="totalText">{{ totalText }}</span>
         </div>
       </div>
@@ -140,7 +199,7 @@ defineExpose({ focusSearch })
           :disabled="!activeRoot"
           placeholder="搜索文件名"
           aria-label="搜索文件名"
-          title="回车搜索 · 支持 * 和 ? 通配符"
+          title="支持 * 和 ? 通配符"
           clearable
           @keyup.enter="applySearch"
           @clear="clearSearch"
@@ -179,7 +238,7 @@ defineExpose({ focusSearch })
         </div>
 
         <div class="size-slider" title="调整卡片缩放">
-          <el-tooltip content="缩放：值越大图片越小，一行容纳更多" placement="bottom" :show-after="200">
+          <el-tooltip content="缩放：值越大图片越小" placement="bottom" :show-after="200">
             <el-icon class="size-slider-icon"><ImageIcon :size="14" /></el-icon>
           </el-tooltip>
           <el-slider

@@ -10,6 +10,8 @@ export interface RootInfo {
   imageCount: number
   thumbCount: number
   addedAt: number
+  /** 文件夹路径当前是否可访问（移动硬盘/网络盘断开、目录被移动时为 false） */
+  available: boolean
 }
 
 export interface ImageItem {

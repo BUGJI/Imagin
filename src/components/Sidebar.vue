@@ -2,18 +2,23 @@
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue'
 import type { TreeInstance } from 'element-plus'
 import {
+  ChevronDown,
   Folder,
   FolderPlus,
   Images,
+  MoreHorizontal,
+  Pin,
   Search,
   Settings2,
   Star,
   Tag,
-  X,
+  TriangleAlert,
 } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
 import type { SettingsSection } from '../types/settings'
+import RootContextMenu from './RootContextMenu.vue'
+import RootListPanel from './RootListPanel.vue'
 import { addFolderFlow, addingFolder } from '../stores/actions'
 import { favorites } from '../stores/favorites'
 import { job } from '../stores/job'
@@ -26,11 +31,24 @@ import {
   selectRoot,
 } from '../stores/library'
 import { favoritesEnabled, tagsEnabled } from '../stores/preferences'
+import { rootManagerOpen } from '../stores/rootManager'
+import {
+  cachePercentForRoot,
+  duplicateRootPaths,
+  folderAutoCollapseCount,
+  folderSectionMode,
+  folderSectionVisible,
+  isRootPinned,
+  rootDisplayName,
+  shortRootPath,
+  sortedRoots,
+} from '../stores/rootPrefs'
 import { tagState } from '../stores/tags'
 
 const emit = defineEmits<{
   (e: 'open-settings', section?: SettingsSection): void
   (e: 'remove', root: RootInfo): void
+  (e: 'rebuild', root: RootInfo): void
 }>()
 
 interface FolderNode {
@@ -186,45 +204,63 @@ function onFolderClick(data: FolderNode): void {
   void selectFolder(data.rel)
 }
 
-function cachePercent(root: RootInfo): number {
-  if (root.imageCount <= 0) return 0
-  // 生成阶段不刷新根目录统计：在扫描阶段已缓存的基数上叠加本次任务成功数
-  const progress = job.running?.rootId === root.id ? job.progress : null
-  const extra = progress?.phase === 'thumb' ? progress.succeeded : 0
-  return Math.min(100, Math.round(((root.thumbCount + extra) / root.imageCount) * 100))
+// ---------- 根目录（文件夹）区 ----------
+
+const rootDropdownOpen = ref(false)
+const rootMenu = ref<{ x: number; y: number; root: RootInfo } | null>(null)
+
+const duplicatePaths = computed(() => duplicateRootPaths(library.roots))
+
+/** 当前是否以“仅当前文件夹 + 下拉”的方式显示文件夹区 */
+const rootListCollapsed = computed(() => {
+  if (folderSectionMode.value === 'dropdown') return true
+  if (folderSectionMode.value === 'auto') {
+    return library.roots.length > folderAutoCollapseCount.value
+  }
+  return false
+})
+
+const activeRootCaching = computed(
+  () => !!activeRoot.value && job.running?.rootId === activeRoot.value.id && activeRoot.value.imageCount > 0,
+)
+
+const activeRootPercent = computed(() =>
+  activeRoot.value ? cachePercentForRoot(activeRoot.value) : 0,
+)
+
+function openRootMenu(event: MouseEvent, root: RootInfo): void {
+  rootMenu.value = { x: event.clientX, y: event.clientY, root }
 }
 
-function onRemove(event: MouseEvent, root: RootInfo): void {
-  event.stopPropagation()
-  emit('remove', root)
+function openRootMenuFromButton(event: MouseEvent, root: RootInfo): void {
+  const rect = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  rootMenu.value = { x: rect.left, y: rect.bottom + 4, root }
 }
+
+function onRootSelectFromPanel(root: RootInfo): void {
+  rootDropdownOpen.value = false
+  void selectRoot(root.id)
+}
+
+function onPanelAdd(): void {
+  rootDropdownOpen.value = false
+  void addFolderFlow()
+}
+
+function onPanelManage(): void {
+  rootDropdownOpen.value = false
+  rootManagerOpen.value = true
+}
+
+watch(folderSectionVisible, (visible) => {
+  if (visible) return
+  rootDropdownOpen.value = false
+  rootMenu.value = null
+})
 </script>
 
 <template>
   <aside class="sidebar">
-    <div class="brand">
-      <div class="brand-logo" aria-hidden="true">
-        <svg
-          viewBox="0 0 24 24"
-          width="20"
-          height="20"
-          fill="none"
-          stroke="currentColor"
-          stroke-width="1.5"
-          stroke-linecap="round"
-          stroke-linejoin="round"
-        >
-          <rect x="3" y="4" width="18" height="16" rx="3" />
-          <circle cx="8.5" cy="9.5" r="1.25" fill="currentColor" stroke="none" />
-          <path d="m4 16.5 4.5-4.5 3.5 3.5 3-3L20 17" />
-        </svg>
-      </div>
-      <div class="brand-text">
-        <span class="brand-name">Imagin</span>
-        <span class="brand-sub">图片浏览器</span>
-      </div>
-    </div>
-
     <div
       v-if="activeRoot && (favoritesEnabled || tagsEnabled)"
       class="side-section special-section"
@@ -324,32 +360,120 @@ function onRemove(event: MouseEvent, root: RootInfo): void {
       </div>
     </div>
     <div v-else class="side-section dirs-section dirs-empty">
-      <span>添加文件夹后可按目录筛选图片</span>
+      <span>暂无目录</span>
     </div>
 
-    <div class="side-section roots-section">
+    <div v-if="folderSectionVisible" class="side-section roots-section">
       <div class="side-head">
         <span>文件夹</span>
-        <el-tooltip content="添加文件夹" placement="right" :show-after="300">
-          <el-button
-            text
-            circle
-            size="small"
-            :disabled="addingFolder"
-            aria-label="添加文件夹"
-            @click="addFolderFlow()"
-          >
-            <FolderPlus :size="15" />
-          </el-button>
-        </el-tooltip>
+        <div class="side-head-actions">
+          <span class="side-head-meta">{{ library.roots.length }} 个</span>
+          <el-tooltip content="管理文件夹" placement="right" :show-after="300">
+            <el-button
+              text
+              circle
+              size="small"
+              aria-label="管理文件夹"
+              @click="rootManagerOpen = true"
+            >
+              <Settings2 :size="14" />
+            </el-button>
+          </el-tooltip>
+          <el-tooltip content="添加文件夹" placement="right" :show-after="300">
+            <el-button
+              text
+              circle
+              size="small"
+              :disabled="addingFolder"
+              aria-label="添加文件夹"
+              @click="addFolderFlow()"
+            >
+              <FolderPlus :size="15" />
+            </el-button>
+          </el-tooltip>
+        </div>
       </div>
 
-      <div class="root-list">
+      <template v-if="rootListCollapsed && activeRoot">
+        <el-popover
+          v-model:visible="rootDropdownOpen"
+          placement="top-start"
+          :width="288"
+          trigger="click"
+          popper-class="root-popper"
+          :show-arrow="false"
+          :offset="8"
+        >
+          <template #reference>
+            <div class="root-trigger-wrap" :class="{ unavailable: activeRoot.available === false }">
+              <button
+                type="button"
+                class="root-trigger"
+                :title="activeRoot.path"
+                :aria-expanded="rootDropdownOpen"
+                aria-haspopup="listbox"
+              >
+                <component
+                  :is="activeRoot.available === false ? TriangleAlert : Folder"
+                  :size="17"
+                  class="root-icon"
+                />
+                <span class="root-meta">
+                  <span class="root-name-row">
+                    <Pin
+                      v-if="isRootPinned(activeRoot.path)"
+                      :size="11"
+                      class="root-pin"
+                      fill="currentColor"
+                    />
+                    <span class="root-name">{{ rootDisplayName(activeRoot) }}</span>
+                    <ChevronDown
+                      :size="14"
+                      class="root-trigger-chevron"
+                      :class="{ open: rootDropdownOpen }"
+                    />
+                  </span>
+                  <span
+                    class="root-count"
+                    :class="{ danger: activeRoot.available === false }"
+                  >
+                    <template v-if="activeRoot.available === false">
+                      <TriangleAlert :size="11" class="root-warn" />
+                      <span>路径不可用</span>
+                    </template>
+                    <template v-else>
+                      {{ activeRoot.imageCount }} 张<template v-if="activeRootCaching"> · 缓存中 {{ activeRootPercent }}%</template>
+                    </template>
+                  </span>
+                </span>
+              </button>
+              <div
+                v-if="activeRootCaching"
+                class="root-progress"
+                aria-hidden="true"
+              >
+                <i :style="{ width: `${activeRootPercent}%` }"></i>
+              </div>
+            </div>
+          </template>
+          <RootListPanel
+            @select="onRootSelectFromPanel"
+            @add="onPanelAdd"
+            @manage="onPanelManage"
+          />
+        </el-popover>
+      </template>
+
+      <div v-else class="root-list">
         <div
-          v-for="root in library.roots"
+          v-for="root in sortedRoots"
           :key="root.id"
           class="root-item"
-          :class="{ active: root.id === library.activeRootId }"
+          :class="{
+            active: root.id === library.activeRootId,
+            unavailable: root.available === false,
+          }"
+          @contextmenu.prevent="openRootMenu($event, root)"
         >
           <button
             type="button"
@@ -358,29 +482,45 @@ function onRemove(event: MouseEvent, root: RootInfo): void {
             :aria-current="root.id === library.activeRootId ? 'true' : undefined"
             @click="selectRoot(root.id)"
           >
-            <Folder :size="17" class="root-icon" />
+            <component
+              :is="root.available === false ? TriangleAlert : Folder"
+              :size="17"
+              class="root-icon"
+            />
             <span class="root-meta">
-              <span class="root-name">{{ root.name }}</span>
-              <span class="root-count">
-                {{ root.imageCount }} 张<template v-if="job.running?.rootId === root.id && root.imageCount > 0"> · 缓存中 {{ cachePercent(root) }}%</template>
+              <span class="root-name-row">
+                <Pin
+                  v-if="isRootPinned(root.path)"
+                  :size="11"
+                  class="root-pin"
+                  fill="currentColor"
+                />
+                <span class="root-name">{{ rootDisplayName(root) }}</span>
+              </span>
+              <span class="root-count" :class="{ danger: root.available === false }">
+                <template v-if="root.available === false">
+                  <TriangleAlert :size="11" class="root-warn" />
+                  <span>路径不可用</span>
+                </template>
+                <template v-else>
+                  {{ root.imageCount }} 张<template v-if="job.running?.rootId === root.id && root.imageCount > 0"> · 缓存中 {{ cachePercentForRoot(root) }}%</template>
+                </template>
+                <template v-if="duplicatePaths.has(root.path)">
+                  <span class="root-path-hint"> · {{ shortRootPath(root.path) }}</span>
+                </template>
               </span>
             </span>
           </button>
-          <el-tooltip
-            :content="job.running?.rootId === root.id ? '缓存任务进行中' : '移除文件夹'"
-            placement="right"
-            :show-after="300"
-          >
+          <el-tooltip content="更多操作" placement="right" :show-after="300">
             <el-button
-              class="root-remove"
+              class="root-more"
               text
               circle
               size="small"
-              :disabled="job.running?.rootId === root.id"
-              :aria-label="`移除 ${root.name}`"
-              @click="onRemove($event, root)"
+              :aria-label="`${rootDisplayName(root)} 的更多操作`"
+              @click.stop="openRootMenuFromButton($event, root)"
             >
-              <X :size="14" />
+              <MoreHorizontal :size="15" />
             </el-button>
           </el-tooltip>
           <div
@@ -388,7 +528,7 @@ function onRemove(event: MouseEvent, root: RootInfo): void {
             class="root-progress"
             aria-hidden="true"
           >
-            <i :style="{ width: `${cachePercent(root)}%` }"></i>
+            <i :style="{ width: `${cachePercentForRoot(root)}%` }"></i>
           </div>
         </div>
 
@@ -404,5 +544,15 @@ function onRemove(event: MouseEvent, root: RootInfo): void {
         </el-button>
       </div>
     </div>
+
+    <RootContextMenu
+      v-if="rootMenu"
+      :x="rootMenu.x"
+      :y="rootMenu.y"
+      :root="rootMenu.root"
+      @close="rootMenu = null"
+      @remove="emit('remove', $event)"
+      @rebuild="emit('rebuild', $event)"
+    />
   </aside>
 </template>

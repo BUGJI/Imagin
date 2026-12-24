@@ -1,0 +1,108 @@
+<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { getCurrentWindow } from '@tauri-apps/api/window'
+import { Copy, Minus, Square, X } from 'lucide-vue-next'
+
+const win = getCurrentWindow()
+const maximized = ref(false)
+let unlistenResized: (() => void) | null = null
+let unmounted = false
+
+async function syncMaximized(): Promise<void> {
+  try {
+    const value = await win.isMaximized()
+    if (!unmounted) maximized.value = value
+  } catch (err) {
+    console.error('读取窗口最大化状态失败', err)
+  }
+}
+
+function onMinimize(): void {
+  void win.minimize().catch((err) => console.error('最小化窗口失败', err))
+}
+
+function onToggleMaximize(): void {
+  void win
+    .toggleMaximize()
+    .then(syncMaximized)
+    .catch((err) => console.error('切换窗口最大化失败', err))
+}
+
+function onClose(): void {
+  void win.close().catch((err) => console.error('关闭窗口失败', err))
+}
+
+onMounted(() => {
+  void syncMaximized()
+  win
+    .onResized(() => {
+      void syncMaximized()
+    })
+    .then((unlisten) => {
+      if (unmounted) unlisten()
+      else unlistenResized = unlisten
+    })
+    .catch((err) => console.error('监听窗口尺寸变化失败', err))
+})
+
+onBeforeUnmount(() => {
+  unmounted = true
+  unlistenResized?.()
+  unlistenResized = null
+})
+</script>
+
+<template>
+  <header class="titlebar" data-tauri-drag-region="deep">
+    <div class="titlebar-brand">
+      <span class="titlebar-logo" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          width="14"
+          height="14"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+        >
+          <rect x="3" y="4" width="18" height="16" rx="3" />
+          <circle cx="8.5" cy="9.5" r="1.25" fill="currentColor" stroke="none" />
+          <path d="m4 16.5 4.5-4.5 3.5 3.5 3-3L20 17" />
+        </svg>
+      </span>
+      <span class="titlebar-title">Imagin</span>
+    </div>
+
+    <div class="titlebar-controls">
+      <button
+        type="button"
+        class="titlebar-btn"
+        title="最小化"
+        aria-label="最小化"
+        @click="onMinimize"
+      >
+        <Minus :size="16" />
+      </button>
+      <button
+        type="button"
+        class="titlebar-btn"
+        :title="maximized ? '还原' : '最大化'"
+        :aria-label="maximized ? '还原' : '最大化'"
+        @click="onToggleMaximize"
+      >
+        <Copy v-if="maximized" :size="13" />
+        <Square v-else :size="13" />
+      </button>
+      <button
+        type="button"
+        class="titlebar-btn close"
+        title="关闭"
+        aria-label="关闭"
+        @click="onClose"
+      >
+        <X :size="16" />
+      </button>
+    </div>
+  </header>
+</template>

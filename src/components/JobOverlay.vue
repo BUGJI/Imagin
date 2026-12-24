@@ -4,6 +4,7 @@ import { LoaderCircle, Square } from 'lucide-vue-next'
 
 import { MODE_LABELS, cancelJob, job } from '../stores/job'
 import { library } from '../stores/library'
+import { rootDisplayName } from '../stores/rootPrefs'
 
 const dialogRef = ref<HTMLDivElement | null>(null)
 let previouslyFocused: HTMLElement | null = null
@@ -27,7 +28,8 @@ const modeLabel = computed(() => {
 const rootName = computed(() => {
   const rootId = job.running?.rootId
   if (rootId === undefined) return ''
-  return library.roots.find((root) => root.id === rootId)?.name ?? ''
+  const root = library.roots.find((item) => item.id === rootId)
+  return root ? rootDisplayName(root) : ''
 })
 
 const indeterminate = computed(() => phase.value === 'scan' || phase.value === 'refresh')
@@ -121,8 +123,7 @@ function onDialogKeydown(event: KeyboardEvent): void {
           <div class="job-dialog-titles">
             <h2 id="job-overlay-title">{{ modeLabel }}</h2>
             <p id="job-overlay-desc">
-              {{ rootName ? `文件夹「${rootName}」` : '正在处理图库缓存' }} ·
-              任务进行期间暂停预览，完成或取消后自动恢复
+              {{ rootName ? `文件夹「${rootName}」` : '图库缓存' }}
             </p>
           </div>
         </div>

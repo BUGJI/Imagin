@@ -3,7 +3,6 @@ import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { Images, Pencil, Plus, Tag as TagIcon, Trash2 } from 'lucide-vue-next'
 
-import { clearAllFavorites, favorites } from '../../stores/favorites'
 import {
   activeRoot,
   enterTag,
@@ -11,7 +10,7 @@ import {
   library,
   reloadCurrentView,
 } from '../../stores/library'
-import { favoritesEnabled, tagsEnabled } from '../../stores/preferences'
+import { tagsEnabled } from '../../stores/preferences'
 import { createTag, deleteTag, renameTag, tagState } from '../../stores/tags'
 import { toast } from '../../stores/toast'
 import SettingCard from './SettingCard.vue'
@@ -24,9 +23,6 @@ const emit = defineEmits<{
 
 const rootId = computed(() => library.activeRootId)
 
-watch(favoritesEnabled, (value) => {
-  if (!value && library.view === 'favorites') void exitSpecialView()
-})
 watch(tagsEnabled, (value) => {
   if (!value && library.view === 'tag') void exitSpecialView()
 })
@@ -92,29 +88,6 @@ async function onDeleteTag(tag: { id: number; name: string }): Promise<void> {
   }
 }
 
-async function onClearFavorites(): Promise<void> {
-  const rid = rootId.value
-  if (rid === null) return
-  try {
-    await ElMessageBox.confirm(
-      `清空「${activeRoot.value?.name ?? ''}」的全部收藏？`,
-      '清空收藏',
-      {
-        type: 'warning',
-        confirmButtonText: '清空',
-        cancelButtonText: '取消',
-        confirmButtonClass: 'el-button--danger',
-      },
-    )
-  } catch {
-    return
-  }
-  const ok = await clearAllFavorites(rid)
-  if (!ok) return
-  toast.success('已清空收藏')
-  if (library.view === 'favorites') await reloadCurrentView()
-}
-
 function viewTag(tag: { id: number; name: string }): void {
   emit('close')
   void enterTag(tag.id, tag.name)
@@ -123,35 +96,10 @@ function viewTag(tag: { id: number; name: string }): void {
 
 <template>
   <div class="settings-section">
-    <SettingPageHeader
-      title="收藏与标签"
-      desc="收藏与标签按文件夹隔离，保存在应用数据库中。"
-      :keys="['favoritesEnabled', 'tagsEnabled']"
-    />
-
-    <SettingCard title="收藏">
-      <SettingRow label="收藏功能" desc="侧栏显示收藏入口，卡片与灯箱可切换收藏">
-        <el-switch v-model="favoritesEnabled" aria-label="收藏功能" />
-      </SettingRow>
-      <SettingRow label="当前文件夹收藏">
-        <template #desc>
-          {{ activeRoot ? `${activeRoot.name} · ${favorites.items.length} 张收藏` : '未选择文件夹' }}
-        </template>
-        <el-button
-          type="danger"
-          plain
-          size="small"
-          :disabled="!activeRoot || favorites.items.length === 0"
-          @click="onClearFavorites"
-        >
-          <Trash2 :size="14" />
-          <span>清空收藏</span>
-        </el-button>
-      </SettingRow>
-    </SettingCard>
+    <SettingPageHeader title="标签" :keys="['tagsEnabled']" />
 
     <SettingCard title="标签">
-      <SettingRow label="标签功能" desc="侧栏显示标签列表，灯箱中可添加标签">
+      <SettingRow label="标签功能">
         <el-switch v-model="tagsEnabled" aria-label="标签功能" />
       </SettingRow>
 
@@ -209,11 +157,9 @@ function viewTag(tag: { id: number; name: string }): void {
             </el-tooltip>
           </div>
         </div>
-        <div v-else class="tag-empty-block">
-          暂无标签。在上方新建，或在灯箱中为图片添加。
-        </div>
+        <div v-else class="tag-empty-block">暂无标签</div>
       </template>
-      <div v-else class="tag-empty-block">选择文件夹后可管理标签。</div>
+      <div v-else class="tag-empty-block">选择文件夹后可管理标签</div>
     </SettingCard>
   </div>
 </template>

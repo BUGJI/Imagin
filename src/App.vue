@@ -19,8 +19,10 @@ import ImageGrid from './components/ImageGrid.vue'
 import JobOverlay from './components/JobOverlay.vue'
 import Lightbox from './components/Lightbox.vue'
 import RemoveRootDialog from './components/RemoveRootDialog.vue'
+import RootManagerDialog from './components/RootManagerDialog.vue'
 import SettingsDialog from './components/SettingsDialog.vue'
 import Sidebar from './components/Sidebar.vue'
+import TitleBar from './components/TitleBar.vue'
 import Toolbar from './components/Toolbar.vue'
 import { addFolderFlow, addingFolder } from './stores/actions'
 import { dropQueuedJob, enqueue, initJob, job } from './stores/job'
@@ -35,7 +37,10 @@ import {
   selectFolder,
 } from './stores/library'
 import { sidebarCollapsed } from './stores/preferences'
+import { rootManagerOpen } from './stores/rootManager'
+import { rootDisplayName, touchRecentRoot } from './stores/rootPrefs'
 import { errorText, toast } from './stores/toast'
+import { customTitlebarVisible } from './stores/window'
 
 const booting = ref(true)
 const bootError = ref('')
@@ -128,6 +133,8 @@ watch(
   () => library.activeRootId,
   () => {
     lightboxOpen.value = false
+    const root = activeRoot.value
+    if (root) touchRecentRoot(root.path)
   },
 )
 
@@ -154,6 +161,7 @@ function onCloseLightbox(): void {
 
 function onRebuildFromSettings(root?: RootInfo): void {
   settingsOpen.value = false
+  rootManagerOpen.value = false
   const target = root ?? activeRoot.value
   if (target && !job.running) rebuildTarget.value = target
 }
@@ -168,7 +176,7 @@ function confirmRebuild(): void {
   if (!target) return
   rebuildTarget.value = null
   if (enqueue(target.id, 'rebuild')) {
-    toast.info(`开始重建「${target.name}」缩略图缓存`)
+    toast.info(`开始重建「${rootDisplayName(target)}」缩略图缓存`)
   }
 }
 
@@ -183,7 +191,7 @@ async function confirmRemove(deleteCache: boolean): Promise<void> {
   try {
     await removeRoot(root.id, deleteCache)
     dropQueuedJob(root.id)
-    toast.success(`已移除「${root.name}」`)
+    toast.success(`已移除「${rootDisplayName(root)}」`)
     rootToRemove.value = null
   } catch (err) {
     toast.error(err)
@@ -204,139 +212,139 @@ function startActiveScan(): void {
 
 <template>
   <div class="app-shell">
-    <Sidebar
-      v-show="!sidebarCollapsed"
-      @open-settings="openSettings"
-      @remove="onRemoveRequest"
-    />
+    <TitleBar v-if="customTitlebarVisible" />
 
-    <main class="main-panel">
-      <Toolbar
-        ref="toolbarRef"
-        :sidebar-collapsed="sidebarCollapsed"
-        @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
-        @open-settings="openSettings()"
+    <div class="app-body">
+      <Sidebar
+        v-show="!sidebarCollapsed"
+        @open-settings="openSettings"
+        @remove="onRemoveRequest"
+        @rebuild="onRebuildFromSettings"
       />
 
-      <section class="content">
-        <div v-if="booting" class="state-screen">
-          <span class="spinner"></span>
-          <p>正在载入图库</p>
-        </div>
+      <main class="main-panel">
+        <Toolbar
+          ref="toolbarRef"
+          :sidebar-collapsed="sidebarCollapsed"
+          @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
+          @open-settings="openSettings()"
+        />
 
-        <div v-else-if="bootError" class="state-screen error">
-          <ImageOff :size="36" />
-          <h3>启动失败</h3>
-          <p>{{ bootError }}</p>
-          <el-button type="primary" @click="boot">重试</el-button>
-        </div>
-
-        <div v-else-if="!activeRoot" class="state-screen welcome">
-          <div class="welcome-art">
-            <FolderPlus :size="28" />
-          </div>
-          <h2>添加本地文件夹</h2>
-          <p>选择本地文件夹，或直接拖入窗口。</p>
-          <el-button type="primary" size="large" :loading="addingFolder" @click="addFolderFlow()">
-            <FolderPlus v-if="!addingFolder" :size="18" />
-            <span>添加文件夹</span>
-          </el-button>
-          <p class="welcome-tip">支持 18 种图片格式 · 自动生成 WebP 缩略图缓存</p>
-        </div>
-
-        <template v-else>
-          <div v-if="library.loadingImages && imageItems.length === 0" class="state-screen">
+        <section class="content">
+          <div v-if="booting" class="state-screen">
             <span class="spinner"></span>
-            <p>正在载入图片</p>
+            <p>正在载入图库</p>
           </div>
 
-          <div v-else-if="imageItems.length === 0" class="state-screen">
-            <template v-if="library.view === 'favorites'">
-              <div class="state-icon fav">
-                <Star :size="34" />
-              </div>
-              <h3>暂无收藏</h3>
-              <p>在灯箱中按 <kbd>S</kbd> 收藏，或点击卡片左上角星标。</p>
-              <el-button @click="exitSpecialView">
-                <FolderOpen :size="15" />
-                <span>浏览全部图片</span>
-              </el-button>
-            </template>
-            <template v-else-if="library.view === 'tag'">
-              <div class="state-icon">
-                <Tag :size="34" />
-              </div>
-              <h3>标签「{{ library.activeTagName }}」暂无图片</h3>
-              <p>在灯箱中打开图片，点击顶部标签按钮添加。</p>
-              <el-button @click="exitSpecialView">
-                <FolderOpen :size="15" />
-                <span>浏览全部图片</span>
-              </el-button>
-            </template>
-            <template v-else>
-              <div class="state-icon">
-                <ImageOff v-if="library.query || library.folder" :size="34" />
-                <FolderOpen v-else :size="34" />
-              </div>
-              <template v-if="library.query">
-                <h3>无匹配图片</h3>
-                <p>
-                  文件名匹配「{{ library.query }}」的图片为空（支持 <code>*</code> / <code>?</code> 通配符）。
-                </p>
-                <el-button @click="clearSearch">
-                  <X :size="15" />
-                  <span>清除搜索</span>
+          <div v-else-if="bootError" class="state-screen error">
+            <ImageOff :size="36" />
+            <h3>启动失败</h3>
+            <p>{{ bootError }}</p>
+            <el-button type="primary" @click="boot">重试</el-button>
+          </div>
+
+          <div v-else-if="!activeRoot" class="state-screen welcome">
+            <div class="welcome-art">
+              <FolderPlus :size="28" />
+            </div>
+            <h2>添加本地文件夹</h2>
+            <p>选择文件夹，或直接拖入窗口。</p>
+            <el-button type="primary" size="large" :loading="addingFolder" @click="addFolderFlow()">
+              <FolderPlus v-if="!addingFolder" :size="18" />
+              <span>添加文件夹</span>
+            </el-button>
+          </div>
+
+          <template v-else>
+            <div v-if="library.loadingImages && imageItems.length === 0" class="state-screen">
+              <span class="spinner"></span>
+              <p>正在载入图片</p>
+            </div>
+
+            <div v-else-if="imageItems.length === 0" class="state-screen">
+              <template v-if="library.view === 'favorites'">
+                <div class="state-icon fav">
+                  <Star :size="34" />
+                </div>
+                <h3>暂无收藏</h3>
+                <p>按 <kbd>S</kbd> 收藏，或点击卡片星标。</p>
+                <el-button @click="exitSpecialView">
+                  <FolderOpen :size="15" />
+                  <span>浏览全部图片</span>
                 </el-button>
               </template>
-              <template v-else-if="library.folder">
-                <h3>「{{ library.folder }}」暂无图片</h3>
-                <p>该目录及子目录下没有已索引的图片。</p>
-                <div class="state-actions">
-                  <el-button @click="selectFolder('')">
-                    <FolderOpen :size="15" />
-                    <span>查看全部图片</span>
-                  </el-button>
-                  <el-button type="primary" :disabled="!!job.running" @click="startActiveScan">
-                    <RefreshCw :size="15" />
-                    <span>扫描并建立缓存</span>
-                  </el-button>
+              <template v-else-if="library.view === 'tag'">
+                <div class="state-icon">
+                  <Tag :size="34" />
                 </div>
+                <h3>标签「{{ library.activeTagName }}」暂无图片</h3>
+                <p>在灯箱中为图片添加标签。</p>
+                <el-button @click="exitSpecialView">
+                  <FolderOpen :size="15" />
+                  <span>浏览全部图片</span>
+                </el-button>
               </template>
               <template v-else>
-                <h3>暂无已索引图片</h3>
-                <p>尚未扫描，或目录中没有受支持的图片。</p>
-                <el-button type="primary" :loading="!!job.running" @click="startActiveScan">
-                  <RefreshCw v-if="!job.running" :size="15" />
-                  <span>扫描并建立缓存</span>
-                </el-button>
+                <div class="state-icon">
+                  <ImageOff v-if="library.query || library.folder" :size="34" />
+                  <FolderOpen v-else :size="34" />
+                </div>
+                <template v-if="library.query">
+                  <h3>无匹配图片</h3>
+                  <p>没有匹配「{{ library.query }}」的文件（支持 <code>*</code> / <code>?</code> 通配符）。</p>
+                  <el-button @click="clearSearch">
+                    <X :size="15" />
+                    <span>清除搜索</span>
+                  </el-button>
+                </template>
+                <template v-else-if="library.folder">
+                  <h3>「{{ library.folder }}」暂无图片</h3>
+                  <div class="state-actions">
+                    <el-button @click="selectFolder('')">
+                      <FolderOpen :size="15" />
+                      <span>查看全部图片</span>
+                    </el-button>
+                    <el-button type="primary" :disabled="!!job.running" @click="startActiveScan">
+                      <RefreshCw :size="15" />
+                      <span>扫描并建立缓存</span>
+                    </el-button>
+                  </div>
+                </template>
+                <template v-else>
+                  <h3>暂无图片</h3>
+                  <el-button type="primary" :loading="!!job.running" @click="startActiveScan">
+                    <RefreshCw v-if="!job.running" :size="15" />
+                    <span>扫描并建立缓存</span>
+                  </el-button>
+                </template>
               </template>
-            </template>
-          </div>
+            </div>
 
-          <ImageGrid v-else ref="gridRef" :root-id="activeRoot.id" @open="onOpenLightbox" />
+            <ImageGrid v-else ref="gridRef" :root-id="activeRoot.id" @open="onOpenLightbox" />
+
+            <Transition name="fade">
+              <div
+                v-if="library.loadingImages && imageItems.length > 0"
+                class="content-loading"
+                role="status"
+              >
+                <span class="spinner small"></span>
+                <span>正在刷新列表</span>
+              </div>
+            </Transition>
+          </template>
 
           <Transition name="fade">
-            <div
-              v-if="library.loadingImages && imageItems.length > 0"
-              class="content-loading"
-              role="status"
-            >
-              <span class="spinner small"></span>
-              <span>正在刷新列表</span>
+            <div v-if="dragActive" class="drop-overlay" aria-hidden="true">
+              <div class="drop-card">
+                <Upload :size="34" />
+                <span>松开以添加文件夹</span>
+              </div>
             </div>
           </Transition>
-        </template>
-
-        <Transition name="fade">
-          <div v-if="dragActive" class="drop-overlay" aria-hidden="true">
-            <div class="drop-card">
-              <Upload :size="34" />
-              <span>松开以添加文件夹</span>
-            </div>
-          </div>
-        </Transition>
-      </section>
-    </main>
+        </section>
+      </main>
+    </div>
 
     <Lightbox
       v-if="lightboxOpen && activeRoot && !job.running"
@@ -357,7 +365,7 @@ function startActiveScan(): void {
     <ConfirmDialog
       v-if="rebuildTarget"
       title="重建缩略图缓存"
-      :message="`按当前缓存设置重建「${rebuildTarget.name}」的 ${rebuildTarget.imageCount} 张 WebP 缩略图，并覆盖已有缓存；期间可继续浏览图片。`"
+      :message="`重建「${rootDisplayName(rebuildTarget)}」的 ${rebuildTarget.imageCount} 张缩略图并覆盖已有缓存？`"
       confirm-text="开始重建"
       @confirm="confirmRebuild"
       @cancel="rebuildTarget = null"
@@ -369,6 +377,13 @@ function startActiveScan(): void {
       :busy="removing"
       @close="rootToRemove = null"
       @confirm="confirmRemove"
+    />
+
+    <RootManagerDialog
+      v-if="rootManagerOpen"
+      @close="rootManagerOpen = false"
+      @remove="onRemoveRequest"
+      @rebuild="onRebuildFromSettings"
     />
 
     <JobOverlay />

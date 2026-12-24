@@ -29,6 +29,7 @@ pub fn run() {
             commands::list_roots,
             commands::add_root,
             commands::remove_root,
+            commands::open_root,
             commands::get_images,
             commands::search_images,
             commands::list_folders,
