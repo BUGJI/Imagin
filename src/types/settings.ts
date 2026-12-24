@@ -80,6 +80,8 @@ export const SETTINGS = {
     default: 'ask',
     values: ['ask', 'close', 'minimizeToTray'],
   },
+  // 退出时保存窗口大小、位置与最大化状态，下次启动时恢复
+  rememberWindowState: { type: 'bool', default: true },
   sidebarCollapsed: { type: 'bool', default: false },
 
   // ---------- 文件夹（侧栏根目录） ----------

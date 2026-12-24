@@ -390,6 +390,12 @@ impl AppDb {
         Ok(())
     }
 
+    pub fn delete_setting(&self, key: &str) -> Result<()> {
+        let conn = self.lock();
+        conn.execute("DELETE FROM settings WHERE key = ?1", params![key])?;
+        Ok(())
+    }
+
     pub fn list_settings(&self) -> Result<HashMap<String, String>> {
         let conn = self.lock();
         let mut stmt = conn.prepare("SELECT key, value FROM settings")?;

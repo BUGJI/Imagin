@@ -180,3 +180,22 @@ test('关闭行为设置包含三档选项并可被托盘等关键词搜索到',
   const resident = searchSettings('常驻').map((result) => result.entry.key)
   assert.ok(resident.includes('closeBehavior'))
 })
+
+test('记住窗口状态默认开启并可通过窗口相关关键词搜索到', () => {
+  assert.equal(SETTINGS.rememberWindowState.type, 'bool')
+  assert.equal(SETTINGS.rememberWindowState.default, true)
+
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'rememberWindowState')
+  assert.equal(entry?.section, 'interface')
+  assert.equal(entry?.label, '记住窗口状态')
+
+  const window = searchSettings('窗口位置').map((result) => result.entry.key)
+  assert.ok(window.includes('rememberWindowState'))
+  const maximize = searchSettings('最大化').map((result) => result.entry.key)
+  assert.ok(maximize.includes('rememberWindowState'))
+
+  const result = searchSettings('记住窗口状态')[0]
+  assert.equal(result?.entry.key, 'rememberWindowState')
+  assert.equal(result?.pageLabel, '界面')
+  assert.equal(result?.groupLabel, '外观')
+})

@@ -4,6 +4,7 @@ import {
   closeBehavior,
   disableBlur,
   nativeTitlebar,
+  rememberWindowState,
   sidebarCollapsed,
 } from '../../stores/preferences'
 import SettingCard from './SettingCard.vue'
@@ -19,6 +20,7 @@ import SettingRow from './SettingRow.vue'
         'animationsEnabled',
         'disableBlur',
         'nativeTitlebar',
+        'rememberWindowState',
         'closeBehavior',
         'sidebarCollapsed',
       ]"
@@ -44,6 +46,13 @@ import SettingRow from './SettingRow.vue'
     </SettingCard>
 
     <SettingCard title="窗口与托盘">
+      <SettingRow
+        label="记住窗口状态"
+        desc="退出时保存窗口大小、位置与最大化状态，下次启动时恢复"
+        setting-key="rememberWindowState"
+      >
+        <el-switch v-model="rememberWindowState" aria-label="记住窗口状态" />
+      </SettingRow>
       <SettingRow
         label="关闭主窗口时"
         desc="询问：每次关闭时确认；直接关闭：退出软件；最小化到托盘：隐藏窗口并继续在后台运行"

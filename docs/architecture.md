@@ -59,6 +59,13 @@
 - Linux X11 下需由桌面剪贴板管理器接管数据，否则应用释放剪贴板实例后内容可能无法粘贴
 - 主要在 Windows（WebView2）验证；Linux WebKitGTK 的虚拟滚动与解码性能尚未实测
 
+## 窗口状态记忆
+
+- 主窗口移动 / 缩放时在内存中跟踪“还原状态”的几何；最大化或全屏时只记录标记，不覆盖还原几何，最小化时忽略事件
+- 关闭主窗口、从托盘退出或应用退出时，若 `rememberWindowState`（默认开启）为 true，把位置、尺寸与最大化状态以 JSON 写入 settings 表的 `windowState` 内部键
+- 启动时按保存几何恢复，并按当前显示器工作区校验：选取重叠面积最大的显示器，收敛尺寸并把窗口移回工作区内；完全不可见或数据非法时沿用默认居中窗口
+- 关闭 `rememberWindowState` 时立即清除已保存的 `windowState`；退出时若该设置为关闭也不会写回
+
 ## 更新检测
 
 - 后端命令 `check_for_update` 请求 GitHub API `repos/BUGJI/Imagin/releases/latest`（仅返回已发布、非草稿、非预发布 Release），按 `vX.X.X` 解析 tag 并与 `Cargo.toml` 当前版本做数值比较

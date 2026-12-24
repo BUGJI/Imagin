@@ -6,8 +6,9 @@ mod protocol;
 mod state;
 mod tray;
 mod update;
+mod window_state;
 
-use tauri::{Manager, WindowEvent};
+use tauri::{Manager, RunEvent, WindowEvent};
 
 pub fn run() {
     tauri::Builder::default()
@@ -24,13 +25,20 @@ pub fn run() {
             let app_state =
                 state::AppState::new(app_db).map_err(|e| std::io::Error::other(e.to_string()))?;
             app.manage(app_state);
+            app.manage(window_state::WindowStateTracker::default());
             tray::setup_tray(app)?;
+            window_state::init(app.handle());
             Ok(())
         })
-        .on_window_event(|window, event| {
-            if let WindowEvent::CloseRequested { api, .. } = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::CloseRequested { api, .. } if window.label() == "main" => {
+                window_state::persist(window.app_handle());
                 tray::handle_close_requested(window, api);
             }
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) if window.label() == "main" => {
+                window_state::track(window.app_handle());
+            }
+            _ => {}
         })
         .invoke_handler(tauri::generate_handler![
             commands::get_app_info,
@@ -65,6 +73,11 @@ pub fn run() {
             commands::open_release_url,
             tray::resolve_close_request,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Imagin");
+        .build(tauri::generate_context!())
+        .expect("error while building Imagin")
+        .run(|app_handle, event| {
+            if let RunEvent::Exit = event {
+                window_state::persist(app_handle);
+            }
+        });
 }

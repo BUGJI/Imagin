@@ -45,6 +45,8 @@ export const nativeTitlebar = useSetting('nativeTitlebar')
 /** 关闭主窗口时的行为：询问 / 直接关闭 / 最小化到托盘 */
 export type CloseBehavior = SettingValue<'closeBehavior'>
 export const closeBehavior = useSetting('closeBehavior')
+/** 记住窗口大小、位置与最大化状态，下次启动时恢复 */
+export const rememberWindowState = useSetting('rememberWindowState')
 export const sidebarCollapsed = useSetting('sidebarCollapsed')
 export const favoritesEnabled = useSetting('favoritesEnabled')
 export const tagsEnabled = useSetting('tagsEnabled')

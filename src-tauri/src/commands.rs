@@ -580,7 +580,13 @@ pub fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, String
 #[tauri::command]
 pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
     validate_setting_key(&key)?;
-    state.db.set_setting(&key, &value).map_err(err_str)
+    let clears_window_state =
+        key == crate::window_state::REMEMBER_WINDOW_STATE_KEY && value == "false";
+    state.db.set_setting(&key, &value).map_err(err_str)?;
+    if clears_window_state {
+        crate::window_state::clear_saved_state(&state.db);
+    }
+    Ok(())
 }
 
 #[tauri::command]
@@ -591,7 +597,14 @@ pub fn set_settings(
     for key in settings.keys() {
         validate_setting_key(key)?;
     }
-    state.db.set_settings(&settings).map_err(err_str)
+    let clears_window_state = settings
+        .get(crate::window_state::REMEMBER_WINDOW_STATE_KEY)
+        .is_some_and(|value| value == "false");
+    state.db.set_settings(&settings).map_err(err_str)?;
+    if clears_window_state {
+        crate::window_state::clear_saved_state(&state.db);
+    }
+    Ok(())
 }
 
 #[tauri::command]

@@ -49,7 +49,10 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
             TRAY_MENU_SHOW => show_main_window(app),
-            TRAY_MENU_QUIT => app.exit(0),
+            TRAY_MENU_QUIT => {
+                crate::window_state::persist(app);
+                app.exit(0);
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
