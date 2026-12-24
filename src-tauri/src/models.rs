@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 pub const LEGACY_CACHE_SETTINGS_KEY: &str = "cache_settings";
 pub const CACHE_THUMB_WIDTH_KEY: &str = "thumbWidth";
 pub const CACHE_THUMB_QUALITY_KEY: &str = "thumbQuality";
-pub const CACHE_WORKERS_KEY: &str = "workers";
+pub const CACHE_DECODE_MEMORY_BUDGET_MB_KEY: &str = "decodeMemoryBudgetMb";
 pub const CACHE_THUMB_FILTER_KEY: &str = "thumbFilter";
 pub const CACHE_THUMB_SKIP_MAX_BYTES_KEY: &str = "thumbSkipMaxBytes";
 pub const SCAN_EXCLUDE_HIDDEN_KEY: &str = "scanExcludeHidden";
@@ -101,8 +101,8 @@ pub struct CacheSettings {
     pub thumb_width: u32,
     /// WebP 编码质量 1-100
     pub thumb_quality: u8,
-    /// 并发 worker 数；0 = 自动（CPU 核数）
-    pub workers: u32,
+    /// 图片解码内存预算（MB）：并行解码按估算峰值内存占用许用，超出后排队等待
+    pub decode_memory_budget_mb: u32,
     /// 缩略图重采样算法
     pub thumb_filter: ThumbFilter,
     /// 小图跳过上限（字节）：原图宽度 <= thumb_width 且文件大小 <= 该值时跳过压缩（0 = 不跳过）
@@ -111,6 +111,8 @@ pub struct CacheSettings {
     pub scan_exclude_hidden: bool,
 }
 
+pub const MIN_DECODE_MEMORY_BUDGET_MB: u32 = 64;
+pub const MAX_DECODE_MEMORY_BUDGET_MB: u32 = 16384;
 pub const MAX_THUMB_SKIP_MAX_BYTES: u64 = 16 * 1024 * 1024;
 
 impl Default for CacheSettings {
@@ -118,7 +120,7 @@ impl Default for CacheSettings {
         Self {
             thumb_width: 512,
             thumb_quality: 80,
-            workers: 0,
+            decode_memory_budget_mb: 1024,
             thumb_filter: ThumbFilter::Triangle,
             thumb_skip_max_bytes: 0,
             scan_exclude_hidden: true,
@@ -134,8 +136,12 @@ impl CacheSettings {
         if !(1..=100).contains(&self.thumb_quality) {
             return Err("WebP 质量需在 1 - 100 之间".into());
         }
-        if self.workers > 64 {
-            return Err("并发数需在 0 - 64 之间（0 表示自动）".into());
+        if !(MIN_DECODE_MEMORY_BUDGET_MB..=MAX_DECODE_MEMORY_BUDGET_MB)
+            .contains(&self.decode_memory_budget_mb)
+        {
+            return Err(format!(
+                "解码内存预算需在 {MIN_DECODE_MEMORY_BUDGET_MB} - {MAX_DECODE_MEMORY_BUDGET_MB} MB 之间"
+            ));
         }
         if self.thumb_skip_max_bytes > MAX_THUMB_SKIP_MAX_BYTES {
             return Err("小图跳过上限需在 0 - 16777216 字节之间".into());

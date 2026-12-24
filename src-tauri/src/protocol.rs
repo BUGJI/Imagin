@@ -78,6 +78,7 @@ async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
     let read_result = tauri::async_runtime::spawn_blocking(move || -> std::io::Result<FileRead> {
         let meta = fs::metadata(&file_path)?;
         let etag = make_etag(&meta);
+        let file_len = meta.len();
         if if_none_match
             .as_deref()
             .is_some_and(|value| etag_matches(value, &etag))
@@ -85,6 +86,7 @@ async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
             return Ok(FileRead {
                 bytes: Vec::new(),
                 etag,
+                file_len,
                 not_modified: true,
             });
         }
@@ -96,6 +98,7 @@ async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
         Ok(FileRead {
             bytes,
             etag,
+            file_len,
             not_modified: false,
         })
     })
@@ -120,10 +123,16 @@ async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
         });
     }
 
+    // HEAD 不读取文件内容，Content-Length 必须来自文件元数据。
+    let content_length = if is_head {
+        read.file_len
+    } else {
+        read.bytes.len() as u64
+    };
     let mut builder = Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, mime)
-        .header(header::CONTENT_LENGTH, read.bytes.len().to_string())
+        .header(header::CONTENT_LENGTH, content_length.to_string())
         .header(header::CACHE_CONTROL, cache_control)
         .header(header::ETAG, &read.etag)
         .header(header::ACCESS_CONTROL_ALLOW_ORIGIN, "*");
@@ -141,6 +150,7 @@ async fn serve(app: &AppHandle, request: &Request<Vec<u8>>) -> Response<Vec<u8>>
 struct FileRead {
     bytes: Vec<u8>,
     etag: String,
+    file_len: u64,
     not_modified: bool,
 }
 

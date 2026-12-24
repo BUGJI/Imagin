@@ -50,7 +50,7 @@ export type CacheJobMode = 'update' | 'rebuild' | 'scan-cache' | 'clean'
 export interface CacheSettings {
   thumbWidth: number
   thumbQuality: number
-  workers: number
+  decodeMemoryBudgetMb: number
   thumbFilter: ThumbFilter
   thumbSkipMaxBytes: number
   scanExcludeHidden: boolean

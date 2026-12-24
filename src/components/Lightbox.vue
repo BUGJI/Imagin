@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import {
   ChevronLeft,
   ChevronRight,
@@ -66,7 +66,6 @@ const copied = ref<'' | 'file' | 'path'>('')
 const tagNames = ref<string[]>([])
 const otherRootTags = ref<TagInfo[]>([])
 const tagPickerOpen = ref(false)
-const tagSaving = ref(false)
 
 // 当前会话中确认无法解码的图片，←/→ 切换时跳过它们
 const failedKeys = new Set<string>()
@@ -86,6 +85,18 @@ const current = computed<ImageItem | null>(() => props.items[props.index] ?? nul
 /** 当前图片所属根目录（跨根目录搜索结果可能来自其他根） */
 const itemRootId = computed(() => current.value?.rootId ?? props.rootId)
 const itemKey = (item: ImageItem): string => `${item.rootId ?? props.rootId}:${item.rel}`
+/** 包含文件版本信息的 key：文件在同路径被替换后，旧的失败记录自动失效。 */
+const itemVersionKey = (item: ImageItem): string =>
+  `${itemKey(item)}:${item.mtime}:${item.size}:${item.hasThumb ? 1 : 0}:${item.thumbVersion}`
+const tagSavingCounts = reactive(new Map<string, number>())
+const tagSaving = computed(() => {
+  const item = current.value
+  return item ? (tagSavingCounts.get(itemKey(item)) ?? 0) > 0 : false
+})
+let tagNamesSeq = 0
+function isCurrentItem(key: string): boolean {
+  return current.value !== null && itemKey(current.value) === key
+}
 const fav = computed(() =>
   current.value ? isFavorite(itemRootId.value, current.value.rel) : false,
 )
@@ -120,21 +131,23 @@ const thumbStateText = computed(() => {
 async function refreshCurrentMeta(): Promise<void> {
   const item = current.value
   if (!item || !tagsEnabled.value) {
+    tagNamesSeq++
     tagNames.value = []
     otherRootTags.value = []
     return
   }
   const rid = item.rootId ?? props.rootId
   const key = itemKey(item)
+  const seq = ++tagNamesSeq
   // 当前图片属于其他根目录时，单独读取该根的标签列表
   if (tagState.rootId !== rid) {
     const tags = await fetchRootTags(rid)
-    if (current.value && itemKey(current.value) === key) otherRootTags.value = tags
+    if (seq === tagNamesSeq && isCurrentItem(key)) otherRootTags.value = tags
   } else {
     otherRootTags.value = []
   }
   const names = await fetchImageTagNames(rid, item.rel)
-  if (current.value && itemKey(current.value) === key) tagNames.value = names
+  if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = names
 }
 
 async function toggleFav(): Promise<void> {
@@ -150,18 +163,28 @@ async function onTagNamesChange(): Promise<void> {
   const item = current.value
   if (!item) return
   const rid = item.rootId ?? props.rootId
-  tagSaving.value = true
+  const key = itemKey(item)
+  const seq = ++tagNamesSeq
+  const names = [...tagNames.value]
+  tagSavingCounts.set(key, (tagSavingCounts.get(key) ?? 0) + 1)
   try {
-    const ok = await saveImageTagNames(rid, item.rel, [...tagNames.value])
+    const ok = await saveImageTagNames(rid, item.rel, names)
     if (!ok) {
-      tagNames.value = await fetchImageTagNames(rid, item.rel)
+      const refreshed = await fetchImageTagNames(rid, item.rel)
+      if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = refreshed
       return
     }
-    tagNames.value = await fetchImageTagNames(rid, item.rel)
-    if (tagState.rootId !== rid) otherRootTags.value = await fetchRootTags(rid)
+    const refreshed = await fetchImageTagNames(rid, item.rel)
+    if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = refreshed
+    if (isCurrentItem(key) && tagState.rootId !== rid) {
+      const tags = await fetchRootTags(rid)
+      if (seq === tagNamesSeq && isCurrentItem(key)) otherRootTags.value = tags
+    }
     if (rid === library.activeRootId && library.view === 'tag') void reloadCurrentView()
   } finally {
-    tagSaving.value = false
+    const remaining = (tagSavingCounts.get(key) ?? 1) - 1
+    if (remaining > 0) tagSavingCounts.set(key, remaining)
+    else tagSavingCounts.delete(key)
   }
 }
 
@@ -223,7 +246,7 @@ function onImgError(): void {
   if (!useThumbFallback.value) {
     // 浏览器/WebView 无法直接解码原图（如 TIFF/TGA 等）：尝试降级到缓存缩略图
     if (item && !item.hasThumb) {
-      if (item) failedKeys.add(itemKey(item))
+      if (item) failedKeys.add(itemVersionKey(item))
       loading.value = false
       failed.value = true
       return
@@ -231,7 +254,7 @@ function onImgError(): void {
     useThumbFallback.value = true
     loading.value = true
   } else {
-    if (item) failedKeys.add(itemKey(item))
+    if (item) failedKeys.add(itemVersionKey(item))
     loading.value = false
     failed.value = true
   }
@@ -301,7 +324,7 @@ function go(delta: number): void {
   let candidate = props.index + delta
   while (candidate >= 0 && candidate < count) {
     const item = props.items[candidate]
-    if (item && !failedKeys.has(itemKey(item))) {
+    if (item && !failedKeys.has(itemVersionKey(item))) {
       if (candidate !== props.index) emit('update:index', candidate)
       return
     }
@@ -322,8 +345,8 @@ function preloadNeighbors(): void {
     for (const delta of [1, -1]) {
       const item = props.items[props.index + delta]
       if (!item) continue
-      const key = itemKey(item)
-      if (current.value && key === itemKey(current.value)) continue
+      const key = itemVersionKey(item)
+      if (current.value && key === itemVersionKey(current.value)) continue
       if (failedKeys.has(key)) continue
       want.set(key, item)
     }
@@ -486,7 +509,7 @@ watch(
   () => {
     resetView()
     const item = current.value
-    if (item && failedKeys.has(itemKey(item))) {
+    if (item && failedKeys.has(itemVersionKey(item))) {
       loading.value = false
       failed.value = true
     }

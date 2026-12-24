@@ -295,7 +295,7 @@ defineExpose({ scrollToIndex })
     >
       <ImageCard
         v-for="entry in visible"
-        :key="`${entry.item.rel}:${entry.item.mtime}:${entry.item.hasThumb ? 1 : 0}:${entry.item.thumbVersion}`"
+        :key="`${entry.item.rootId ?? props.rootId}:${entry.item.rel}:${entry.item.mtime}:${entry.item.hasThumb ? 1 : 0}:${entry.item.thumbVersion}`"
         :item="entry.item"
         :root-id="entry.item.rootId ?? props.rootId"
         :index="entry.index"

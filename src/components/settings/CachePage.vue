@@ -25,9 +25,12 @@ function markSaved(): void {
 
 const thumbWidth = useSetting('thumbWidth', { debounce: 500, onSaved: markSaved })
 const thumbQuality = useSetting('thumbQuality', { debounce: 500, onSaved: markSaved })
-const workers = useSetting('workers', { debounce: 500, onSaved: markSaved })
+const decodeMemoryBudgetMb = useSetting('decodeMemoryBudgetMb', {
+  debounce: 500,
+  onSaved: markSaved,
+})
 
-watch([thumbWidth, thumbQuality, workers], () => {
+watch([thumbWidth, thumbQuality, decodeMemoryBudgetMb], () => {
   saved.value = false
 })
 
@@ -74,7 +77,7 @@ function requestRebuild(): void {
   <div class="settings-section">
     <SettingPageHeader
       title="缓存"
-      :keys="['thumbWidth', 'thumbQuality', 'workers']"
+      :keys="['thumbWidth', 'thumbQuality', 'decodeMemoryBudgetMb']"
     />
 
     <SettingCard title="缩略图缓存">
@@ -99,18 +102,22 @@ function requestRebuild(): void {
           aria-label="WebP 编码质量"
         />
       </SettingRow>
-      <SettingRow label="并发 worker 数">
+      <SettingRow
+        label="解码内存预算"
+        desc="并行解码缩略图时估算的峰值内存上限，超出后排队等待"
+      >
         <div class="setting-inline">
           <el-input-number
-            v-model="workers"
-            :min="0"
-            :max="64"
-            :step="1"
+            v-model="decodeMemoryBudgetMb"
+            :min="64"
+            :max="16384"
+            :step="64"
+            :precision="0"
             controls-position="right"
             class="num-input"
-            aria-label="并发 worker 数"
+            aria-label="解码内存预算"
           />
-          <span class="setting-inline-note">0 = 按 CPU 核心数</span>
+          <span class="setting-inline-note">MB</span>
         </div>
       </SettingRow>
     </SettingCard>

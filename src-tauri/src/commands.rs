@@ -463,6 +463,8 @@ pub fn set_image_tag_names(
     names: Vec<String>,
 ) -> Result<Vec<TagInfo>, String> {
     validate_rel(&rel)?;
+    // 确认目标图片确实属于该根目录且仍然可访问，再修改标签关联。
+    resolve_image_path(&state, root_id, &rel)?;
     let mut cleaned: Vec<String> = Vec::with_capacity(names.len());
     for raw in names {
         let name = normalize_tag_name(&raw)?;

@@ -1,13 +1,20 @@
 use std::fs;
 use std::io::Cursor;
 use std::path::Path;
+use std::sync::atomic::AtomicBool;
 
 use image::imageops::FilterType;
 use image::metadata::Orientation;
 use image::{DynamicImage, ImageFormat, ImageReader};
 use webp::Encoder;
 
+use crate::cache::budget::DecodeBudget;
 use crate::models::ThumbFilter;
+
+/// 无法读取图片头时的保守估算占位（损坏文件或特殊格式）。
+const UNKNOWN_DECODE_BYTES: u64 = 32 * 1024 * 1024;
+/// 保守估算每像素解码内存：8 字节覆盖 RGBA8 像素缓冲区及旋转等操作的临时副本。
+const ESTIMATED_BYTES_PER_PIXEL: u64 = 8;
 
 fn filter_type_of(filter: ThumbFilter) -> FilterType {
     match filter {
@@ -36,6 +43,15 @@ pub fn image_format_of(ext: &str) -> Option<ImageFormat> {
     }
 }
 
+/// 浏览器/WebView 通常可以直接显示的格式。
+/// 小图跳过缩略图时只适用于这些格式，其余格式（TIFF/TGA/PNM/QOI/HDR/DDS 等）
+/// 即使尺寸很小也要生成浏览器可显示的 WebP 缩略图。
+pub fn is_browser_decodable(ext: &str) -> bool {
+    ["png", "jpg", "jpeg", "gif", "bmp", "ico", "webp"]
+        .iter()
+        .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+}
+
 #[derive(Debug, Clone)]
 pub struct ThumbOk {
     /// 原图（应用 EXIF 方向之后）的尺寸
@@ -61,18 +77,58 @@ impl ThumbErr {
             message: message.into(),
         }
     }
+
+    pub fn cancelled() -> Self {
+        Self::new("cancelled", "已取消")
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.kind == "cancelled"
+    }
+}
+
+/// 估算一张图片完整解码的峰值内存：像素缓冲区（按每像素 8 字节保守计）+ 压缩源文件本身。
+pub fn estimate_decode_bytes(width: u32, height: u32, file_size: u64) -> u64 {
+    (width as u64)
+        .saturating_mul(height as u64)
+        .saturating_mul(ESTIMATED_BYTES_PER_PIXEL)
+        .saturating_add(file_size)
+        .max(1)
+}
+
+fn estimate_file_decode_bytes(src: &Path, file_size: u64) -> u64 {
+    let dimensions = ImageReader::open(src)
+        .ok()
+        .and_then(|reader| reader.with_guessed_format().ok())
+        .and_then(|reader| reader.into_dimensions().ok());
+    match dimensions {
+        Some((width, height)) => estimate_decode_bytes(width, height, file_size),
+        None => UNKNOWN_DECODE_BYTES.max(file_size).max(1),
+    }
 }
 
 /// 解码 → EXIF 方向校正 → 仅在超宽时按指定算法等比缩小 → WebP 编码 → 原子写入。
 /// 替换已有缩略图时直接重命名覆盖（Windows 的 MoveFileExW 与 Unix 的 rename 都支持覆盖），
 /// 不再先删除旧文件，避免替换瞬间出现空窗或重命名失败导致旧缓存丢失。
+/// 解码前按估算峰值内存向 `budget` 申请预算，预算不足时等待；`cancel` 置位时放弃等待。
+#[allow(clippy::too_many_arguments)]
 pub fn encode_thumbnail(
     src: &Path,
     dst: &Path,
     max_width: u32,
     quality: u8,
     filter: ThumbFilter,
+    budget: &DecodeBudget,
+    cancel: &AtomicBool,
 ) -> Result<ThumbOk, ThumbErr> {
+    let file_size = fs::metadata(src)
+        .map_err(|e| ThumbErr::new("read", format!("读取失败: {e}")))?
+        .len();
+    let estimate = estimate_file_decode_bytes(src, file_size);
+    let Some(_permit) = budget.reserve(estimate, Some(cancel)) else {
+        return Err(ThumbErr::cancelled());
+    };
+
     let bytes = fs::read(src).map_err(|e| ThumbErr::new("read", format!("读取失败: {e}")))?;
 
     let ext = src
@@ -217,6 +273,18 @@ mod tests {
     use std::io::Cursor;
     use tempfile::tempdir;
 
+    fn encode_with_default_budget(
+        src: &Path,
+        dst: &Path,
+        max_width: u32,
+        quality: u8,
+        filter: ThumbFilter,
+    ) -> Result<ThumbOk, ThumbErr> {
+        let budget = DecodeBudget::new(512 * 1024 * 1024);
+        let cancel = AtomicBool::new(false);
+        encode_thumbnail(src, dst, max_width, quality, filter, &budget, &cancel)
+    }
+
     fn write_png(path: &Path, w: u32, h: u32) {
         let mut img = RgbImage::new(w, h);
         for (x, y, p) in img.enumerate_pixels_mut() {
@@ -232,7 +300,7 @@ mod tests {
         write_png(&src, 1000, 400);
         let dst = dir.path().join("out").join("wide.png.webp");
 
-        let ok = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
+        let ok = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
         assert_eq!((ok.orig_width, ok.orig_height), (1000, 400));
         assert_eq!((ok.thumb_width, ok.thumb_height), (512, 204));
         assert_eq!(ok.thumb_bytes, fs::metadata(&dst).unwrap().len());
@@ -248,7 +316,7 @@ mod tests {
         write_png(&src, 220, 150);
         let dst = dir.path().join("small.webp");
 
-        let ok = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
+        let ok = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
         assert_eq!((ok.thumb_width, ok.thumb_height), (220, 150));
         assert!(dst.is_file());
     }
@@ -264,7 +332,7 @@ mod tests {
         fs::write(&src, &bytes).unwrap();
         let dst = dir.path().join("out.webp");
 
-        let ok = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Lanczos3).unwrap();
+        let ok = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Lanczos3).unwrap();
         assert_eq!((ok.thumb_width, ok.thumb_height), (512, 320));
         assert!(dst.is_file());
     }
@@ -276,7 +344,7 @@ mod tests {
         fs::write(&src, b"this is not an image").unwrap();
         let dst = dir.path().join("broken.webp");
 
-        let err = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
+        let err = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
         assert_eq!(err.kind, "decode");
         assert!(!dst.exists());
     }
@@ -287,7 +355,7 @@ mod tests {
         let src = dir.path().join("nope.png");
         let dst = dir.path().join("nope.webp");
 
-        let err = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
+        let err = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
         assert_eq!(err.kind, "read");
     }
 
@@ -299,9 +367,58 @@ mod tests {
         let dst = dir.path().join("pic.webp");
         fs::write(&dst, b"stale thumbnail").unwrap();
 
-        let ok = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
+        let ok = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
         assert_eq!(fs::metadata(&dst).unwrap().len(), ok.thumb_bytes);
         assert!(image::open(&dst).is_ok());
         assert!(!dir.path().join("pic.webp.tmp").exists());
+    }
+
+    #[test]
+    fn browser_decodable_formats_are_explicit() {
+        for ext in ["png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "PNG"] {
+            assert!(is_browser_decodable(ext), "{ext} should be browser-decodable");
+        }
+        for ext in ["tif", "tiff", "tga", "pnm", "pbm", "pgm", "ppm", "pam", "qoi", "hdr", "dds"] {
+            assert!(!is_browser_decodable(ext), "{ext} should not be skipped");
+        }
+    }
+
+    #[test]
+    fn estimate_includes_pixels_and_source_bytes() {
+        assert_eq!(
+            estimate_decode_bytes(1000, 400, 1234),
+            1000 * 400 * ESTIMATED_BYTES_PER_PIXEL + 1234
+        );
+        assert_eq!(estimate_decode_bytes(0, 0, 0), 1);
+    }
+
+    #[test]
+    fn oversized_single_image_still_decodes_when_budget_is_empty() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("big.png");
+        write_png(&src, 300, 200);
+        let dst = dir.path().join("big.webp");
+        let budget = DecodeBudget::new(1024);
+        let cancel = AtomicBool::new(false);
+
+        let ok = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle, &budget, &cancel)
+            .unwrap();
+        assert_eq!((ok.thumb_width, ok.thumb_height), (300, 200));
+        assert!(dst.is_file());
+    }
+
+    #[test]
+    fn cancelled_before_decode_returns_cancelled_without_writing() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("pic.png");
+        write_png(&src, 300, 200);
+        let dst = dir.path().join("pic.webp");
+        let budget = DecodeBudget::new(512 * 1024 * 1024);
+        let cancel = AtomicBool::new(true);
+
+        let err = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle, &budget, &cancel)
+            .unwrap_err();
+        assert!(err.is_cancelled());
+        assert!(!dst.exists());
     }
 }

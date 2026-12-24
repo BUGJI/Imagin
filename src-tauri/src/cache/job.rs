@@ -11,9 +11,10 @@ use rusqlite::{params, Connection, OptionalExtension};
 use tauri::{AppHandle, Emitter, Manager};
 use walkdir::WalkDir;
 
+use crate::cache::budget::DecodeBudget;
 use crate::cache::db::{self as cache_db, rel_to_os_path, thumb_path, thumbs_dir};
 use crate::cache::scan::{probe_dimensions, scan_root, ScannedFile};
-use crate::cache::thumb::{encode_thumbnail, ThumbErr, ThumbOk};
+use crate::cache::thumb::{encode_thumbnail, is_browser_decodable, ThumbErr, ThumbOk};
 use crate::db::now_ms;
 use crate::models::{CacheSettings, JobDone, JobProgress, LibraryChanged, RunningJob};
 use crate::state::AppState;
@@ -225,15 +226,16 @@ fn job_changed_library(done: &JobDone) -> bool {
     }
 }
 
-fn worker_count(settings: &CacheSettings) -> usize {
-    if settings.workers > 0 {
-        settings.workers as usize
-    } else {
-        std::thread::available_parallelism()
-            .map(|n| n.get())
-            .unwrap_or(1)
-    }
-    .max(1)
+/// 线程数仅按 CPU 并行能力决定；实际并行解码数量由解码内存预算控制。
+fn worker_count() -> usize {
+    std::thread::available_parallelism()
+        .map(|n| n.get())
+        .unwrap_or(1)
+        .max(1)
+}
+
+fn decode_budget_bytes(settings: &CacheSettings) -> u64 {
+    u64::from(settings.decode_memory_budget_mb) * 1024 * 1024
 }
 
 fn failure_done(root_id: i64, mode: CacheJobMode, error: String, started: Instant) -> JobDone {
@@ -273,8 +275,18 @@ struct ExistingRow {
 
 struct PendingTask {
     rel: String,
+    ext: String,
     size: u64,
     width: Option<u32>,
+}
+
+/// 小图跳过压缩：原图宽度不超过缩略图宽度、文件不超过阈值，
+/// 且格式可被浏览器直接显示时才允许跳过。
+fn should_skip_small_thumbnail(settings: &CacheSettings, task: &PendingTask) -> bool {
+    settings.thumb_skip_max_bytes > 0
+        && is_browser_decodable(&task.ext)
+        && task.width.is_some_and(|w| w <= settings.thumb_width)
+        && task.size <= settings.thumb_skip_max_bytes
 }
 
 enum WorkerOutcome {
@@ -369,7 +381,7 @@ fn run_job(
         .collect();
 
     if !probe_indices.is_empty() {
-        let workers = worker_count(settings);
+        let workers = worker_count();
         let probe_pool = rayon::ThreadPoolBuilder::new()
             .num_threads(workers)
             .thread_name(|i| format!("imagin-probe-{i}"))
@@ -467,8 +479,10 @@ fn run_job(
     // 使用共享原子下标实现 work-stealing：worker 完成任意一张即通过 channel 回传，
     // 主线程按数量/时间批量写入 SQLite。相比按 chunk 同步等待，不会在混合尺寸图片时
     // 让线程在 chunk 边界互相等待，同时保留取消与实时进度。
-    let workers = worker_count(settings);
+    // 解码并发由内存预算控制：每张图解码前按估算峰值内存申请预算，超出后排队等待。
+    let workers = worker_count();
     let batch_limit = (workers * 8).clamp(32, 256);
+    let decode_budget = DecodeBudget::new(decode_budget_bytes(settings));
     let next_index = AtomicUsize::new(0);
     let (tx, rx) = mpsc::channel::<(String, WorkerOutcome)>();
     let mut succeeded: u64 = 0;
@@ -479,6 +493,7 @@ fn run_job(
 
     std::thread::scope(|scope| {
         let pending = &pending;
+        let decode_budget = &decode_budget;
         for _ in 0..workers {
             let worker_tx = tx.clone();
             let next_index = &next_index;
@@ -490,11 +505,8 @@ fn run_job(
                 let Some(task) = pending.get(index) else {
                     break;
                 };
-                // 小图跳过压缩：原图宽度不超过缩略图宽度且文件不超过阈值时直接使用原图
-                let skip_small = settings.thumb_skip_max_bytes > 0
-                    && task.width.is_some_and(|w| w <= settings.thumb_width)
-                    && task.size <= settings.thumb_skip_max_bytes;
-                let outcome = if skip_small {
+                // 小图跳过压缩：仅浏览器可直接显示的格式才直接使用原图
+                let outcome = if should_skip_small_thumbnail(settings, task) {
                     let _ = fs::remove_file(thumb_path(root, &task.rel));
                     WorkerOutcome::Skipped
                 } else {
@@ -506,8 +518,12 @@ fn run_job(
                         settings.thumb_width,
                         settings.thumb_quality,
                         settings.thumb_filter,
+                        decode_budget,
+                        cancel,
                     ) {
                         Ok(ok) => WorkerOutcome::Ok(ok),
+                        // 等待预算期间被取消：放弃该任务，不写失败状态，下次增量更新继续
+                        Err(err) if err.is_cancelled() => break,
                         Err(err) => WorkerOutcome::Err(err),
                     }
                 };
@@ -1254,13 +1270,14 @@ fn apply_scan(
 
 fn query_pending(conn: &Connection) -> rusqlite::Result<Vec<PendingTask>> {
     let mut stmt = conn.prepare(
-        "SELECT rel, size, width FROM files WHERE thumb_state = 'pending' ORDER BY rel",
+        "SELECT rel, size, width, ext FROM files WHERE thumb_state = 'pending' ORDER BY rel",
     )?;
     let rows = stmt.query_map([], |r| {
         Ok(PendingTask {
             rel: r.get(0)?,
             size: r.get::<_, i64>(1)?.max(0) as u64,
             width: r.get(2)?,
+            ext: r.get(3)?,
         })
     })?;
     rows.collect()
@@ -1430,6 +1447,36 @@ mod tests {
             )
             .unwrap();
         assert_eq!(state, "pending");
+    }
+
+    #[test]
+    fn small_image_skip_only_applies_to_browser_decodable_formats() {
+        let mut settings = CacheSettings::default();
+        settings.thumb_width = 512;
+        settings.thumb_skip_max_bytes = 1024 * 1024;
+        let task = |ext: &str| PendingTask {
+            rel: format!("a.{ext}"),
+            ext: ext.to_string(),
+            size: 1024,
+            width: Some(300),
+        };
+
+        assert!(should_skip_small_thumbnail(&settings, &task("png")));
+        assert!(should_skip_small_thumbnail(&settings, &task("webp")));
+        for ext in ["tif", "tiff", "tga", "pnm", "qoi", "hdr", "dds"] {
+            assert!(
+                !should_skip_small_thumbnail(&settings, &task(ext)),
+                "{ext} must still get a thumbnail"
+            );
+        }
+
+        // 超出尺寸或大小阈值时不跳过
+        let mut large = task("png");
+        large.width = Some(1024);
+        assert!(!should_skip_small_thumbnail(&settings, &large));
+        let mut big_file = task("png");
+        big_file.size = settings.thumb_skip_max_bytes + 1;
+        assert!(!should_skip_small_thumbnail(&settings, &big_file));
     }
 
     #[test]

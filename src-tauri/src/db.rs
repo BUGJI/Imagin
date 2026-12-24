@@ -7,9 +7,10 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    CacheSettings, TagInfo, ThumbFilter, CACHE_THUMB_FILTER_KEY, CACHE_THUMB_QUALITY_KEY,
-    CACHE_THUMB_SKIP_MAX_BYTES_KEY, CACHE_THUMB_WIDTH_KEY, CACHE_WORKERS_KEY,
-    LEGACY_CACHE_SETTINGS_KEY, MAX_THUMB_SKIP_MAX_BYTES, SCAN_EXCLUDE_HIDDEN_KEY,
+    CacheSettings, TagInfo, ThumbFilter, CACHE_DECODE_MEMORY_BUDGET_MB_KEY,
+    CACHE_THUMB_FILTER_KEY, CACHE_THUMB_QUALITY_KEY, CACHE_THUMB_SKIP_MAX_BYTES_KEY,
+    CACHE_THUMB_WIDTH_KEY, LEGACY_CACHE_SETTINGS_KEY, MAX_DECODE_MEMORY_BUDGET_MB,
+    MAX_THUMB_SKIP_MAX_BYTES, MIN_DECODE_MEMORY_BUDGET_MB, SCAN_EXCLUDE_HIDDEN_KEY,
 };
 
 pub fn now_ms() -> i64 {
@@ -95,7 +96,6 @@ impl AppDb {
                 CACHE_THUMB_QUALITY_KEY,
                 legacy.thumb_quality.to_string()
             ])?;
-            stmt.execute(params![CACHE_WORKERS_KEY, legacy.workers.to_string()])?;
         }
         tx.execute(
             "DELETE FROM settings WHERE key = ?1",
@@ -304,30 +304,44 @@ impl AppDb {
     }
 
     pub fn set_image_tag_names(&self, root_id: i64, rel: &str, names: &[String]) -> Result<()> {
-        let conn = self.lock();
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        let root_exists: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM roots WHERE id = ?1",
+                params![root_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if root_exists.is_none() {
+            bail!("文件夹不存在或已被移除");
+        }
+
+        let now = now_ms();
         let mut tag_ids: Vec<i64> = Vec::with_capacity(names.len());
         for name in names {
-            conn.execute(
+            tx.execute(
                 "INSERT OR IGNORE INTO tags (root_id, name, created_at) VALUES (?1, ?2, ?3)",
-                params![root_id, name, now_ms()],
+                params![root_id, name, now],
             )?;
-            let id: i64 = conn.query_row(
+            let id: i64 = tx.query_row(
                 "SELECT id FROM tags WHERE root_id = ?1 AND name = ?2",
                 params![root_id, name],
                 |r| r.get(0),
             )?;
             tag_ids.push(id);
         }
-        conn.execute(
+        tx.execute(
             "DELETE FROM image_tags WHERE rel = ?1 AND tag_id IN (SELECT id FROM tags WHERE root_id = ?2)",
             params![rel, root_id],
         )?;
         for id in tag_ids {
-            conn.execute(
+            tx.execute(
                 "INSERT OR IGNORE INTO image_tags (tag_id, rel) VALUES (?1, ?2)",
                 params![id, rel],
             )?;
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -398,11 +412,13 @@ impl AppDb {
             .and_then(|v| v.parse::<u8>().ok())
             .filter(|v| (1..=100).contains(v))
             .unwrap_or(defaults.thumb_quality);
-        let workers = self
-            .get_setting(CACHE_WORKERS_KEY)?
+        let decode_memory_budget_mb = self
+            .get_setting(CACHE_DECODE_MEMORY_BUDGET_MB_KEY)?
             .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| *v <= 64)
-            .unwrap_or(defaults.workers);
+            .filter(|v| {
+                (MIN_DECODE_MEMORY_BUDGET_MB..=MAX_DECODE_MEMORY_BUDGET_MB).contains(v)
+            })
+            .unwrap_or(defaults.decode_memory_budget_mb);
         let thumb_filter = self
             .get_setting(CACHE_THUMB_FILTER_KEY)?
             .and_then(|v| ThumbFilter::from_db(&v))
@@ -420,7 +436,7 @@ impl AppDb {
         Ok(CacheSettings {
             thumb_width,
             thumb_quality,
-            workers,
+            decode_memory_budget_mb,
             thumb_filter,
             thumb_skip_max_bytes,
             scan_exclude_hidden,
@@ -440,7 +456,10 @@ impl AppDb {
                 CACHE_THUMB_QUALITY_KEY,
                 settings.thumb_quality.to_string()
             ])?;
-            stmt.execute(params![CACHE_WORKERS_KEY, settings.workers.to_string()])?;
+            stmt.execute(params![
+                CACHE_DECODE_MEMORY_BUDGET_MB_KEY,
+                settings.decode_memory_budget_mb.to_string()
+            ])?;
             stmt.execute(params![
                 CACHE_THUMB_FILTER_KEY,
                 settings.thumb_filter.as_str()
@@ -554,6 +573,41 @@ mod tests {
     }
 
     #[test]
+    fn tag_replacement_is_atomic_and_requires_existing_root() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        db.set_image_tag_names(root_id, "a/1.png", &["风景".to_string()])
+            .unwrap();
+
+        // 不存在的根目录不能创建标签或关联
+        assert!(db
+            .set_image_tag_names(9999, "a/1.png", &["夜景".to_string()])
+            .is_err());
+        assert_eq!(db.list_tags(root_id).unwrap().len(), 1);
+        assert!(db.list_tags(9999).unwrap().is_empty());
+
+        // 插入关联失败时，此前已执行的旧关联删除与新建标签一并回滚
+        db.lock()
+            .execute(
+                "CREATE TRIGGER fail_image_tags BEFORE INSERT ON image_tags
+                 WHEN NEW.rel = 'a/1.png'
+                 BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+                [],
+            )
+            .unwrap();
+        assert!(db
+            .set_image_tag_names(root_id, "a/1.png", &["夜景".to_string()])
+            .is_err());
+        assert_eq!(
+            db.get_image_tag_names(root_id, "a/1.png").unwrap(),
+            vec!["风景".to_string()]
+        );
+        let tags = db.list_tags(root_id).unwrap();
+        assert_eq!(tags.len(), 1);
+        assert_eq!(tags[0].name, "风景");
+    }
+
+    #[test]
     fn settings_list_batch_write_and_cache_roundtrip() {
         let (_dir, db) = open_db();
         let mut entries = HashMap::new();
@@ -568,12 +622,12 @@ mod tests {
         let defaults = db.get_cache_settings().unwrap();
         assert_eq!(defaults.thumb_width, 512);
         assert_eq!(defaults.thumb_quality, 80);
-        assert_eq!(defaults.workers, 0);
+        assert_eq!(defaults.decode_memory_budget_mb, 1024);
 
         db.set_cache_settings(&CacheSettings {
             thumb_width: 1024,
             thumb_quality: 90,
-            workers: 8,
+            decode_memory_budget_mb: 2048,
             thumb_filter: ThumbFilter::Lanczos3,
             thumb_skip_max_bytes: 524288,
             scan_exclude_hidden: false,
@@ -582,7 +636,12 @@ mod tests {
         let listed = db.list_settings().unwrap();
         assert_eq!(listed.get("thumbWidth").map(String::as_str), Some("1024"));
         assert_eq!(listed.get("thumbQuality").map(String::as_str), Some("90"));
-        assert_eq!(listed.get("workers").map(String::as_str), Some("8"));
+        assert_eq!(
+            listed
+                .get(CACHE_DECODE_MEMORY_BUDGET_MB_KEY)
+                .map(String::as_str),
+            Some("2048")
+        );
         assert_eq!(listed.get("thumbFilter").map(String::as_str), Some("lanczos3"));
         assert_eq!(
             listed.get("thumbSkipMaxBytes").map(String::as_str),
@@ -594,6 +653,7 @@ mod tests {
         );
         assert!(!listed.contains_key(LEGACY_CACHE_SETTINGS_KEY));
         let stored = db.get_cache_settings().unwrap();
+        assert_eq!(stored.decode_memory_budget_mb, 2048);
         assert_eq!(stored.thumb_filter, ThumbFilter::Lanczos3);
         assert_eq!(stored.thumb_skip_max_bytes, 524288);
         assert!(!stored.scan_exclude_hidden);
@@ -601,14 +661,15 @@ mod tests {
         // 非法值回退到默认值
         db.set_setting("thumbWidth", "1").unwrap();
         db.set_setting("thumbQuality", "0").unwrap();
-        db.set_setting("workers", "999").unwrap();
+        db.set_setting(CACHE_DECODE_MEMORY_BUDGET_MB_KEY, "999999")
+            .unwrap();
         db.set_setting("thumbFilter", "unknown").unwrap();
         db.set_setting("thumbSkipMaxBytes", "999999999").unwrap();
         db.set_setting(SCAN_EXCLUDE_HIDDEN_KEY, "unknown").unwrap();
         let fallback = db.get_cache_settings().unwrap();
         assert_eq!(fallback.thumb_width, 512);
         assert_eq!(fallback.thumb_quality, 80);
-        assert_eq!(fallback.workers, 0);
+        assert_eq!(fallback.decode_memory_budget_mb, 1024);
         assert_eq!(fallback.thumb_filter, ThumbFilter::Triangle);
         assert_eq!(fallback.thumb_skip_max_bytes, 0);
         assert!(fallback.scan_exclude_hidden);
@@ -632,6 +693,7 @@ mod tests {
         let migrated = db.get_cache_settings().unwrap();
         assert_eq!(migrated.thumb_width, 768);
         assert_eq!(migrated.thumb_quality, 72);
-        assert_eq!(migrated.workers, 4);
+        // 旧版 workers 不再沿用，内存预算使用默认值
+        assert_eq!(migrated.decode_memory_budget_mb, 1024);
     }
 }

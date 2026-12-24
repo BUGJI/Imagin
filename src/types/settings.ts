@@ -94,10 +94,11 @@ export const SETTINGS = {
   favoritesEnabled: { type: 'bool', default: true },
   tagsEnabled: { type: 'bool', default: true },
 
-  // ---------- 缓存（对应后端 CacheSettings 的 thumbWidth / thumbQuality / workers） ----------
+  // ---------- 缓存（对应后端 CacheSettings 的 thumbWidth / thumbQuality / decodeMemoryBudgetMb） ----------
   thumbWidth: { type: 'number', default: 512, min: 64, max: 4096 },
   thumbQuality: { type: 'number', default: 80, min: 1, max: 100 },
-  workers: { type: 'number', default: 0, min: 0, max: 64 },
+  // 图片解码内存预算（MB）：并行解码按估算峰值内存占用许用，超出后排队等待
+  decodeMemoryBudgetMb: { type: 'number', default: 1024, min: 64, max: 16384 },
 
   // ---------- 开发者选项 ----------
   devOptions: { type: 'bool', default: false },
