@@ -70,7 +70,10 @@ export interface JobProgress {
   processed: number
   succeeded: number
   failed: number
-  skipped: number
+  /** 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分） */
+  thumbSkipped: number
+  /** 增量扫描中未变化的源文件数（不计入 total/processed） */
+  unchanged: number
   added: number
   updated: number
   removed: number
@@ -88,7 +91,10 @@ export interface JobDone {
   processed: number
   succeeded: number
   failed: number
-  skipped: number
+  /** 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分） */
+  thumbSkipped: number
+  /** 增量扫描中未变化的源文件数（不计入 total/processed） */
+  unchanged: number
   added: number
   updated: number
   removed: number

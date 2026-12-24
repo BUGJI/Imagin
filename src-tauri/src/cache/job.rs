@@ -68,17 +68,19 @@ impl CacheJobMode {
 
 const UPDATE_OK_SQL: &str = "UPDATE files SET
     thumb_state = 'ok',
+    thumb_cache_state = 'valid',
     width = ?1, height = ?2,
     thumb_width = ?3, thumb_height = ?4, thumb_bytes = ?5,
     thumb_error = NULL, updated_at = ?6
     WHERE rel = ?7";
 
 const UPDATE_ERR_SQL: &str = "UPDATE files SET
-    thumb_state = 'failed', thumb_error = ?1, updated_at = ?2
-    WHERE rel = ?3";
+    thumb_state = 'failed', thumb_cache_state = ?1, thumb_error = ?2, updated_at = ?3
+    WHERE rel = ?4";
 
 const UPDATE_SKIP_SQL: &str = "UPDATE files SET
-    thumb_state = 'skipped', thumb_width = NULL, thumb_height = NULL,
+    thumb_state = 'skipped', thumb_cache_state = 'missing',
+    thumb_width = NULL, thumb_height = NULL,
     thumb_bytes = NULL, thumb_error = NULL, updated_at = ?1
     WHERE rel = ?2";
 
@@ -306,7 +308,8 @@ fn failure_done(root_id: i64, mode: CacheJobMode, error: String, started: Instan
         processed: 0,
         succeeded: 0,
         failed: 0,
-        skipped: 0,
+        thumb_skipped: 0,
+        unchanged: 0,
         added: 0,
         updated: 0,
         removed: 0,
@@ -332,6 +335,7 @@ struct ExistingRow {
     width: Option<u32>,
     height: Option<u32>,
     thumb_state: String,
+    thumb_cache_state: String,
 }
 
 struct PendingTask {
@@ -389,7 +393,8 @@ fn run_job(
         processed: found,
         succeeded: 0,
         failed: 0,
-        skipped: 0,
+        thumb_skipped: 0,
+        unchanged: 0,
         added: 0,
         updated: 0,
         removed: 0,
@@ -434,7 +439,8 @@ fn run_job(
             processed: 0,
             succeeded: 0,
             failed: 0,
-            skipped: 0,
+            thumb_skipped: 0,
+            unchanged: 0,
             added: 0,
             updated: 0,
             removed: 0,
@@ -497,7 +503,8 @@ fn run_job(
             processed: 0,
             succeeded: 0,
             failed: 0,
-            skipped: 0,
+            thumb_skipped: 0,
+            unchanged: 0,
             added: 0,
             updated: 0,
             removed: 0,
@@ -514,15 +521,18 @@ fn run_job(
         .map_err(|e| format!("更新索引失败: {e}"))?;
 
     let pending = query_pending(&conn).map_err(|e| format!("读取待处理列表失败: {e}"))?;
+    // 进度语义：total = 待处理缩略图任务数；processed = 已完成任务数
+    // （succeeded + failed + thumb_skipped）；unchanged 是未入队的未变化源文件数，
+    // 不属于缩略图任务，不计入 total/processed。
     let total = pending.len() as u64;
-    let mut skipped = diff.unchanged;
+    let unchanged = diff.unchanged;
 
     app.state::<AppState>().jobs.set_phase(root_id, "thumb");
 
     let thumb_payload = |processed: u64,
                          succeeded: u64,
                          failed: u64,
-                         skipped_total: u64|
+                         thumb_skipped_total: u64|
      -> JobProgress {
         JobProgress {
             root_id,
@@ -532,7 +542,8 @@ fn run_job(
             processed,
             succeeded,
             failed,
-            skipped: skipped_total,
+            thumb_skipped: thumb_skipped_total,
+            unchanged,
             added: diff.added,
             updated: diff.updated,
             removed: diff.removed,
@@ -541,7 +552,7 @@ fn run_job(
             elapsed_ms: started.elapsed().as_millis() as u64,
         }
     };
-    let _ = app.emit(EVENT_JOB_PROGRESS, thumb_payload(0, 0, 0, skipped));
+    let _ = app.emit(EVENT_JOB_PROGRESS, thumb_payload(0, 0, 0, 0));
 
     if total == 0 || cancel.load(Ordering::SeqCst) {
         return Ok(JobDone {
@@ -553,7 +564,8 @@ fn run_job(
             processed: 0,
             succeeded: 0,
             failed: 0,
-            skipped,
+            thumb_skipped: 0,
+            unchanged,
             added: diff.added,
             updated: diff.updated,
             removed: diff.removed,
@@ -577,6 +589,7 @@ fn run_job(
     let (tx, rx) = mpsc::channel::<(String, WorkerOutcome)>();
     let mut succeeded: u64 = 0;
     let mut failed: u64 = 0;
+    let mut thumb_skipped: u64 = 0;
     let mut processed: u64 = 0;
     let mut fatal_error: Option<String> = None;
     let mut last_emit = Instant::now();
@@ -636,10 +649,11 @@ fn run_job(
                     if due {
                         if let Err(err) = flush_thumb_batch(
                             &mut conn,
+                            root,
                             &mut batch,
                             &mut succeeded,
                             &mut failed,
-                            &mut skipped,
+                            &mut thumb_skipped,
                             &mut processed,
                         ) {
                             fatal_error = Some(err);
@@ -652,7 +666,7 @@ fn run_job(
                         last_emit = Instant::now();
                         let _ = app.emit(
                             EVENT_JOB_PROGRESS,
-                            thumb_payload(processed, succeeded, failed, skipped),
+                            thumb_payload(processed, succeeded, failed, thumb_skipped),
                         );
                     }
                 }
@@ -660,10 +674,11 @@ fn run_job(
                     if !batch.is_empty() {
                         if let Err(err) = flush_thumb_batch(
                             &mut conn,
+                            root,
                             &mut batch,
                             &mut succeeded,
                             &mut failed,
-                            &mut skipped,
+                            &mut thumb_skipped,
                             &mut processed,
                         ) {
                             fatal_error = Some(err);
@@ -676,17 +691,18 @@ fn run_job(
                         last_emit = Instant::now();
                         let _ = app.emit(
                             EVENT_JOB_PROGRESS,
-                            thumb_payload(processed, succeeded, failed, skipped),
+                            thumb_payload(processed, succeeded, failed, thumb_skipped),
                         );
                     }
                 }
                 Err(RecvTimeoutError::Disconnected) => {
                     if let Err(err) = flush_thumb_batch(
                         &mut conn,
+                        root,
                         &mut batch,
                         &mut succeeded,
                         &mut failed,
-                        &mut skipped,
+                        &mut thumb_skipped,
                         &mut processed,
                     ) {
                         fatal_error = Some(err);
@@ -705,7 +721,7 @@ fn run_job(
 
     let _ = app.emit(
         EVENT_JOB_PROGRESS,
-        thumb_payload(processed, succeeded, failed, skipped),
+        thumb_payload(processed, succeeded, failed, thumb_skipped),
     );
 
     Ok(JobDone {
@@ -717,7 +733,8 @@ fn run_job(
         processed,
         succeeded,
         failed,
-        skipped,
+        thumb_skipped,
+        unchanged,
         added: diff.added,
         updated: diff.updated,
         removed: diff.removed,
@@ -732,10 +749,11 @@ fn run_job(
 /// 把一个批次的缩略图结果写入索引并更新统计计数。
 fn flush_thumb_batch(
     conn: &mut Connection,
+    root: &Path,
     batch: &mut Vec<(String, WorkerOutcome)>,
     succeeded: &mut u64,
     failed: &mut u64,
-    skipped: &mut u64,
+    thumb_skipped: &mut u64,
     processed: &mut u64,
 ) -> Result<(), String> {
     if batch.is_empty() {
@@ -775,8 +793,9 @@ fn flush_thumb_batch(
                         .chars()
                         .take(300)
                         .collect();
+                    let cache_state = failure_cache_state(root, rel);
                     err_stmt
-                        .execute(params![message, now, rel])
+                        .execute(params![cache_state, message, now, rel])
                         .map_err(|e| format!("写入缩略图状态失败: {e}"))?;
                 }
                 WorkerOutcome::Skipped => {
@@ -801,12 +820,29 @@ fn flush_thumb_batch(
                 *processed += 1;
             }
             WorkerOutcome::Skipped => {
-                *skipped += 1;
+                *thumb_skipped += 1;
                 *processed += 1;
             }
         }
     }
     Ok(())
+}
+
+/// 生成失败后根据磁盘上实际残留的缩略图文件判断缓存有效性状态。
+fn failure_cache_state(root: &Path, rel: &str) -> &'static str {
+    let path = thumb_path(root, rel);
+    match fs::metadata(&path) {
+        Ok(meta) if meta.is_file() => {
+            if crate::cache::thumb::validate_webp_file(&path).is_ok() {
+                cache_db::THUMB_CACHE_VALID
+            } else {
+                cache_db::THUMB_CACHE_CORRUPT
+            }
+        }
+        Ok(_) => cache_db::THUMB_CACHE_CORRUPT,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => cache_db::THUMB_CACHE_MISSING,
+        Err(_) => cache_db::THUMB_CACHE_UNKNOWN,
+    }
 }
 
 // ---------------------------- 扫描缓存 / 清理缓存 ----------------------------
@@ -869,12 +905,20 @@ fn rel_slash(base: &Path, path: &Path) -> Option<String> {
     }
 }
 
-/// 遍历 thumbs 目录，直接返回「已有缩略图对应的源图相对路径（去掉 .webp 后缀）」集合。
-/// 与 `collect_cache_files` 不同：不收集 PathBuf、不排序，供增量更新的热路径使用。
-fn collect_thumb_stems(dir: &Path) -> HashSet<String> {
-    let mut stems = HashSet::new();
-    if !dir.is_dir() {
-        return stems;
+#[derive(Default)]
+struct ThumbInventory {
+    /// 磁盘上存在 .webp 文件的源图 rel
+    present: HashSet<String>,
+    /// 通过轻量 WebP 头校验的源图 rel
+    valid: HashSet<String>,
+}
+
+/// 遍历 thumbs 目录，对 `needed` 中的源图路径检查缩略图是否存在及 WebP 头是否有效。
+/// 只读取文件头，不做完整像素解码；不收集 PathBuf、不排序，供增量更新的热路径使用。
+fn collect_thumb_inventory(dir: &Path, needed: &HashSet<String>) -> ThumbInventory {
+    let mut inventory = ThumbInventory::default();
+    if needed.is_empty() || !dir.is_dir() {
+        return inventory;
     }
     for entry in WalkDir::new(dir).into_iter().filter_map(Result::ok) {
         if !entry.file_type().is_file() {
@@ -896,11 +940,15 @@ fn collect_thumb_stems(dir: &Path) -> HashSet<String> {
             continue;
         }
         let stem = &rel[..rel.len() - 5];
-        if !stem.is_empty() {
-            stems.insert(stem.to_string());
+        if stem.is_empty() || !needed.contains(stem) {
+            continue;
+        }
+        inventory.present.insert(stem.to_string());
+        if crate::cache::thumb::validate_webp_file(path).is_ok() {
+            inventory.valid.insert(stem.to_string());
         }
     }
-    stems
+    inventory
 }
 
 /// 收集缓存目录下的文件（`only_webp` 为真时只收集 `.webp` 缩略图）。
@@ -933,9 +981,10 @@ fn collect_cache_files(dir: &Path, only_webp: bool) -> Vec<(String, PathBuf)> {
 }
 
 /// 扫描已有缩略图文件并回填索引：
-/// - 源图存在且索引缺失：按缩略图/源图元数据新增 `ok` 记录，不重新生成
-/// - 源图存在但记录不是 `ok`：更新为 `ok` 并回填缩略图信息
+/// - 源图存在且缩略图为有效 WebP：新增或更新为 `ok + valid` 并回填缩略图信息
+/// - 源图存在但缩略图损坏/截断：标记为 `pending + corrupt`，等待下次增量更新自动重生成
 /// - 源图已不存在：删除孤儿缩略图与对应索引记录
+/// - 源图状态无法确认：保留缩略图与索引并记录错误
 fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
     conn: &mut Connection,
     root: &Path,
@@ -953,16 +1002,31 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
 
     let tx = conn.transaction()?;
     {
-        let mut state_stmt = tx.prepare("SELECT thumb_state FROM files WHERE rel = ?1")?;
-        let mut insert_stmt = tx.prepare(
-            "INSERT INTO files (rel, name, ext, size, mtime, width, height, thumb_state,
-                thumb_width, thumb_height, thumb_bytes, thumb_error, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'ok', ?8, ?9, ?10, NULL, ?11)",
+        let mut state_stmt =
+            tx.prepare("SELECT thumb_state, thumb_cache_state FROM files WHERE rel = ?1")?;
+        let mut insert_valid_stmt = tx.prepare(
+            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+                thumb_state, thumb_cache_state, thumb_width, thumb_height, thumb_bytes,
+                thumb_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'ok', 'valid', ?8, ?9, ?10, NULL, ?11)",
         )?;
-        let mut update_stmt = tx.prepare(
-            "UPDATE files SET thumb_state = 'ok', thumb_width = ?1, thumb_height = ?2,
-                thumb_bytes = ?3, thumb_error = NULL, updated_at = ?4
+        let mut insert_corrupt_stmt = tx.prepare(
+            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+                thumb_state, thumb_cache_state, thumb_width, thumb_height, thumb_bytes,
+                thumb_error, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', 'corrupt', NULL, NULL, NULL, ?8, ?9)",
+        )?;
+        let mut update_valid_stmt = tx.prepare(
+            "UPDATE files SET thumb_state = 'ok', thumb_cache_state = 'valid',
+                thumb_width = ?1, thumb_height = ?2, thumb_bytes = ?3,
+                thumb_error = NULL, updated_at = ?4
              WHERE rel = ?5",
+        )?;
+        let mut mark_corrupt_stmt = tx.prepare(
+            "UPDATE files SET thumb_state = 'pending', thumb_cache_state = 'corrupt',
+                thumb_width = NULL, thumb_height = NULL, thumb_bytes = NULL,
+                thumb_error = ?1, updated_at = ?2
+             WHERE rel = ?3",
         )?;
         let mut delete_stmt = tx.prepare("DELETE FROM files WHERE rel = ?1")?;
 
@@ -1005,57 +1069,101 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
             };
 
             let now = now_ms();
-            let thumb_bytes = fs::metadata(thumb_abs).map(|m| m.len()).unwrap_or(0);
-            let (thumb_width, thumb_height) = image::image_dimensions(thumb_abs)
-                .map(|(w, h)| (Some(w), Some(h)))
-                .unwrap_or((None, None));
-            let existing: Option<String> = state_stmt
-                .query_row(params![src_rel], |r| r.get(0))
+            let existing: Option<(String, String)> = state_stmt
+                .query_row(params![src_rel], |r| Ok((r.get(0)?, r.get(1)?)))
                 .optional()?;
 
-            match existing {
-                None => {
-                    let (width, height) = probe_dimensions(&src_path);
-                    let name = src_rel.rsplit('/').next().unwrap_or(src_rel);
-                    let ext = Path::new(name)
-                        .extension()
-                        .and_then(|s| s.to_str())
-                        .unwrap_or("")
-                        .to_ascii_lowercase();
-                    let mtime = meta
-                        .modified()
-                        .ok()
-                        .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
-                        .map(|d| d.as_millis() as i64)
-                        .unwrap_or(0);
-                    insert_stmt.execute(params![
-                        src_rel,
-                        name,
-                        ext,
-                        meta.len() as i64,
-                        mtime,
-                        width,
-                        height,
-                        thumb_width,
-                        thumb_height,
-                        thumb_bytes as i64,
-                        now
-                    ])?;
-                    stats.added += 1;
-                    stats.thumbs += 1;
-                }
-                Some(state) => {
-                    if state != "ok" {
-                        update_stmt.execute(params![
-                            thumb_width,
-                            thumb_height,
-                            thumb_bytes as i64,
-                            now,
-                            src_rel
-                        ])?;
-                        stats.updated += 1;
+            match crate::cache::thumb::validate_webp_file(thumb_abs) {
+                Ok((thumb_width, thumb_height)) => {
+                    let thumb_bytes = fs::metadata(thumb_abs).map(|m| m.len()).unwrap_or(0);
+                    match existing {
+                        None => {
+                            let (width, height) = probe_dimensions(&src_path);
+                            let name = src_rel.rsplit('/').next().unwrap_or(src_rel);
+                            let ext = Path::new(name)
+                                .extension()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let mtime = meta
+                                .modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                .map(|d| d.as_millis() as i64)
+                                .unwrap_or(0);
+                            insert_valid_stmt.execute(params![
+                                src_rel,
+                                name,
+                                ext,
+                                meta.len() as i64,
+                                mtime,
+                                width,
+                                height,
+                                thumb_width,
+                                thumb_height,
+                                thumb_bytes as i64,
+                                now
+                            ])?;
+                            stats.added += 1;
+                            stats.thumbs += 1;
+                        }
+                        Some((state, cache_state)) => {
+                            if state != cache_db::THUMB_STATE_OK
+                                || cache_state != cache_db::THUMB_CACHE_VALID
+                            {
+                                update_valid_stmt.execute(params![
+                                    thumb_width,
+                                    thumb_height,
+                                    thumb_bytes as i64,
+                                    now,
+                                    src_rel
+                                ])?;
+                                stats.updated += 1;
+                            }
+                            stats.thumbs += 1;
+                        }
                     }
-                    stats.thumbs += 1;
+                }
+                Err(reason) => {
+                    // 缩略图损坏/截断：不标记有效；安排下一次增量更新重新生成
+                    let message: String = format!("corrupt: {reason}").chars().take(300).collect();
+                    match existing {
+                        None => {
+                            let (width, height) = probe_dimensions(&src_path);
+                            let name = src_rel.rsplit('/').next().unwrap_or(src_rel);
+                            let ext = Path::new(name)
+                                .extension()
+                                .and_then(|s| s.to_str())
+                                .unwrap_or("")
+                                .to_ascii_lowercase();
+                            let mtime = meta
+                                .modified()
+                                .ok()
+                                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                                .map(|d| d.as_millis() as i64)
+                                .unwrap_or(0);
+                            insert_corrupt_stmt.execute(params![
+                                src_rel,
+                                name,
+                                ext,
+                                meta.len() as i64,
+                                mtime,
+                                width,
+                                height,
+                                message,
+                                now
+                            ])?;
+                            stats.added += 1;
+                        }
+                        Some((state, cache_state)) => {
+                            if state != cache_db::THUMB_STATE_PENDING
+                                || cache_state != cache_db::THUMB_CACHE_CORRUPT
+                            {
+                                mark_corrupt_stmt.execute(params![message, now, src_rel])?;
+                                stats.updated += 1;
+                            }
+                        }
+                    }
                 }
             }
 
@@ -1125,7 +1233,10 @@ fn clean_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
         if !cancelled {
             let mut valid: HashSet<String> = HashSet::new();
             {
-                let mut stmt = tx.prepare("SELECT rel FROM files WHERE thumb_state = 'ok'")?;
+                let mut stmt = tx.prepare(
+                    "SELECT rel FROM files WHERE thumb_state = 'ok'
+                     AND thumb_cache_state IN ('valid', 'unknown')",
+                )?;
                 let mapped = stmt.query_map([], |r| r.get::<_, String>(0))?;
                 for rel in mapped {
                     valid.insert(format!("{}.webp", rel?));
@@ -1176,7 +1287,8 @@ fn run_scan_cache_job(
                 processed: stats.processed,
                 succeeded: stats.thumbs,
                 failed: 0,
-                skipped: 0,
+                thumb_skipped: 0,
+                unchanged: 0,
                 added: stats.added,
                 updated: stats.updated,
                 removed: stats.removed,
@@ -1202,7 +1314,8 @@ fn run_scan_cache_job(
         processed: stats.processed,
         succeeded: stats.thumbs,
         failed: 0,
-        skipped: 0,
+        thumb_skipped: 0,
+        unchanged: 0,
         added: stats.added,
         updated: stats.updated,
         removed: stats.removed,
@@ -1235,7 +1348,8 @@ fn run_clean_job(
                 processed: stats.processed,
                 succeeded: 0,
                 failed: 0,
-                skipped: 0,
+                thumb_skipped: 0,
+                unchanged: 0,
                 added: 0,
                 updated: 0,
                 removed: stats.removed,
@@ -1261,7 +1375,8 @@ fn run_clean_job(
         processed: stats.processed,
         succeeded: 0,
         failed: 0,
-        skipped: 0,
+        thumb_skipped: 0,
+        unchanged: 0,
         added: 0,
         updated: 0,
         removed: stats.removed,
@@ -1274,8 +1389,9 @@ fn run_clean_job(
 }
 
 fn load_existing_rows(conn: &Connection) -> rusqlite::Result<HashMap<String, ExistingRow>> {
-    let mut stmt =
-        conn.prepare("SELECT rel, size, mtime, width, height, thumb_state FROM files")?;
+    let mut stmt = conn.prepare(
+        "SELECT rel, size, mtime, width, height, thumb_state, thumb_cache_state FROM files",
+    )?;
     let rows = stmt.query_map([], |r| {
         Ok((
             r.get::<_, String>(0)?,
@@ -1285,6 +1401,7 @@ fn load_existing_rows(conn: &Connection) -> rusqlite::Result<HashMap<String, Exi
                 width: r.get(3)?,
                 height: r.get(4)?,
                 thumb_state: r.get(5)?,
+                thumb_cache_state: r.get(6)?,
             },
         ))
     })?;
@@ -1294,7 +1411,7 @@ fn load_existing_rows(conn: &Connection) -> rusqlite::Result<HashMap<String, Exi
 /// 对比扫描结果与索引：
 /// - 新文件 → 入索引并排队生成缩略图
 /// - 尺寸/mtime 变化或 rebuild → 清除缩略图状态并重新排队
-/// - 未变化 → 保留；若状态为 ok 但缩略图文件丢失则重新排队；失败项不自动重试（需重建缓存）
+/// - 未变化 → 保留；若生成成功但缩略图缺失/损坏则标记缓存有效性并重新排队（等待自动修复）；失败项不自动重试（需重建缓存）
 /// - 已不存在的文件 → 仅在扫描完整且无错误时移除索引记录与缩略图
 ///
 /// `existing` 由扫描前读取并同时用于决定扫描时是否需要解析图片头部，
@@ -1311,25 +1428,36 @@ fn apply_scan(
     let mut diff = DiffCounts::default();
     let mut thumbs_to_remove: Vec<PathBuf> = Vec::new();
 
-    // 未变化条目需要确认缩略图文件仍然存在。逐条 is_file() 在大图库上会产生大量 stat 与路径拼接，
-    // 这里一次性遍历一次 thumbs 目录并建立集合（不排序、不收集 PathBuf），比较时不再访问磁盘
-    // （重建模式不需要检查）。
-    let existing_thumbs: Option<HashSet<String>> = if force {
-        None
+    // 未变化且生成状态为 ok 的条目需要确认缩略图文件仍然存在且 WebP 头有效。
+    // 一次性遍历一次 thumbs 目录并只对需要的文件做轻量头校验（不完整解码）；
+    // 重建模式不需要检查。
+    let needed: HashSet<String> = if force {
+        HashSet::new()
     } else {
-        Some(collect_thumb_stems(&thumbs_dir(root)))
+        existing
+            .iter()
+            .filter(|(_, row)| row.thumb_state == cache_db::THUMB_STATE_OK)
+            .map(|(rel, _)| rel.clone())
+            .collect()
+    };
+    let inventory = if force {
+        ThumbInventory::default()
+    } else {
+        collect_thumb_inventory(&thumbs_dir(root), &needed)
     };
 
     let tx = conn.transaction()?;
     {
         let mut insert_stmt = tx.prepare_cached(
-            "INSERT INTO files (rel, name, ext, size, mtime, width, height, thumb_state, updated_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', ?8)",
+            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+                thumb_state, thumb_cache_state, updated_at)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, 'pending', 'missing', ?8)",
         )?;
         let mut update_stmt = tx.prepare_cached(
             "UPDATE files SET name = ?1, ext = ?2, size = ?3, mtime = ?4,
                 width = ?5, height = ?6,
-                thumb_state = 'pending', thumb_width = NULL, thumb_height = NULL,
+                thumb_state = 'pending', thumb_cache_state = 'missing',
+                thumb_width = NULL, thumb_height = NULL,
                 thumb_bytes = NULL, thumb_error = NULL, updated_at = ?7
              WHERE rel = ?8",
         )?;
@@ -1337,10 +1465,14 @@ fn apply_scan(
             "UPDATE files SET width = ?1, height = ?2
              WHERE rel = ?3 AND (width IS NULL OR height IS NULL)",
         )?;
+        let mut set_cache_valid_stmt = tx.prepare_cached(
+            "UPDATE files SET thumb_cache_state = 'valid' WHERE rel = ?1",
+        )?;
         let mut requeue_stmt = tx.prepare_cached(
-            "UPDATE files SET thumb_state = 'pending', thumb_width = NULL, thumb_height = NULL,
-                thumb_bytes = NULL, thumb_error = NULL, updated_at = ?1
-             WHERE rel = ?2",
+            "UPDATE files SET thumb_state = 'pending', thumb_cache_state = ?1,
+                thumb_width = NULL, thumb_height = NULL,
+                thumb_bytes = NULL, thumb_error = ?2, updated_at = ?3
+             WHERE rel = ?4",
         )?;
         let mut delete_stmt = tx.prepare_cached("DELETE FROM files WHERE rel = ?1")?;
 
@@ -1386,13 +1518,30 @@ fn apply_scan(
                         diff.updated += 1;
                     } else {
                         diff.unchanged += 1;
-                        let thumb_missing = existing_thumbs
-                            .as_ref()
-                            .is_some_and(|set| !set.contains(file.rel.as_str()));
-                        if old.thumb_state == "ok" && thumb_missing {
-                            // 缓存文件被外部删除：重新排队；重新生成前前端会降级显示原图。
-                            requeue_stmt.execute(params![now, file.rel])?;
-                        } else if old.width.is_none() || old.height.is_none() {
+                        let mut requeued = false;
+                        if old.thumb_state == cache_db::THUMB_STATE_OK {
+                            if inventory.valid.contains(file.rel.as_str()) {
+                                // 旧库 unknown 状态经轻量校验后升级为 valid，不触发重新生成。
+                                if old.thumb_cache_state != cache_db::THUMB_CACHE_VALID {
+                                    set_cache_valid_stmt.execute(params![file.rel])?;
+                                }
+                            } else {
+                                // 缩略图缺失或损坏：记录缓存有效性并重新排队自动修复；
+                                // 重新生成前前端会降级显示原图。
+                                let (cache_state, message) = if inventory
+                                    .present
+                                    .contains(file.rel.as_str())
+                                {
+                                    (cache_db::THUMB_CACHE_CORRUPT, "缩略图文件损坏")
+                                } else {
+                                    (cache_db::THUMB_CACHE_MISSING, "缩略图文件缺失")
+                                };
+                                requeue_stmt.execute(params![cache_state, message, now, file.rel])?;
+                                diff.updated += 1;
+                                requeued = true;
+                            }
+                        }
+                        if !requeued && (old.width.is_none() || old.height.is_none()) {
                             if file.width.is_some() && file.height.is_some() {
                                 dims_stmt.execute(params![file.width, file.height, file.rel])?;
                                 // 尺寸是此次增量更新产生的真实变更，计入 updated 以便任务结束时刷新列表。
@@ -1444,6 +1593,23 @@ mod tests {
     use super::*;
     use crate::cache::db;
     use tempfile::tempdir;
+
+    fn write_valid_webp_header(path: &Path) {
+        let mut data = Vec::new();
+        data.extend_from_slice(b"RIFF");
+        data.extend_from_slice(&22u32.to_le_bytes());
+        data.extend_from_slice(b"WEBP");
+        data.extend_from_slice(b"VP8 ");
+        data.extend_from_slice(&10u32.to_le_bytes());
+        data.extend_from_slice(&[0, 0, 0]); // frame tag
+        data.extend_from_slice(&[0x9D, 0x01, 0x2A]); // VP8 start code
+        data.extend_from_slice(&1u16.to_le_bytes()); // width
+        data.extend_from_slice(&1u16.to_le_bytes()); // height
+        if let Some(parent) = path.parent() {
+            fs::create_dir_all(parent).unwrap();
+        }
+        fs::write(path, data).unwrap();
+    }
 
     #[test]
     fn parses_all_maintenance_modes() {
@@ -1534,8 +1700,7 @@ mod tests {
         fs::create_dir_all(src.parent().unwrap()).unwrap();
         fs::write(&src, b"not real png").unwrap();
         let thumb = thumb_path(root, "album/a.png");
-        fs::create_dir_all(thumb.parent().unwrap()).unwrap();
-        fs::write(&thumb, b"fake webp").unwrap();
+        write_valid_webp_header(&thumb);
 
         let orphan_thumb = thumbs_dir(root).join("album").join("gone.png.webp");
         fs::create_dir_all(orphan_thumb.parent().unwrap()).unwrap();
@@ -1567,14 +1732,14 @@ mod tests {
         assert_eq!(stats.cleaned_thumbs, 1);
         assert!(!orphan_thumb.exists());
 
-        let state: String = conn
+        let state: (String, String) = conn
             .query_row(
-                "SELECT thumb_state FROM files WHERE rel = 'album/a.png'",
+                "SELECT thumb_state, thumb_cache_state FROM files WHERE rel = 'album/a.png'",
                 [],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap();
-        assert_eq!(state, "ok");
+        assert_eq!(state, ("ok".to_string(), "valid".to_string()));
         let gone: i64 = conn
             .query_row(
                 "SELECT COUNT(*) FROM files WHERE rel = 'album/gone.png'",
@@ -1588,11 +1753,65 @@ mod tests {
         let b = root.join("album").join("b.jpg");
         fs::write(&b, b"x").unwrap();
         let b_thumb = thumb_path(root, "album/b.jpg");
-        fs::write(&b_thumb, b"x").unwrap();
+        write_valid_webp_header(&b_thumb);
         let (stats2, _, _) =
             scan_cache_into_index(&mut conn, root, &cancel, &mut |_, _| {}).unwrap();
         assert_eq!(stats2.added, 1);
         assert_eq!(stats2.thumbs, 2);
+    }
+
+    #[test]
+    fn scan_cache_marks_corrupt_thumbnails_for_repair() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("album")).unwrap();
+        fs::write(root.join("album").join("c.png"), b"not real png").unwrap();
+        fs::write(root.join("album").join("d.png"), b"not real png").unwrap();
+        let c_thumb = thumb_path(root, "album/c.png");
+        let d_thumb = thumb_path(root, "album/d.png");
+        fs::create_dir_all(c_thumb.parent().unwrap()).unwrap();
+        fs::write(&c_thumb, b"truncated").unwrap();
+        fs::write(&d_thumb, b"truncated").unwrap();
+
+        let mut conn = db::open_job_conn(root).unwrap();
+        conn.execute(
+            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+                thumb_state, thumb_cache_state, updated_at)
+             VALUES ('album/c.png', 'c.png', 'png', 1, 1, NULL, NULL, 'ok', 'valid', 0)",
+            [],
+        )
+        .unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let (stats, _, _) = scan_cache_into_index(&mut conn, root, &cancel, &mut |_, _| {})
+            .unwrap();
+        assert_eq!(stats.thumbs, 0);
+        assert_eq!(stats.updated, 1);
+        assert_eq!(stats.added, 1);
+
+        let row = |rel: &str| -> (String, String) {
+            conn.query_row(
+                "SELECT thumb_state, thumb_cache_state FROM files WHERE rel = ?1",
+                params![rel],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap()
+        };
+        assert_eq!(
+            row("album/c.png"),
+            ("pending".to_string(), "corrupt".to_string())
+        );
+        assert_eq!(
+            row("album/d.png"),
+            ("pending".to_string(), "corrupt".to_string())
+        );
+
+        // 已进入待生成队列，并由列表接口报告为没有可用缩略图
+        let pending = query_pending(&conn).unwrap();
+        assert!(pending.iter().any(|t| t.rel == "album/c.png"));
+        assert!(pending.iter().any(|t| t.rel == "album/d.png"));
+        let items = db::list_images(root, 1, "").unwrap();
+        assert!(items.iter().all(|i| !i.has_thumb));
     }
 
     #[test]
@@ -1641,8 +1860,7 @@ mod tests {
         assert_eq!(state, "pending");
 
         let thumb = thumb_path(root, "album/a.png");
-        fs::create_dir_all(thumb.parent().unwrap()).unwrap();
-        fs::write(&thumb, b"old thumb").unwrap();
+        write_valid_webp_header(&thumb);
         conn.execute(
             "UPDATE files SET thumb_state = 'ok' WHERE rel = 'album/a.png'",
             [],
@@ -1901,7 +2119,8 @@ mod tests {
             processed: 0,
             succeeded: 0,
             failed: 0,
-            skipped: 0,
+            thumb_skipped: 0,
+            unchanged: 0,
             added: 0,
             updated: 0,
             removed: 0,
@@ -1942,7 +2161,7 @@ mod tests {
     }
 
     #[test]
-    fn collect_thumb_stems_reads_nested_webp_names() {
+    fn collect_thumb_inventory_reads_nested_webp_names_and_validates_header() {
         let dir = tempdir().unwrap();
         let thumbs = dir.path().join("thumbs");
         for rel in ["a/b.png.webp", "A.PNG.WEBP", "c/d.jpg.webp", "e/note.txt"] {
@@ -1950,12 +2169,65 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap()).unwrap();
             fs::write(path, b"x").unwrap();
         }
-        let stems = collect_thumb_stems(&thumbs);
-        assert_eq!(stems.len(), 3);
-        assert!(stems.contains("a/b.png"));
-        assert!(stems.contains("A.PNG"));
-        assert!(stems.contains("c/d.jpg"));
-        assert!(!stems.contains("a/b.png.webp"));
+        let needed: HashSet<String> = ["a/b.png", "A.PNG", "c/d.jpg"]
+            .into_iter()
+            .map(String::from)
+            .collect();
+        let inventory = collect_thumb_inventory(&thumbs, &needed);
+        assert_eq!(inventory.present.len(), 3);
+        assert!(inventory.present.contains("a/b.png"));
+        assert!(inventory.present.contains("A.PNG"));
+        assert!(inventory.present.contains("c/d.jpg"));
+        assert!(!inventory.present.contains("a/b.png.webp"));
+        assert!(inventory.valid.is_empty());
+
+        write_valid_webp_header(&thumbs.join("a/b.png.webp"));
+        let inventory = collect_thumb_inventory(&thumbs, &needed);
+        assert!(inventory.valid.contains("a/b.png"));
+        assert!(!inventory.valid.contains("A.PNG"));
+    }
+
+    #[test]
+    fn apply_scan_repairs_corrupt_thumbnail_cache() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("album")).unwrap();
+        let file = ScannedFile {
+            rel: "album/a.png".to_string(),
+            name: "a.png".to_string(),
+            ext: "png".to_string(),
+            size: 1,
+            mtime: 1,
+            width: Some(10),
+            height: Some(10),
+        };
+        let mut conn = db::open_job_conn(root).unwrap();
+        conn.execute(
+            "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+                thumb_state, thumb_cache_state, updated_at)
+             VALUES ('album/a.png', 'a.png', 'png', 1, 1, 10, 10, 'ok', 'valid', 5)",
+            [],
+        )
+        .unwrap();
+        let thumb = thumb_path(root, "album/a.png");
+        fs::create_dir_all(thumb.parent().unwrap()).unwrap();
+        fs::write(&thumb, b"corrupt").unwrap();
+
+        let existing = load_existing_rows(&conn).unwrap();
+        let diff = apply_scan(&mut conn, root, existing, &[file], false, true).unwrap();
+        assert_eq!(diff.updated, 1);
+        let row: (String, String) = conn
+            .query_row(
+                "SELECT thumb_state, thumb_cache_state FROM files WHERE rel = 'album/a.png'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(row, ("pending".to_string(), "corrupt".to_string()));
+        assert!(!db::list_images(root, 1, "").unwrap()[0].has_thumb);
+        let pending = query_pending(&conn).unwrap();
+        assert_eq!(pending.len(), 1);
+        assert_eq!(pending[0].rel, "album/a.png");
     }
 
     #[test]
@@ -1971,6 +2243,9 @@ mod tests {
             )
             .unwrap();
         }
+        let broken_thumb = thumb_path(root, "b.png");
+        fs::create_dir_all(broken_thumb.parent().unwrap()).unwrap();
+        fs::write(&broken_thumb, b"broken").unwrap();
         let mut batch = vec![
             (
                 "a.png".to_string(),
@@ -1991,29 +2266,36 @@ mod tests {
             ),
             ("c.png".to_string(), WorkerOutcome::Skipped),
         ];
-        let (mut succeeded, mut failed, mut skipped, mut processed) = (0, 0, 2, 0);
+        let (mut succeeded, mut failed, mut thumb_skipped, mut processed) = (0, 0, 2, 0);
         flush_thumb_batch(
             &mut conn,
+            root,
             &mut batch,
             &mut succeeded,
             &mut failed,
-            &mut skipped,
+            &mut thumb_skipped,
             &mut processed,
         )
         .unwrap();
         assert!(batch.is_empty());
-        assert_eq!((succeeded, failed, skipped, processed), (1, 1, 3, 3));
-        let state_of = |rel: &str| -> String {
+        assert_eq!((succeeded, failed, thumb_skipped, processed), (1, 1, 3, 3));
+        let state_of = |rel: &str| -> (String, String) {
             conn.query_row(
-                "SELECT thumb_state FROM files WHERE rel = ?1",
+                "SELECT thumb_state, thumb_cache_state FROM files WHERE rel = ?1",
                 params![rel],
-                |r| r.get(0),
+                |r| Ok((r.get(0)?, r.get(1)?)),
             )
             .unwrap()
         };
-        assert_eq!(state_of("a.png"), "ok");
-        assert_eq!(state_of("b.png"), "failed");
-        assert_eq!(state_of("c.png"), "skipped");
+        assert_eq!(state_of("a.png"), ("ok".to_string(), "valid".to_string()));
+        assert_eq!(
+            state_of("b.png"),
+            ("failed".to_string(), "corrupt".to_string())
+        );
+        assert_eq!(
+            state_of("c.png"),
+            ("skipped".to_string(), "missing".to_string())
+        );
         let err: String = conn
             .query_row("SELECT thumb_error FROM files WHERE rel = 'b.png'", [], |r| r.get(0))
             .unwrap();

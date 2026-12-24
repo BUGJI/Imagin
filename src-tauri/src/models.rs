@@ -169,7 +169,10 @@ pub struct JobProgress {
     pub processed: u64,
     pub succeeded: u64,
     pub failed: u64,
-    pub skipped: u64,
+    /// 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分）
+    pub thumb_skipped: u64,
+    /// 增量扫描中未变化的源文件数（未进入缩略图任务队列，不计入 total/processed）
+    pub unchanged: u64,
     pub added: u64,
     pub updated: u64,
     pub removed: u64,
@@ -191,7 +194,10 @@ pub struct JobDone {
     pub processed: u64,
     pub succeeded: u64,
     pub failed: u64,
-    pub skipped: u64,
+    /// 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分）
+    pub thumb_skipped: u64,
+    /// 增量扫描中未变化的源文件数（未进入缩略图任务队列，不计入 total/processed）
+    pub unchanged: u64,
     pub added: u64,
     pub updated: u64,
     pub removed: u64,

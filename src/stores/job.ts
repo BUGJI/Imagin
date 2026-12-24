@@ -45,7 +45,8 @@ function zeroProgress(rootId: number, mode: CacheJobMode, phase: string): JobPro
     processed: 0,
     succeeded: 0,
     failed: 0,
-    skipped: 0,
+    thumbSkipped: 0,
+    unchanged: 0,
     added: 0,
     updated: 0,
     removed: 0,
@@ -95,6 +96,7 @@ async function handleDone(d: JobDone): Promise<void> {
       parts.push(d.mode === 'scan-cache' ? `复用缩略图 ${d.succeeded} 张` : `缩略图 ${d.succeeded} 张`)
     }
     if (d.failed) parts.push(`失败 ${d.failed} 张`)
+    if (d.thumbSkipped) parts.push(`跳过压缩 ${d.thumbSkipped} 张`)
     if (d.cleanedThumbs) parts.push(`清理缩略图 ${d.cleanedThumbs}`)
     if (!d.scanComplete) parts.push('扫描不完整，已保留未访问索引')
     if (d.scanErrors) parts.push(`跳过异常路径 ${d.scanErrors} 处`)

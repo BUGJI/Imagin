@@ -1,5 +1,5 @@
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::Path;
 use std::sync::atomic::AtomicBool;
 
@@ -56,6 +56,95 @@ pub fn is_browser_decodable(ext: &str) -> bool {
     ["png", "jpg", "jpeg", "gif", "bmp", "ico", "webp"]
         .iter()
         .any(|candidate| ext.eq_ignore_ascii_case(candidate))
+}
+
+/// 轻量校验 WebP 缩略图：只读取文件开头 32 字节与元数据，不完整解码像素。
+/// 校验 RIFF/WEBP 容器长度、首个数据块完整性以及声明的宽高是否合理。
+pub fn validate_webp_file(path: &Path) -> Result<(u32, u32), String> {
+    let meta = fs::metadata(path).map_err(|e| format!("无法读取缩略图文件: {e}"))?;
+    if !meta.is_file() {
+        return Err("缩略图路径不是普通文件".to_string());
+    }
+    let file_len = meta.len();
+    if file_len < 20 {
+        return Err("缩略图文件过短".to_string());
+    }
+    let mut header = [0u8; 32];
+    let mut file = fs::File::open(path).map_err(|e| format!("无法打开缩略图文件: {e}"))?;
+    let mut filled = 0usize;
+    while filled < header.len() {
+        match file.read(&mut header[filled..]) {
+            Ok(0) => break,
+            Ok(n) => filled += n,
+            Err(e) => return Err(format!("读取缩略图文件失败: {e}")),
+        }
+    }
+    let h = &header[..filled];
+    if filled < 20 || &h[0..4] != b"RIFF" || &h[8..12] != b"WEBP" {
+        return Err("不是有效的 WebP 容器".to_string());
+    }
+    let riff_size = u64::from(u32::from_le_bytes(h[4..8].try_into().unwrap()));
+    if riff_size < 4 {
+        return Err("WebP 容器长度无效".to_string());
+    }
+    let declared_total = riff_size + 8;
+    if declared_total > file_len {
+        return Err(format!(
+            "WebP 文件被截断（声明 {declared_total} 字节，实际 {file_len} 字节）"
+        ));
+    }
+    let chunk_size = u64::from(u32::from_le_bytes(h[16..20].try_into().unwrap()));
+    if chunk_size == 0 || 20 + chunk_size > file_len || 20 + chunk_size > declared_total {
+        return Err("WebP 数据块被截断".to_string());
+    }
+
+    let (width, height) = match &h[12..16] {
+        b"VP8 " => {
+            if filled < 30 || chunk_size < 10 {
+                return Err("WebP VP8 文件头不完整".to_string());
+            }
+            if h[23..26] != [0x9D, 0x01, 0x2A] {
+                return Err("WebP VP8 起始码无效".to_string());
+            }
+            let width = u32::from(u16::from_le_bytes([h[26], h[27]]) & 0x3FFF);
+            let height = u32::from(u16::from_le_bytes([h[28], h[29]]) & 0x3FFF);
+            (width, height)
+        }
+        b"VP8L" => {
+            if filled < 25 || chunk_size < 5 {
+                return Err("WebP VP8L 文件头不完整".to_string());
+            }
+            if h[20] != 0x2F {
+                return Err("WebP VP8L 签名无效".to_string());
+            }
+            let bits = u32::from_le_bytes(h[21..25].try_into().unwrap());
+            let width = (bits & 0x3FFF) + 1;
+            let height = ((bits >> 14) & 0x3FFF) + 1;
+            (width, height)
+        }
+        b"VP8X" => {
+            if filled < 30 || chunk_size < 10 {
+                return Err("WebP VP8X 文件头不完整".to_string());
+            }
+            let width =
+                (u32::from(h[24]) | (u32::from(h[25]) << 8) | (u32::from(h[26]) << 16)) + 1;
+            let height =
+                (u32::from(h[27]) | (u32::from(h[28]) << 8) | (u32::from(h[29]) << 16)) + 1;
+            (width, height)
+        }
+        _ => return Err("未知或无效的 WebP 数据块".to_string()),
+    };
+
+    if width == 0 || height == 0 {
+        return Err("WebP 缩略图尺寸无效".to_string());
+    }
+    if width > MAX_IMAGE_EDGE || height > MAX_IMAGE_EDGE {
+        return Err("WebP 缩略图尺寸超过上限".to_string());
+    }
+    if u64::from(width).saturating_mul(u64::from(height)) > MAX_IMAGE_PIXELS {
+        return Err("WebP 缩略图像素数超过上限".to_string());
+    }
+    Ok((width, height))
 }
 
 #[derive(Debug, Clone)]
@@ -437,6 +526,27 @@ mod tests {
         assert_eq!(fs::metadata(&dst).unwrap().len(), ok.thumb_bytes);
         assert!(image::open(&dst).is_ok());
         assert!(!dir.path().join("pic.webp.tmp").exists());
+    }
+
+    #[test]
+    fn validates_webp_header_and_rejects_missing_truncated_malformed() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("pic.png");
+        write_png(&src, 300, 200);
+        let dst = dir.path().join("pic.webp");
+        encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap();
+        assert_eq!(validate_webp_file(&dst).unwrap(), (300, 200));
+
+        let bytes = fs::read(&dst).unwrap();
+        let truncated = dir.path().join("truncated.webp");
+        fs::write(&truncated, &bytes[..bytes.len() - 5]).unwrap();
+        assert!(validate_webp_file(&truncated).is_err());
+
+        let malformed = dir.path().join("malformed.webp");
+        fs::write(&malformed, b"not a webp file at all").unwrap();
+        assert!(validate_webp_file(&malformed).is_err());
+
+        assert!(validate_webp_file(&dir.path().join("missing.webp")).is_err());
     }
 
     #[test]

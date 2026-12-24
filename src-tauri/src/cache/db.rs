@@ -12,6 +12,58 @@ pub const CACHE_DIR_NAME: &str = ".imagin_cache";
 pub const CACHE_DB_NAME: &str = "cache.db";
 pub const THUMBS_DIR_NAME: &str = "thumbs";
 
+/// 缩略图缓存有效性状态（files.thumb_cache_state）：
+/// - `unknown`：尚未校验（旧库迁移后的默认值，读取时按可用处理，下次扫描/更新时校验）
+/// - `valid`：轻量 WebP 头校验通过，可作为缩略图提供
+/// - `missing`：缓存文件不存在（或格式跳过压缩没有缓存）
+/// - `corrupt`：缓存文件存在但损坏/截断/尺寸异常，等待重新生成
+pub const THUMB_CACHE_UNKNOWN: &str = "unknown";
+pub const THUMB_CACHE_VALID: &str = "valid";
+pub const THUMB_CACHE_MISSING: &str = "missing";
+pub const THUMB_CACHE_CORRUPT: &str = "corrupt";
+
+/// 缩略图生成状态（files.thumb_state）：
+/// - `pending`：等待生成（进程中断后遗留的任务在打开数据库时恢复为 pending）
+/// - `ok`：生成流程已完成；磁盘缓存是否有效由 thumb_cache_state 单独表达
+/// - `failed`：生成失败，记录 thumb_error；增量更新不自动重试，重建缓存时重试
+/// - `skipped`：按小图跳过策略不生成缩略图，前端直接显示原图
+pub const THUMB_STATE_PENDING: &str = "pending";
+pub const THUMB_STATE_OK: &str = "ok";
+/// 若未来引入瞬态 processing 状态，打开数据库时会恢复为 pending。
+pub const THUMB_STATE_PROCESSING: &str = "processing";
+
+/// 前端/DTO 可用的缩略图条件：生成完成且缓存未被判定缺失/损坏。
+const THUMB_AVAILABLE_SQL: &str =
+    "thumb_state = 'ok' AND thumb_cache_state IN ('valid', 'unknown')";
+
+/// 旧缓存库可能尚未添加 thumb_cache_state 列（只读打开时无法迁移），
+/// 此时退回仅按 thumb_state 判断，保持升级前行为。
+fn thumb_available_sql(conn: &Connection) -> String {
+    let has_cache_state = conn
+        .prepare("PRAGMA table_info(files)")
+        .and_then(|mut stmt| {
+            let names = stmt
+                .query_map([], |r| r.get::<_, String>(1))?
+                .collect::<rusqlite::Result<Vec<_>>>()?;
+            Ok(names.iter().any(|name| name == "thumb_cache_state"))
+        })
+        .unwrap_or(false);
+    if has_cache_state {
+        THUMB_AVAILABLE_SQL.to_string()
+    } else {
+        "thumb_state = 'ok'".to_string()
+    }
+}
+
+fn image_columns(conn: &Connection) -> String {
+    let available = thumb_available_sql(conn);
+    format!(
+        "rel, name, ext, size, mtime, width, height,
+         ({available}),
+         CASE WHEN {available} THEN updated_at ELSE 0 END"
+    )
+}
+
 pub fn cache_dir(root: &Path) -> PathBuf {
     root.join(CACHE_DIR_NAME)
 }
@@ -66,6 +118,7 @@ pub fn open_job_conn(root: &Path) -> Result<Connection> {
             width INTEGER,
             height INTEGER,
             thumb_state TEXT NOT NULL DEFAULT 'pending',
+            thumb_cache_state TEXT NOT NULL DEFAULT 'unknown',
             thumb_width INTEGER,
             thumb_height INTEGER,
             thumb_bytes INTEGER,
@@ -74,7 +127,33 @@ pub fn open_job_conn(root: &Path) -> Result<Connection> {
         );
         CREATE INDEX IF NOT EXISTS idx_files_state ON files(thumb_state);",
     )?;
+    migrate_files_schema(&conn)?;
     Ok(conn)
+}
+
+/// 兼容旧缓存数据库：补充 thumb_cache_state 列，并恢复中断遗留的瞬态状态。
+fn migrate_files_schema(conn: &Connection) -> rusqlite::Result<()> {
+    let mut stmt = conn.prepare("PRAGMA table_info(files)")?;
+    let columns: Vec<String> = stmt
+        .query_map([], |r| r.get::<_, String>(1))?
+        .collect::<rusqlite::Result<Vec<_>>>()?;
+    if !columns.iter().any(|name| name == "thumb_cache_state") {
+        conn.execute_batch(
+            "ALTER TABLE files ADD COLUMN thumb_cache_state TEXT NOT NULL DEFAULT 'unknown';",
+        )?;
+        conn.execute(
+            "UPDATE files SET thumb_cache_state = CASE
+                WHEN thumb_state = 'ok' THEN 'unknown'
+                ELSE 'missing'
+             END",
+            [],
+        )?;
+    }
+    conn.execute(
+        "UPDATE files SET thumb_state = 'pending' WHERE thumb_state = ?1",
+        params![THUMB_STATE_PROCESSING],
+    )?;
+    Ok(())
 }
 
 /// 只读打开（查询列表/统计用）。缓存尚未建立时返回 None，不会创建任何文件。
@@ -97,8 +176,11 @@ pub fn root_stats(root: &Path) -> (u64, u64) {
     let Some(conn) = open_readonly(root) else {
         return (0, 0);
     };
+    let available = thumb_available_sql(&conn);
     let result: rusqlite::Result<(i64, i64)> = conn.query_row(
-        "SELECT COUNT(*), COALESCE(SUM(CASE WHEN thumb_state = 'ok' THEN 1 ELSE 0 END), 0) FROM files",
+        &format!(
+            "SELECT COUNT(*), COALESCE(SUM(CASE WHEN {available} THEN 1 ELSE 0 END), 0) FROM files"
+        ),
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     );
@@ -115,22 +197,18 @@ pub fn list_images(root: &Path, root_id: i64, folder: &str) -> Result<Vec<ImageI
     };
     let folder = folder.trim_matches('/');
 
-    let mut stmt = conn.prepare(
-        "SELECT rel, name, ext, size, mtime, width, height, thumb_state = 'ok',
-                CASE WHEN thumb_state = 'ok' THEN updated_at ELSE 0 END
+    let columns = image_columns(&conn);
+    let mut stmt = conn.prepare(&format!(
+        "SELECT {columns}
          FROM files
          WHERE (?1 = '' OR substr(rel, 1, length(?1) + 1) = ?1 || '/')
-         ORDER BY rel COLLATE NOCASE ASC, rel ASC",
-    )?;
+         ORDER BY rel COLLATE NOCASE ASC, rel ASC"
+    ))?;
     let items = stmt
         .query_map(params![folder], |r| map_image(r, root_id))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(items)
 }
-
-const IMAGE_COLUMNS: &str = "rel, name, ext, size, mtime, width, height,
-    thumb_state = 'ok',
-    CASE WHEN thumb_state = 'ok' THEN updated_at ELSE 0 END";
 
 fn map_image(r: &rusqlite::Row<'_>, root_id: i64) -> rusqlite::Result<ImageItem> {
     Ok(ImageItem {
@@ -155,7 +233,8 @@ pub fn list_images_by_rels(root: &Path, root_id: i64, rels: &[String]) -> Result
     let Some(conn) = open_readonly(root) else {
         return Ok(Vec::new());
     };
-    let mut stmt = conn.prepare(&format!("SELECT {IMAGE_COLUMNS} FROM files WHERE rel = ?1"))?;
+    let columns = image_columns(&conn);
+    let mut stmt = conn.prepare(&format!("SELECT {columns} FROM files WHERE rel = ?1"))?;
     let mut items = Vec::with_capacity(rels.len());
     for rel in rels {
         if let Some(item) = stmt
@@ -212,7 +291,8 @@ pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageI
         let Some(conn) = open_readonly(root_path) else {
             continue;
         };
-        let Ok(mut stmt) = conn.prepare(&format!("SELECT {IMAGE_COLUMNS} FROM files")) else {
+        let columns = image_columns(&conn);
+        let Ok(mut stmt) = conn.prepare(&format!("SELECT {columns} FROM files")) else {
             continue;
         };
         let Ok(rows) = stmt.query_map([], |r| map_image(r, *root_id)) else {
@@ -293,6 +373,91 @@ mod tests {
         assert_eq!(map.get("a/sub"), Some(&1));
         assert_eq!(map.get("b"), Some(&1));
         assert!(!map.contains_key(""));
+    }
+
+    #[test]
+    fn migrates_legacy_schema_and_tracks_thumb_cache_validity_separately() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(cache_dir(root)).unwrap();
+        {
+            let conn = Connection::open(cache_db_path(root)).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE files (
+                    rel TEXT PRIMARY KEY NOT NULL,
+                    name TEXT NOT NULL,
+                    ext TEXT NOT NULL,
+                    size INTEGER NOT NULL,
+                    mtime INTEGER NOT NULL,
+                    width INTEGER,
+                    height INTEGER,
+                    thumb_state TEXT NOT NULL DEFAULT 'pending',
+                    thumb_width INTEGER,
+                    thumb_height INTEGER,
+                    thumb_bytes INTEGER,
+                    thumb_error TEXT,
+                    updated_at INTEGER NOT NULL DEFAULT 0
+                );
+                INSERT INTO files (rel, name, ext, size, mtime, width, height, thumb_state, updated_at)
+                VALUES ('legacy.png', 'legacy.png', 'png', 1, 1, 10, 10, 'ok', 5);
+                INSERT INTO files (rel, name, ext, size, mtime, width, height, thumb_state, updated_at)
+                VALUES ('proc.png', 'proc.png', 'png', 1, 1, 10, 10, 'processing', 0);",
+            )
+            .unwrap();
+        }
+
+        // 旧库在尚未迁移前通过只读连接查询也不能报错，并按旧规则显示可用缩略图
+        let legacy_items = list_images(root, 1, "").unwrap();
+        assert_eq!(legacy_items.len(), 2);
+        assert!(legacy_items
+            .iter()
+            .find(|i| i.rel == "legacy.png")
+            .unwrap()
+            .has_thumb);
+        assert_eq!(root_stats(root), (2, 1));
+
+        let conn = open_job_conn(root).unwrap();
+        let legacy: (String, String) = conn
+            .query_row(
+                "SELECT thumb_state, thumb_cache_state FROM files WHERE rel = 'legacy.png'",
+                [],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .unwrap();
+        assert_eq!(legacy, ("ok".to_string(), "unknown".to_string()));
+        let recovered: String = conn
+            .query_row(
+                "SELECT thumb_state FROM files WHERE rel = 'proc.png'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(recovered, "pending");
+
+        for (rel, gen, cache) in [
+            ("bad.png", "ok", "corrupt"),
+            ("missing.png", "ok", "missing"),
+            ("good.png", "ok", "valid"),
+            ("skip.png", "skipped", "missing"),
+        ] {
+            conn.execute(
+                "INSERT INTO files (rel, name, ext, size, mtime, width, height,
+                    thumb_state, thumb_cache_state, updated_at)
+                 VALUES (?1, ?1, 'png', 1, 1, 10, 10, ?2, ?3, 7)",
+                params![rel, gen, cache],
+            )
+            .unwrap();
+        }
+
+        let items = list_images(root, 1, "").unwrap();
+        let has_thumb = |rel: &str| items.iter().find(|i| i.rel == rel).unwrap().has_thumb;
+        assert!(has_thumb("legacy.png")); // 旧库 unknown 按可用处理，等待校验
+        assert!(!has_thumb("proc.png"));
+        assert!(!has_thumb("bad.png"));
+        assert!(!has_thumb("missing.png"));
+        assert!(has_thumb("good.png"));
+        assert!(!has_thumb("skip.png"));
+        assert_eq!(root_stats(root), (6, 2));
     }
 
     #[test]

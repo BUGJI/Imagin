@@ -58,6 +58,7 @@ const detailText = computed(() => {
   const parts: string[] = []
   if (p.succeeded > 0) parts.push(`成功 ${p.succeeded}`)
   if (p.failed > 0) parts.push(`失败 ${p.failed}`)
+  if (p.thumbSkipped > 0) parts.push(`跳过压缩 ${p.thumbSkipped}`)
   return parts.join(' · ')
 })
 
