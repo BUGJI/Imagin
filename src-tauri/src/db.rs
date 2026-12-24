@@ -126,6 +126,25 @@ impl AppDb {
         Ok(rows)
     }
 
+    pub fn get_root_row(&self, id: i64) -> Result<Option<RootRow>> {
+        let conn = self.lock();
+        let row = conn
+            .query_row(
+                "SELECT id, path, name, added_at FROM roots WHERE id = ?1",
+                params![id],
+                |r| {
+                    Ok(RootRow {
+                        id: r.get(0)?,
+                        path: r.get(1)?,
+                        name: r.get(2)?,
+                        added_at: r.get(3)?,
+                    })
+                },
+            )
+            .optional()?;
+        Ok(row)
+    }
+
     pub fn insert_root(&self, path: &str, name: &str, added_at: i64) -> Result<i64> {
         let conn = self.lock();
         conn.execute(

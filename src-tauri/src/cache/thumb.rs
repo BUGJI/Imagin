@@ -5,7 +5,7 @@ use std::sync::atomic::AtomicBool;
 
 use image::imageops::FilterType;
 use image::metadata::Orientation;
-use image::{DynamicImage, ImageFormat, ImageReader};
+use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use webp::Encoder;
 
 use crate::cache::budget::DecodeBudget;
@@ -15,6 +15,12 @@ use crate::models::ThumbFilter;
 const UNKNOWN_DECODE_BYTES: u64 = 32 * 1024 * 1024;
 /// 保守估算每像素解码内存：8 字节覆盖 RGBA8 像素缓冲区及旋转等操作的临时副本。
 const ESTIMATED_BYTES_PER_PIXEL: u64 = 8;
+/// 允许解码的单边最大像素数（超过视为异常/恶意尺寸）。
+pub const MAX_IMAGE_EDGE: u32 = 65_535;
+/// 允许解码的最大像素总数（约 2 亿像素，覆盖常见高像素全景/中画幅素材）。
+pub const MAX_IMAGE_PIXELS: u64 = 200_000_000;
+/// 解码器单张图片分配上限（非严格，配合尺寸/像素上限兜底）。
+const MAX_DECODE_ALLOC_BYTES: u64 = 2 * 1024 * 1024 * 1024;
 
 fn filter_type_of(filter: ThumbFilter) -> FilterType {
     match filter {
@@ -96,11 +102,43 @@ pub fn estimate_decode_bytes(width: u32, height: u32, file_size: u64) -> u64 {
         .max(1)
 }
 
-fn estimate_file_decode_bytes(src: &Path, file_size: u64) -> u64 {
-    let dimensions = ImageReader::open(src)
-        .ok()
-        .and_then(|reader| reader.with_guessed_format().ok())
-        .and_then(|reader| reader.into_dimensions().ok());
+fn check_image_dimensions(width: u32, height: u32) -> Result<(), String> {
+    if width == 0 || height == 0 {
+        return Err(format!("图片尺寸无效: {width}×{height}"));
+    }
+    if width > MAX_IMAGE_EDGE || height > MAX_IMAGE_EDGE {
+        return Err(format!(
+            "图片尺寸过大: {width}×{height}（单边上限 {MAX_IMAGE_EDGE}px）"
+        ));
+    }
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    if pixels > MAX_IMAGE_PIXELS {
+        return Err(format!(
+            "图片像素数过大: {width}×{height} = {pixels} 像素（上限 {MAX_IMAGE_PIXELS} 像素）"
+        ));
+    }
+    Ok(())
+}
+
+fn probe_source_dimensions(src: &Path) -> Option<(u32, u32)> {
+    let mut reader = ImageReader::open(src).ok()?.with_guessed_format().ok()?;
+    // 这里只读取头部尺寸、不解码像素；关闭默认分配限制以便先拿到真实尺寸再执行显式上限检查。
+    reader.no_limits();
+    reader.into_dimensions().ok()
+}
+
+fn decode_limits() -> Limits {
+    let mut limits = Limits::default();
+    limits.max_image_width = Some(MAX_IMAGE_EDGE);
+    limits.max_image_height = Some(MAX_IMAGE_EDGE);
+    limits.max_alloc = Some(MAX_DECODE_ALLOC_BYTES);
+    limits
+}
+
+fn estimate_file_decode_bytes(
+    dimensions: Option<(u32, u32)>,
+    file_size: u64,
+) -> u64 {
     match dimensions {
         Some((width, height)) => estimate_decode_bytes(width, height, file_size),
         None => UNKNOWN_DECODE_BYTES.max(file_size).max(1),
@@ -124,7 +162,11 @@ pub fn encode_thumbnail(
     let file_size = fs::metadata(src)
         .map_err(|e| ThumbErr::new("read", format!("读取失败: {e}")))?
         .len();
-    let estimate = estimate_file_decode_bytes(src, file_size);
+    let dimensions = probe_source_dimensions(src);
+    if let Some((width, height)) = dimensions {
+        check_image_dimensions(width, height).map_err(|msg| ThumbErr::new("limit", msg))?;
+    }
+    let estimate = estimate_file_decode_bytes(dimensions, file_size);
     let Some(_permit) = budget.reserve(estimate, Some(cancel)) else {
         return Err(ThumbErr::cancelled());
     };
@@ -170,6 +212,10 @@ fn decode(bytes: &[u8], format: Option<ImageFormat>) -> Result<DynamicImage, Thu
         Ok(img) => return Ok(img),
         Err(err) => err,
     };
+    // 超出尺寸/内存限制时不再尝试其他格式，直接返回明确的限制错误。
+    if matches!(&first_err, image::ImageError::Limits(_)) {
+        return Err(map_decode_error(first_err));
+    }
     // image 的 ICO 解码器不支持非 RGBA 的 PNG 压缩条目，改用 ico crate 兼容更多图标文件。
     if format == Some(ImageFormat::Ico) {
         if let Some(img) = decode_ico(bytes) {
@@ -177,10 +223,30 @@ fn decode(bytes: &[u8], format: Option<ImageFormat>) -> Result<DynamicImage, Thu
         }
     }
     if format.is_some() {
-        decode_with(bytes, None)
-            .map_err(|_| ThumbErr::new("decode", format!("解码失败: {first_err}")))
+        decode_with(bytes, None).map_err(map_decode_error)
     } else {
-        Err(ThumbErr::new("decode", format!("解码失败: {first_err}")))
+        Err(map_decode_error(first_err))
+    }
+}
+
+fn map_decode_error(err: image::ImageError) -> ThumbErr {
+    let message = err.to_string();
+    match err {
+        image::ImageError::Limits(limit) => {
+            let reason = match limit.kind() {
+                image::error::LimitErrorKind::DimensionError => {
+                    format!(
+                        "图片尺寸超过解码上限（单边上限 {MAX_IMAGE_EDGE}px，像素上限 {MAX_IMAGE_PIXELS}）"
+                    )
+                }
+                image::error::LimitErrorKind::InsufficientMemory => {
+                    "解码所需内存超过限制".to_string()
+                }
+                _ => format!("超出解码限制: {message}"),
+            };
+            ThumbErr::new("limit", reason)
+        }
+        _ => ThumbErr::new("decode", format!("解码失败: {message}")),
     }
 }
 
@@ -207,8 +273,8 @@ fn decode_with(bytes: &[u8], format: Option<ImageFormat>) -> image::ImageResult<
         }
         None => reader.with_guessed_format()?,
     };
-    // 不限制解码内存，适配超大素材（与参考工具一致）。
-    reader.no_limits();
+    // 使用有界解码限制，防止异常/恶意尺寸造成无界内存分配。
+    reader.limits(decode_limits());
     reader.decode()
 }
 
@@ -381,6 +447,67 @@ mod tests {
         for ext in ["tif", "tiff", "tga", "pnm", "pbm", "pgm", "ppm", "pam", "qoi", "hdr", "dds"] {
             assert!(!is_browser_decodable(ext), "{ext} should not be skipped");
         }
+    }
+
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in bytes {
+            crc ^= u32::from(byte);
+            for _ in 0..8 {
+                crc = if crc & 1 != 0 {
+                    (crc >> 1) ^ 0xEDB8_8320
+                } else {
+                    crc >> 1
+                };
+            }
+        }
+        !crc
+    }
+
+    /// 生成一个合法的小 PNG 后改写 IHDR 中声明的宽高，用极小文件模拟异常尺寸图片。
+    fn write_png_header(path: &Path, width: u32, height: u32) {
+        write_png(path, 2, 2);
+        let mut data = fs::read(path).unwrap();
+        data[16..20].copy_from_slice(&width.to_be_bytes());
+        data[20..24].copy_from_slice(&height.to_be_bytes());
+        let crc = crc32(&data[12..29]);
+        data[29..33].copy_from_slice(&crc.to_be_bytes());
+        fs::write(path, data).unwrap();
+    }
+
+    #[test]
+    fn dimension_validation_rejects_pathological_sizes_but_allows_large_photos() {
+        assert!(check_image_dimensions(12_000, 12_000).is_ok());
+        assert!(check_image_dimensions(1, 1).is_ok());
+        assert!(check_image_dimensions(0, 100).is_err());
+
+        let edge = check_image_dimensions(MAX_IMAGE_EDGE + 1, 100).unwrap_err();
+        assert!(edge.contains("尺寸过大"));
+        let pixels = check_image_dimensions(20_000, 20_000).unwrap_err();
+        assert!(pixels.contains("像素数过大"));
+    }
+
+    #[test]
+    fn oversized_image_is_rejected_before_decode_allocation() {
+        let dir = tempdir().unwrap();
+        let src = dir.path().join("huge.png");
+        write_png_header(&src, 70_000, 100);
+        assert_eq!(probe_source_dimensions(&src), Some((70_000, 100)));
+        let dst = dir.path().join("huge.webp");
+
+        let err = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle)
+            .unwrap_err();
+        assert_eq!(err.kind, "limit", "unexpected error: {}", err.message);
+        assert!(err.message.contains("尺寸过大"), "unexpected error: {}", err.message);
+        assert!(!dst.exists());
+
+        let src2 = dir.path().join("many-pixels.png");
+        write_png_header(&src2, 20_000, 20_000);
+        let dst2 = dir.path().join("many-pixels.webp");
+        let err2 = encode_with_default_budget(&src2, &dst2, 512, 80, ThumbFilter::Triangle)
+            .unwrap_err();
+        assert_eq!(err2.kind, "limit");
+        assert!(!dst2.exists());
     }
 
     #[test]

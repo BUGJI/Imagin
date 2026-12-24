@@ -34,10 +34,13 @@ function onVisible(visible: boolean): void {
     </p>
     <p class="dialog-sub">不删除原图。</p>
 
-    <el-checkbox v-model="deleteCache" :disabled="props.busy">
+    <el-checkbox v-model="deleteCache" :disabled="props.busy || !props.root.available">
       同时删除缓存目录 <code>.imagin_cache</code>
     </el-checkbox>
-    <p v-if="deleteCache" class="dialog-hint">
+    <p v-if="!props.root.available" class="dialog-hint">
+      当前无法访问该文件夹，移除时将跳过缓存目录清理。
+    </p>
+    <p v-else-if="deleteCache" class="dialog-hint">
       将删除 {{ props.root.path }}/.imagin_cache
     </p>
 

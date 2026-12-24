@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fs;
 use std::path::{Path, PathBuf};
 
 use tauri::{AppHandle, State};
@@ -153,30 +152,7 @@ pub fn remove_root(
     root_id: i64,
     delete_cache: bool,
 ) -> Result<(), String> {
-    if state
-        .jobs
-        .status()
-        .is_some_and(|job| job.root_id == root_id)
-    {
-        return Err("该文件夹正在执行缓存任务，请先取消任务".into());
-    }
-    let Some(root_path) = state.root_path(root_id) else {
-        return Err("文件夹不存在或已被移除".into());
-    };
-    let removed = state.db.delete_root(root_id).map_err(err_str)?;
-    if !removed {
-        return Err("文件夹不存在或已被移除".into());
-    }
-    state.unregister_root(root_id);
-
-    if delete_cache {
-        let dir = cache_db::cache_dir(&root_path);
-        if dir.exists() {
-            fs::remove_dir_all(&dir)
-                .map_err(|e| format!("文件夹已移除，但删除缓存目录失败（可能被占用）: {e}"))?;
-        }
-    }
-    Ok(())
+    state.remove_root(root_id, delete_cache)
 }
 
 /// 一次返回目录（含子目录）全部图片，不分页。
@@ -552,11 +528,10 @@ pub fn start_cache_job(
     mode: String,
 ) -> Result<(), String> {
     let mode = crate::cache::job::CacheJobMode::parse(&mode)?;
-    let root = state
-        .root_path(root_id)
-        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
     let settings = state.cache_settings().map_err(err_str)?;
-    state.jobs.start(&app, root_id, root, settings, mode)
+    state
+        .jobs
+        .start(&app, root_id, || state.root_path(root_id), settings, mode)
 }
 
 #[tauri::command]

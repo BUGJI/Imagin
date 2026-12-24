@@ -189,7 +189,7 @@ async function confirmRemove(deleteCache: boolean): Promise<void> {
   if (!root) return
   removing.value = true
   try {
-    await removeRoot(root.id, deleteCache)
+    await removeRoot(root.id, deleteCache && root.available)
     dropQueuedJob(root.id)
     toast.success(`已移除「${rootDisplayName(root)}」`)
     rootToRemove.value = null
