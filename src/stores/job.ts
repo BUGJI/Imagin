@@ -50,6 +50,7 @@ function zeroProgress(rootId: number, mode: CacheJobMode, phase: string): JobPro
     updated: 0,
     removed: 0,
     cleanedThumbs: 0,
+    scanErrors: 0,
     elapsedMs: 0,
   }
 }
@@ -83,7 +84,8 @@ async function handleDone(d: JobDone): Promise<void> {
     toast.error(`${label}失败 · ${d.error}`)
   } else if (d.cancelled) {
     const kept = d.succeeded > 0 ? ` · 保留 ${d.succeeded} 张缩略图` : ''
-    toast.info(`已取消 · ${label}${kept}`)
+    const incomplete = !d.scanComplete ? ' · 扫描未完成，未清理缺失索引' : ''
+    toast.info(`已取消 · ${label}${kept}${incomplete}`)
   } else {
     const parts: string[] = []
     if (d.added) parts.push(`新增索引 ${d.added}`)
@@ -94,11 +96,17 @@ async function handleDone(d: JobDone): Promise<void> {
     }
     if (d.failed) parts.push(`失败 ${d.failed} 张`)
     if (d.cleanedThumbs) parts.push(`清理缩略图 ${d.cleanedThumbs}`)
+    if (!d.scanComplete) parts.push('扫描不完整，已保留未访问索引')
+    if (d.scanErrors) parts.push(`跳过异常路径 ${d.scanErrors} 处`)
     if (parts.length === 0) {
       toast.info(d.mode === 'scan-cache' ? '未发现可复用的缓存缩略图' : '索引已是最新')
     } else {
-      const text = `${label}完成 · ${parts.join(' · ')} · ${formatDuration(d.elapsedMs)}`
-      if (d.failed > 0) toast.info(text)
+      let text = `${label}完成 · ${parts.join(' · ')} · ${formatDuration(d.elapsedMs)}`
+      const sample = d.scanErrorSamples[0]
+      if (d.scanErrors > 0 && sample) {
+        text += ` · 例如 ${sample}`
+      }
+      if (d.failed > 0 || d.scanErrors > 0 || !d.scanComplete) toast.info(text)
       else toast.success(text)
     }
   }

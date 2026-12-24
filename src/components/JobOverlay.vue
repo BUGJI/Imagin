@@ -41,11 +41,13 @@ const statusText = computed(() => {
     return '正在刷新图库列表…'
   }
   if (phase.value === 'scan') {
-    return `正在扫描目录 · 已发现 ${p?.processed ?? 0} 张图片`
+    const errors = p?.scanErrors ? ` · ${p.scanErrors} 个路径无法访问` : ''
+    return `正在扫描目录 · 已发现 ${p?.processed ?? 0} 张图片${errors}`
   }
   if (phase.value === 'scan-cache' || phase.value === 'clean') {
     const label = phase.value === 'scan-cache' ? '正在扫描已有缓存' : '正在清理失效缓存'
-    return `${label} · ${p?.processed ?? 0} / ${p?.total ?? 0}`
+    const errors = p?.scanErrors ? ` · ${p.scanErrors} 个路径异常` : ''
+    return `${label} · ${p?.processed ?? 0} / ${p?.total ?? 0}${errors}`
   }
   return `正在生成缩略图 · ${p?.processed ?? 0} / ${p?.total ?? 0} · ${percent.value}%`
 })

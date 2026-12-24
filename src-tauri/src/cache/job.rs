@@ -1,5 +1,6 @@
 use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -253,6 +254,9 @@ fn failure_done(root_id: i64, mode: CacheJobMode, error: String, started: Instan
         updated: 0,
         removed: 0,
         cleaned_thumbs: 0,
+        scan_errors: 0,
+        scan_complete: false,
+        scan_error_samples: Vec::new(),
         elapsed_ms: started.elapsed().as_millis() as u64,
     }
 }
@@ -320,7 +324,7 @@ fn run_job(
     // ---------- 阶段一：扫描目录并与索引对比 ----------
     let existing =
         load_existing_rows(&conn).map_err(|e| format!("读取现有索引失败: {e}"))?;
-    let scan_payload = |found: u64| JobProgress {
+    let scan_payload = |found: u64, scan_errors: u64| JobProgress {
         root_id,
         phase: "scan".to_string(),
         mode: mode_str.to_string(),
@@ -333,19 +337,37 @@ fn run_job(
         updated: 0,
         removed: 0,
         cleaned_thumbs: 0,
+        scan_errors,
         elapsed_ms: started.elapsed().as_millis() as u64,
     };
-    let _ = app.emit(EVENT_JOB_PROGRESS, scan_payload(0));
+    let _ = app.emit(EVENT_JOB_PROGRESS, scan_payload(0, 0));
 
     let mut last_scan_emit = Instant::now();
-    let (mut scanned, _walk_errors) = scan_root(root, settings.scan_exclude_hidden, |found| {
-        if last_scan_emit.elapsed() >= Duration::from_millis(120) {
-            last_scan_emit = Instant::now();
-            let _ = app.emit(EVENT_JOB_PROGRESS, scan_payload(found));
-        }
-    });
+    let report = scan_root(
+        root,
+        settings.scan_exclude_hidden,
+        cancel,
+        |progress| {
+            if progress.cancelled || last_scan_emit.elapsed() >= Duration::from_millis(120) {
+                last_scan_emit = Instant::now();
+                let _ = app.emit(
+                    EVENT_JOB_PROGRESS,
+                    scan_payload(progress.found, progress.errors),
+                );
+            }
+        },
+    );
+    let scan_complete = report.is_complete();
+    let scan_errors = report.errors.len() as u64;
+    let scan_error_samples = report.error_samples(10);
+    let scan_cancelled = report.cancelled;
+    let mut scanned = report.files;
+    let _ = app.emit(
+        EVENT_JOB_PROGRESS,
+        scan_payload(scanned.len() as u64, scan_errors),
+    );
 
-    if cancel.load(Ordering::SeqCst) {
+    if scan_cancelled || cancel.load(Ordering::SeqCst) {
         return Ok(JobDone {
             root_id,
             mode: mode_str.to_string(),
@@ -360,6 +382,9 @@ fn run_job(
             updated: 0,
             removed: 0,
             cleaned_thumbs: 0,
+            scan_errors,
+            scan_complete,
+            scan_error_samples,
             elapsed_ms: started.elapsed().as_millis() as u64,
         });
     }
@@ -420,11 +445,15 @@ fn run_job(
             updated: 0,
             removed: 0,
             cleaned_thumbs: 0,
+            scan_errors,
+            scan_complete,
+            scan_error_samples: scan_error_samples.clone(),
             elapsed_ms: started.elapsed().as_millis() as u64,
         });
     }
 
-    let diff = apply_scan(&mut conn, root, existing, &scanned, force)
+    // 不完整或被取消的扫描只应用已发现的新增/变化，不推断未访问文件已删除。
+    let diff = apply_scan(&mut conn, root, existing, &scanned, force, scan_complete)
         .map_err(|e| format!("更新索引失败: {e}"))?;
 
     let pending = query_pending(&conn).map_err(|e| format!("读取待处理列表失败: {e}"))?;
@@ -451,6 +480,7 @@ fn run_job(
             updated: diff.updated,
             removed: diff.removed,
             cleaned_thumbs: 0,
+            scan_errors,
             elapsed_ms: started.elapsed().as_millis() as u64,
         }
     };
@@ -471,6 +501,9 @@ fn run_job(
             updated: diff.updated,
             removed: diff.removed,
             cleaned_thumbs: 0,
+            scan_errors,
+            scan_complete,
+            scan_error_samples,
             elapsed_ms: started.elapsed().as_millis() as u64,
         });
     }
@@ -632,6 +665,9 @@ fn run_job(
         updated: diff.updated,
         removed: diff.removed,
         cleaned_thumbs: 0,
+        scan_errors,
+        scan_complete,
+        scan_error_samples,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -718,7 +754,9 @@ fn flush_thumb_batch(
 
 // ---------------------------- 扫描缓存 / 清理缓存 ----------------------------
 
-#[derive(Debug, Clone, Copy, Default)]
+const MAX_MAINTENANCE_ERROR_SAMPLES: usize = 20;
+
+#[derive(Debug, Clone, Default)]
 struct MaintenanceStats {
     added: u64,
     updated: u64,
@@ -726,6 +764,35 @@ struct MaintenanceStats {
     thumbs: u64,
     cleaned_thumbs: u64,
     processed: u64,
+    errors: u64,
+    error_samples: Vec<String>,
+}
+
+impl MaintenanceStats {
+    fn record_error(&mut self, path: &Path, message: &str) {
+        self.errors += 1;
+        if self.error_samples.len() < MAX_MAINTENANCE_ERROR_SAMPLES {
+            let text = format!("{}: {message}", path.display());
+            self.error_samples.push(text.chars().take(300).collect());
+        }
+    }
+}
+
+/// 源文件存在性检查结果：只有明确的 `NotFound` 才能视为已删除，
+/// 权限错误、IO 错误或非普通文件都保守保留现有索引与缓存。
+enum SourceState {
+    Present(fs::Metadata),
+    Missing,
+    Inaccessible(String),
+}
+
+fn classify_source_metadata(result: io::Result<fs::Metadata>) -> SourceState {
+    match result {
+        Ok(meta) if meta.is_file() => SourceState::Present(meta),
+        Ok(_) => SourceState::Inaccessible("路径不是普通文件".to_string()),
+        Err(err) if err.kind() == io::ErrorKind::NotFound => SourceState::Missing,
+        Err(err) => SourceState::Inaccessible(err.to_string()),
+    }
 }
 
 /// 相对目录路径转为 '/' 分隔字符串（与索引中的 rel 保持一致）。
@@ -849,22 +916,35 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
             }
             let src_rel = &rel_thumb[..rel_thumb.len() - ".webp".len()];
             let src_path = root.join(rel_to_os_path(src_rel));
-            let src_meta = fs::metadata(&src_path).ok().filter(|m| m.is_file());
-
-            let Some(meta) = src_meta else {
-                // 源图已不存在 → 孤儿缩略图，删除并移除对应索引
-                if fs::remove_file(thumb_abs).is_ok() {
-                    stats.cleaned_thumbs += 1;
+            let meta = match classify_source_metadata(fs::metadata(&src_path)) {
+                SourceState::Present(meta) => meta,
+                SourceState::Missing => {
+                    // 源图明确不存在（NotFound）→ 孤儿缩略图，删除并移除对应索引
+                    if fs::remove_file(thumb_abs).is_ok() {
+                        stats.cleaned_thumbs += 1;
+                    }
+                    if delete_stmt.execute(params![src_rel])? > 0 {
+                        stats.removed += 1;
+                    }
+                    stats.processed += 1;
+                    if last_emit.elapsed() >= Duration::from_millis(100) || stats.processed == total
+                    {
+                        last_emit = Instant::now();
+                        on_progress(&stats, total);
+                    }
+                    continue;
                 }
-                if delete_stmt.execute(params![src_rel])? > 0 {
-                    stats.removed += 1;
+                SourceState::Inaccessible(message) => {
+                    // 无法确认源图状态（权限/IO/离线等）：保留缩略图与索引
+                    stats.record_error(&src_path, &message);
+                    stats.processed += 1;
+                    if last_emit.elapsed() >= Duration::from_millis(100) || stats.processed == total
+                    {
+                        last_emit = Instant::now();
+                        on_progress(&stats, total);
+                    }
+                    continue;
                 }
-                stats.processed += 1;
-                if last_emit.elapsed() >= Duration::from_millis(100) || stats.processed == total {
-                    last_emit = Instant::now();
-                    on_progress(&stats, total);
-                }
-                continue;
             };
 
             let now = now_ms();
@@ -963,13 +1043,20 @@ fn clean_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
                 break;
             }
             let src = root.join(rel_to_os_path(rel));
-            if !src.is_file() {
-                delete_stmt.execute(params![rel])?;
-                stats.removed += 1;
-                let thumb = thumb_path(root, rel);
-                if thumb.is_file() && fs::remove_file(&thumb).is_ok() {
-                    stats.cleaned_thumbs += 1;
+            match classify_source_metadata(fs::metadata(&src)) {
+                SourceState::Missing => {
+                    delete_stmt.execute(params![rel])?;
+                    stats.removed += 1;
+                    let thumb = thumb_path(root, rel);
+                    if thumb.is_file() && fs::remove_file(&thumb).is_ok() {
+                        stats.cleaned_thumbs += 1;
+                    }
                 }
+                SourceState::Inaccessible(message) => {
+                    // 仅 NotFound 证明源图被删除；其他错误保守保留记录与缩略图
+                    stats.record_error(&src, &message);
+                }
+                SourceState::Present(_) => {}
             }
             stats.processed += 1;
             if last_emit.elapsed() >= Duration::from_millis(100) || stats.processed == total {
@@ -1037,6 +1124,7 @@ fn run_scan_cache_job(
                 updated: stats.updated,
                 removed: stats.removed,
                 cleaned_thumbs: stats.cleaned_thumbs,
+                scan_errors: stats.errors,
                 elapsed_ms: started.elapsed().as_millis() as u64,
             },
         );
@@ -1062,6 +1150,9 @@ fn run_scan_cache_job(
         updated: stats.updated,
         removed: stats.removed,
         cleaned_thumbs: stats.cleaned_thumbs,
+        scan_errors: stats.errors,
+        scan_complete: true,
+        scan_error_samples: stats.error_samples,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -1092,6 +1183,7 @@ fn run_clean_job(
                 updated: 0,
                 removed: stats.removed,
                 cleaned_thumbs: stats.cleaned_thumbs,
+                scan_errors: stats.errors,
                 elapsed_ms: started.elapsed().as_millis() as u64,
             },
         );
@@ -1117,6 +1209,9 @@ fn run_clean_job(
         updated: 0,
         removed: stats.removed,
         cleaned_thumbs: stats.cleaned_thumbs,
+        scan_errors: stats.errors,
+        scan_complete: true,
+        scan_error_samples: stats.error_samples,
         elapsed_ms: started.elapsed().as_millis() as u64,
     })
 }
@@ -1143,7 +1238,7 @@ fn load_existing_rows(conn: &Connection) -> rusqlite::Result<HashMap<String, Exi
 /// - 新文件 → 入索引并排队生成缩略图
 /// - 尺寸/mtime 变化或 rebuild → 清除缩略图状态并重新排队
 /// - 未变化 → 保留；若状态为 ok 但缩略图文件丢失则重新排队；失败项不自动重试（需重建缓存）
-/// - 已不存在的文件 → 移除索引记录与缩略图
+/// - 已不存在的文件 → 仅在扫描完整且无错误时移除索引记录与缩略图
 ///
 /// `existing` 由扫描前读取并同时用于决定扫描时是否需要解析图片头部，
 /// 因此未变化文件不会重复打开，且整个流程只遍历一次目录、只查一次索引表。
@@ -1153,6 +1248,7 @@ fn apply_scan(
     mut existing: HashMap<String, ExistingRow>,
     scanned: &[ScannedFile],
     force: bool,
+    scan_complete: bool,
 ) -> anyhow::Result<DiffCounts> {
     let now = now_ms();
     let mut diff = DiffCounts::default();
@@ -1251,11 +1347,14 @@ fn apply_scan(
             }
         }
 
-        // 剩余索引记录对应的文件已从磁盘删除。
-        for (rel, _) in existing {
-            thumbs_to_remove.push(thumb_path(root, &rel));
-            delete_stmt.execute(params![rel])?;
-            diff.removed += 1;
+        // 只有完整扫描才能确认剩余索引记录对应的文件已从磁盘删除；
+        // 扫描不完整（存在无权限目录/IO 错误等）时保留未访问到的索引与缩略图。
+        if scan_complete {
+            for (rel, _) in existing {
+                thumbs_to_remove.push(thumb_path(root, &rel));
+                delete_stmt.execute(params![rel])?;
+                diff.removed += 1;
+            }
         }
     }
 
@@ -1404,7 +1503,8 @@ mod tests {
 
         let mut conn = db::open_job_conn(root).unwrap();
         let existing = load_existing_rows(&conn).unwrap();
-        let diff = apply_scan(&mut conn, root, existing, std::slice::from_ref(&file), false).unwrap();
+        let diff =
+            apply_scan(&mut conn, root, existing, std::slice::from_ref(&file), false, true).unwrap();
         assert_eq!((diff.added, diff.updated), (1, 0));
         let (w, h, state): (Option<u32>, Option<u32>, String) = conn
             .query_row(
@@ -1427,7 +1527,8 @@ mod tests {
 
         // 未变化：保留索引与缩略图，不重新排队
         let existing = load_existing_rows(&conn).unwrap();
-        let diff2 = apply_scan(&mut conn, root, existing, std::slice::from_ref(&file), false).unwrap();
+        let diff2 =
+            apply_scan(&mut conn, root, existing, std::slice::from_ref(&file), false, true).unwrap();
         assert_eq!(diff2.unchanged, 1);
         assert!(thumb.is_file());
 
@@ -1436,7 +1537,7 @@ mod tests {
         changed.size += 1;
         changed.mtime += 1;
         let existing = load_existing_rows(&conn).unwrap();
-        let diff3 = apply_scan(&mut conn, root, existing, &[changed], false).unwrap();
+        let diff3 = apply_scan(&mut conn, root, existing, &[changed], false, true).unwrap();
         assert_eq!(diff3.updated, 1);
         assert!(!thumb.exists());
         let state: String = conn
@@ -1447,6 +1548,83 @@ mod tests {
             )
             .unwrap();
         assert_eq!(state, "pending");
+    }
+
+    #[test]
+    fn apply_scan_preserves_unvisited_rows_when_scan_incomplete() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        fs::create_dir_all(root.join("album")).unwrap();
+        let file = ScannedFile {
+            rel: "album/a.png".to_string(),
+            name: "a.png".to_string(),
+            ext: "png".to_string(),
+            size: 1,
+            mtime: 1,
+            width: Some(1),
+            height: Some(1),
+        };
+
+        let mut conn = db::open_job_conn(root).unwrap();
+        for rel in ["album/a.png", "album/gone.png"] {
+            conn.execute(
+                "INSERT INTO files (rel, name, ext, size, mtime, width, height, thumb_state, updated_at)
+                 VALUES (?1, ?1, 'png', 1, 1, 1, 1, 'ok', 0)",
+                params![rel],
+            )
+            .unwrap();
+        }
+        let a_thumb = thumb_path(root, "album/a.png");
+        let gone_thumb = thumb_path(root, "album/gone.png");
+        fs::create_dir_all(a_thumb.parent().unwrap()).unwrap();
+        fs::write(&a_thumb, b"a").unwrap();
+        fs::write(&gone_thumb, b"gone").unwrap();
+
+        // 不完整扫描：只保留未访问记录，不删除索引与缩略图
+        let existing = load_existing_rows(&conn).unwrap();
+        let diff =
+            apply_scan(&mut conn, root, existing, std::slice::from_ref(&file), false, false)
+                .unwrap();
+        assert_eq!((diff.unchanged, diff.removed), (1, 0));
+        assert!(gone_thumb.is_file());
+        let remain: i64 = conn
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remain, 2);
+
+        // 完整扫描：确认未出现的记录已删除
+        let existing = load_existing_rows(&conn).unwrap();
+        let diff = apply_scan(&mut conn, root, existing, &[file], false, true).unwrap();
+        assert_eq!(diff.removed, 1);
+        assert!(!gone_thumb.exists());
+        let remain: i64 = conn
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remain, 1);
+    }
+
+    #[test]
+    fn source_metadata_errors_only_treat_not_found_as_missing() {
+        let missing = classify_source_metadata(Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "gone",
+        )));
+        assert!(matches!(missing, SourceState::Missing));
+
+        let denied = classify_source_metadata(Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "denied",
+        )));
+        match denied {
+            SourceState::Inaccessible(msg) => assert!(msg.contains("denied")),
+            _ => panic!("PermissionDenied must be treated as indeterminate"),
+        }
+
+        let other = classify_source_metadata(Err(io::Error::new(
+            io::ErrorKind::Other,
+            "disk error",
+        )));
+        assert!(matches!(other, SourceState::Inaccessible(_)));
     }
 
     #[test]
@@ -1525,6 +1703,70 @@ mod tests {
         assert_eq!(remain, 1);
     }
 
+    #[test]
+    fn clean_preserves_rows_with_indeterminate_source_errors() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = db::open_job_conn(root).unwrap();
+        let rel = "bad\0name.png";
+        conn.execute(
+            "INSERT INTO files (rel, name, ext, size, mtime, thumb_state, updated_at)
+             VALUES (?1, 'bad.png', 'png', 1, 1, 'ok', 0)",
+            params![rel],
+        )
+        .unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let (stats, _, _) =
+            clean_cache_into_index(&mut conn, root, &cancel, &mut |_, _| {}).unwrap();
+        // 非法路径导致 InvalidInput（非 NotFound）：保留记录并报告错误
+        assert_eq!(stats.removed, 0);
+        assert_eq!(stats.errors, 1);
+        assert_eq!(stats.error_samples.len(), 1);
+        let remain: i64 = conn
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remain, 1);
+    }
+
+    #[test]
+    fn maintenance_preserves_entries_when_source_is_indeterminate() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        // 源路径存在但不是普通文件：无法确认源图状态，应保留索引与缩略图
+        fs::create_dir_all(root.join("album").join("x.png")).unwrap();
+        let thumb = thumb_path(root, "album/x.png");
+        fs::create_dir_all(thumb.parent().unwrap()).unwrap();
+        fs::write(&thumb, b"fake webp").unwrap();
+
+        let mut conn = db::open_job_conn(root).unwrap();
+        conn.execute(
+            "INSERT INTO files (rel, name, ext, size, mtime, width, height, thumb_state, updated_at)
+             VALUES ('album/x.png', 'x.png', 'png', 1, 1, NULL, NULL, 'ok', 0)",
+            [],
+        )
+        .unwrap();
+
+        let cancel = AtomicBool::new(false);
+        let (scan_stats, _, _) =
+            scan_cache_into_index(&mut conn, root, &cancel, &mut |_, _| {}).unwrap();
+        assert_eq!(scan_stats.errors, 1);
+        assert_eq!(scan_stats.removed, 0);
+        assert_eq!(scan_stats.cleaned_thumbs, 0);
+        assert!(thumb.is_file());
+
+        let (clean_stats, _, _) =
+            clean_cache_into_index(&mut conn, root, &cancel, &mut |_, _| {}).unwrap();
+        assert_eq!(clean_stats.errors, 1);
+        assert_eq!(clean_stats.removed, 0);
+        assert_eq!(clean_stats.cleaned_thumbs, 0);
+        assert!(thumb.is_file());
+        let remain: i64 = conn
+            .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(remain, 1);
+    }
+
     fn job_done(mode: &str) -> JobDone {
         JobDone {
             root_id: 1,
@@ -1540,6 +1782,9 @@ mod tests {
             updated: 0,
             removed: 0,
             cleaned_thumbs: 0,
+            scan_errors: 0,
+            scan_complete: true,
+            scan_error_samples: Vec::new(),
             elapsed_ms: 0,
         }
     }

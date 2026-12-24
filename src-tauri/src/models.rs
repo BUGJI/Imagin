@@ -175,6 +175,8 @@ pub struct JobProgress {
     pub removed: u64,
     /// 清理掉的孤儿缩略图数量
     pub cleaned_thumbs: u64,
+    /// 扫描/维护过程中遇到的非致命错误数量（无权限目录、无法确认状态的源文件等）
+    pub scan_errors: u64,
     pub elapsed_ms: u64,
 }
 
@@ -194,6 +196,11 @@ pub struct JobDone {
     pub updated: u64,
     pub removed: u64,
     pub cleaned_thumbs: u64,
+    pub scan_errors: u64,
+    /// 目录扫描是否完整完成（未取消且无错误）；不完整扫描不会推断删除索引
+    pub scan_complete: bool,
+    /// 部分错误路径与原因（带路径上下文，数量受限）
+    pub scan_error_samples: Vec<String>,
     pub elapsed_ms: u64,
 }
 

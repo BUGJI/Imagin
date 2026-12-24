@@ -75,6 +75,7 @@ export interface JobProgress {
   updated: number
   removed: number
   cleanedThumbs: number
+  scanErrors: number
   elapsedMs: number
 }
 
@@ -92,6 +93,9 @@ export interface JobDone {
   updated: number
   removed: number
   cleanedThumbs: number
+  scanErrors: number
+  scanComplete: boolean
+  scanErrorSamples: string[]
   elapsedMs: number
 }
 

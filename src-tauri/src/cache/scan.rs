@@ -1,4 +1,5 @@
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::UNIX_EPOCH;
 
 use image::ImageReader;
@@ -24,6 +25,8 @@ fn is_hidden_dir(_entry: &DirEntry) -> bool {
     false
 }
 
+const MAX_ERROR_SAMPLE_CHARS: usize = 300;
+
 #[derive(Debug, Clone)]
 pub struct ScannedFile {
     pub rel: String,
@@ -33,6 +36,55 @@ pub struct ScannedFile {
     pub mtime: i64,
     pub width: Option<u32>,
     pub height: Option<u32>,
+}
+
+/// 扫描时遇到的单个非致命错误（无权限/IO 错误的目录或文件）。
+#[derive(Debug, Clone)]
+pub struct ScanError {
+    pub path: Option<PathBuf>,
+    pub message: String,
+}
+
+impl ScanError {
+    /// 带路径上下文的单行描述，长度受限，适合放进任务结果/提示。
+    pub fn describe(&self) -> String {
+        let text = match &self.path {
+            Some(path) => format!("{}: {}", path.display(), self.message),
+            None => self.message.clone(),
+        };
+        text.chars().take(MAX_ERROR_SAMPLE_CHARS).collect()
+    }
+}
+
+/// 扫描过程中的进度快照。
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ScanProgress {
+    pub found: u64,
+    pub errors: u64,
+    pub cancelled: bool,
+}
+
+/// 结构化扫描结果：调用方据此区分「完整扫描」与「部分/被取消扫描」，
+/// 只有完整扫描才能推断未出现的索引记录对应的源文件已删除。
+#[derive(Debug, Clone, Default)]
+pub struct ScanReport {
+    pub files: Vec<ScannedFile>,
+    pub errors: Vec<ScanError>,
+    pub cancelled: bool,
+}
+
+impl ScanReport {
+    pub fn is_complete(&self) -> bool {
+        !self.cancelled && self.errors.is_empty()
+    }
+
+    pub fn error_samples(&self, limit: usize) -> Vec<String> {
+        self.errors
+            .iter()
+            .take(limit)
+            .map(ScanError::describe)
+            .collect()
+    }
 }
 
 /// 读取文件头获取尺寸（不完整解码）。失败返回 None，后续生成缩略图时再回填。
@@ -68,19 +120,29 @@ fn rel_string(root: &Path, path: &Path) -> Option<String> {
 
 /// 递归扫描根目录下的所有受支持图片（只遍历目录与读取元数据，不解析图片内容）。
 /// `exclude_hidden` 为 true 时跳过以 `.` 开头或带系统隐藏属性的子目录（根目录本身不参与判断）。
-/// `on_progress` 会在发现新图片时按每 100 张调用（参数为已发现的图片数）。
+/// `cancel` 置位后在处理下一个目录项前停止遍历，并返回 `cancelled = true` 的部分结果。
+/// `on_progress` 在发现新图片（每 100 张）或遇到错误时调用。
 /// 尺寸探测由调用方在扫描结束后按需并行执行，避免未变化文件被重复打开，
 /// 也避免串行随机读拖慢扫描阶段。
 pub fn scan_root<F>(
     root: &Path,
     exclude_hidden: bool,
+    cancel: &AtomicBool,
     mut on_progress: F,
-) -> (Vec<ScannedFile>, u64)
+) -> ScanReport
 where
-    F: FnMut(u64),
+    F: FnMut(&ScanProgress),
 {
     let mut files: Vec<ScannedFile> = Vec::new();
-    let mut walk_errors: u64 = 0;
+    let mut errors: Vec<ScanError> = Vec::new();
+    let mut cancelled = false;
+    let report_progress = |found: u64, errors: u64, cancelled: bool, on_progress: &mut F| {
+        on_progress(&ScanProgress {
+            found,
+            errors,
+            cancelled,
+        });
+    };
 
     let walker = WalkDir::new(root)
         .min_depth(1)
@@ -108,10 +170,22 @@ where
         });
 
     for entry in walker {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
         let entry = match entry {
             Ok(e) => e,
-            Err(_) => {
-                walk_errors += 1;
+            Err(err) => {
+                let message = err
+                    .io_error()
+                    .map(|io| io.to_string())
+                    .unwrap_or_else(|| err.to_string());
+                errors.push(ScanError {
+                    path: err.path().map(Path::to_path_buf),
+                    message,
+                });
+                report_progress(files.len() as u64, errors.len() as u64, false, &mut on_progress);
                 continue;
             }
         };
@@ -127,10 +201,19 @@ where
         if image_format_of(&ext).is_none() {
             continue;
         }
+        // 读取元数据可能触发网络盘/慢盘的阻塞操作，先检查取消。
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
         let meta = match entry.metadata() {
             Ok(m) => m,
-            Err(_) => {
-                walk_errors += 1;
+            Err(err) => {
+                errors.push(ScanError {
+                    path: Some(path.to_path_buf()),
+                    message: format!("读取元数据失败: {err}"),
+                });
+                report_progress(files.len() as u64, errors.len() as u64, false, &mut on_progress);
                 continue;
             }
         };
@@ -157,12 +240,16 @@ where
         });
 
         if files.len().is_multiple_of(100) {
-            on_progress(files.len() as u64);
+            report_progress(files.len() as u64, errors.len() as u64, false, &mut on_progress);
         }
     }
 
-    on_progress(files.len() as u64);
-    (files, walk_errors)
+    report_progress(files.len() as u64, errors.len() as u64, cancelled, &mut on_progress);
+    ScanReport {
+        files,
+        errors,
+        cancelled,
+    }
 }
 
 #[cfg(test)]
@@ -171,8 +258,10 @@ mod tests {
     use std::fs;
 
     fn rels(root: &Path, exclude_hidden: bool) -> Vec<String> {
-        let (files, _) = scan_root(root, exclude_hidden, |_| {});
-        let mut rels: Vec<String> = files.into_iter().map(|f| f.rel).collect();
+        let cancel = AtomicBool::new(false);
+        let report = scan_root(root, exclude_hidden, &cancel, |_| {});
+        assert!(report.is_complete());
+        let mut rels: Vec<String> = report.files.into_iter().map(|f| f.rel).collect();
         rels.sort();
         rels
     }
@@ -215,6 +304,56 @@ mod tests {
 
         assert_eq!(rels(&root, true), vec!["a.png"]);
         assert_eq!(rels(&root, false), vec![".hidden/b.png", "a.png"]);
+    }
+
+    #[test]
+    fn cancelled_scan_stops_promptly_and_reports_partial_result() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for i in 0..150 {
+            fs::write(root.join(format!("img-{i:03}.png")), b"").unwrap();
+        }
+
+        let cancel = AtomicBool::new(false);
+        let report = scan_root(root, true, &cancel, |progress| {
+            if progress.found >= 100 {
+                cancel.store(true, Ordering::SeqCst);
+            }
+        });
+        assert!(report.cancelled);
+        assert!(!report.is_complete());
+        assert_eq!(report.files.len(), 100);
+        assert!(report.errors.is_empty());
+    }
+
+    #[test]
+    fn cancelled_before_start_returns_empty_incomplete_report() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        fs::write(root.join("a.png"), b"").unwrap();
+
+        let cancel = AtomicBool::new(true);
+        let report = scan_root(root, true, &cancel, |_| {});
+        assert!(report.cancelled);
+        assert!(!report.is_complete());
+        assert!(report.files.is_empty());
+    }
+
+    #[test]
+    fn error_description_includes_path_and_is_bounded() {
+        let err = ScanError {
+            path: Some(PathBuf::from("/root/secret")),
+            message: "Permission denied".to_string(),
+        };
+        let text = err.describe();
+        assert!(text.contains("/root/secret"));
+        assert!(text.contains("Permission denied"));
+
+        let long = ScanError {
+            path: None,
+            message: "x".repeat(MAX_ERROR_SAMPLE_CHARS + 50),
+        };
+        assert_eq!(long.describe().chars().count(), MAX_ERROR_SAMPLE_CHARS);
     }
 
     #[cfg(windows)]
