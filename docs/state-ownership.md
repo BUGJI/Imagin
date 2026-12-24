@@ -1,0 +1,41 @@
+# 前端 Store 状态归属与跨 Store 协调（Issue #18）
+
+保留现有 Vue reactive store 结构，不引入完整状态机或重写。跨 store 的修改统一通过
+公开 action 或 `stores/coordinator.ts` 显式编排；不新增隐式订阅链。
+
+## 状态归属
+
+| Store | 拥有的状态 | 更新职责 |
+| --- | --- | --- |
+| `stores/library.ts` | `library`（根目录列表、当前根/视图/文件夹/查询、标签视图标题、加载状态）、`imageItems`、`searchText` | 根目录与当前视图切换、图片列表加载、文件夹/标签/收藏视图状态；提供 `reloadCurrentView`、`syncFavoritesItems`、`syncActiveTagName` 等公开 action |
+| `stores/favorites.ts` | `favorites`（各根收藏关系、收藏列表/加载状态） | 收藏关系读取/切换/清空；只处理收藏域，不感知当前视图 |
+| `stores/tags.ts` | `tagState`（当前根标签列表） | 标签列表加载、创建/重命名/删除、图片标签读取/保存；只处理标签域 |
+| `stores/job.ts` | `job`（当前任务、进度、本地队列、取消状态） | 任务入队/取消/进度事件处理；通过 `library` 的公开刷新 action 在任务完成后刷新图库 |
+| `stores/settings.ts` / `stores/preferences.ts` | 用户设置与派生偏好 | 设置持久化与读取；组件消费，不直接修改其他业务 store |
+| `stores/rootPrefs.ts` | 根目录别名/置顶/排序/最近访问等偏好 | 计算派生根目录展示数据；可只读引用 `library`/`job`，不写入它们 |
+| `stores/rootActions.ts` / `stores/actions.ts` | 无独立业务状态（仅 UI 过渡状态如 `addingFolder`） | 根目录与文件夹添加的显式流程编排 |
+| `stores/coordinator.ts` | 无状态 | 跨 store 流程协调层：收藏/标签/移除根目录后的联动刷新 |
+
+## 跨 Store 协调规则
+
+1. 一个 store 只直接修改自己拥有的状态；读取其他 store 的公开状态用于派生计算是允许的。
+2. 跨 store 副作用必须通过其他 store 的公开 action 或 `coordinator.ts`，不得直接改字段
+   （例如组件不得写 `library.activeTagName`，改用 `syncActiveTagName`）。
+3. 组件不再重复刷新判断逻辑，直接调用协调 action：
+   - `toggleFavoriteAndSync`：切换收藏并在收藏视图同步列表（`ImageCard` / `ImageContextMenu` / `Lightbox`）
+   - `saveImageTagsAndSync`：保存图片标签并在标签视图刷新当前列表（`Lightbox`）
+   - `renameTagAndSync`：重命名标签并同步当前标签视图标题（`TagsPage`）
+   - `deleteTagAndSync`：删除标签并退出/刷新受影响的标签视图（`TagsPage`）
+   - `clearFavoritesAndSync`：清空收藏并同步收藏视图（`FavoritesPage`）
+   - `removeRootAndCleanup`：移除根目录后按最新根目录列表清理 `job` 队列（`App.vue`）
+   - `addFolderFlow`（`actions.ts`）：选择/添加文件夹并入队更新任务
+4. 根目录移除与任务队列清理是显式顺序流程，不使用事件订阅隐式触发。
+5. 设置项关闭收藏/标签功能时，设置页仍可调用公开的 `exitSpecialView` 退出失效视图；
+   这是组件对设置变化的显式 UI 收敛，不涉及跨 store 私有状态写入。
+
+## 组件调用约定
+
+- 组件可读取多个 store 的公开状态用于渲染/派生计算。
+- 组件需要改变多域状态时，调用 `stores/coordinator.ts`（或 `actions.ts` / `rootActions.ts`）的显式 action。
+- 新增跨 store 流程时：先明确状态所有者，再在协调层实现流程并补充对应公开 action；
+  不在组件里直接组合多个 store 的写操作。

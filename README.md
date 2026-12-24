@@ -141,6 +141,7 @@ cargo run --manifest-path src-tauri/Cargo.toml --example gen_samples -- ./sample
 - 并行解码按每张图估算峰值内存（像素缓冲区 + 源文件）申请内存预算，超出后排队等待；单张超过总预算时独占执行；单边超过 65535px 或总像素超过 2 亿的异常尺寸图片会被拒绝并标记失败
 - 复制原文件到剪贴板在 Windows 上通过 PowerShell `Set-Clipboard` 实现，Linux 暂不支持
 - 主要在 Windows（WebView2）验证，Linux WebKitGTK 的虚拟滚动与解码性能尚未实测
+- 所有构建配置（dev/release）统一使用 unwind 异常策略：缓存任务线程 panic 会被 `catch_unwind` 捕获并转换为失败结果，栈展开自动回滚数据库事务并释放解码预算
 
 ## License
 

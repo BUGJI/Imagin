@@ -6,9 +6,7 @@ use tauri::{AppHandle, State};
 use crate::cache::db as cache_db;
 use crate::cache::db::rel_to_os_path;
 use crate::db::now_ms;
-use crate::models::{
-    AppInfo, CacheSettings, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo,
-};
+use crate::models::{AppInfo, CacheSettings, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo};
 use crate::state::AppState;
 
 fn err_str(err: impl std::fmt::Display) -> String {
@@ -170,10 +168,7 @@ pub fn get_images(
 
 /// 跨根目录按文件名搜索（回车触发，支持 `*` / `?` 通配符）。
 #[tauri::command]
-pub fn search_images(
-    state: State<'_, AppState>,
-    query: String,
-) -> Result<Vec<ImageItem>, String> {
+pub fn search_images(state: State<'_, AppState>, query: String) -> Result<Vec<ImageItem>, String> {
     let rows = state.db.list_root_rows().map_err(err_str)?;
     let mut roots: Vec<(i64, PathBuf)> = Vec::with_capacity(rows.len());
     for row in rows {
@@ -351,18 +346,12 @@ pub fn copy_image_file(
 // ---------------------------- 收藏 ----------------------------
 
 #[tauri::command]
-pub fn list_favorite_rels(
-    state: State<'_, AppState>,
-    root_id: i64,
-) -> Result<Vec<String>, String> {
+pub fn list_favorite_rels(state: State<'_, AppState>, root_id: i64) -> Result<Vec<String>, String> {
     state.db.list_favorite_rels(root_id).map_err(err_str)
 }
 
 #[tauri::command]
-pub fn list_favorites(
-    state: State<'_, AppState>,
-    root_id: i64,
-) -> Result<Vec<ImageItem>, String> {
+pub fn list_favorites(state: State<'_, AppState>, root_id: i64) -> Result<Vec<ImageItem>, String> {
     let root = state
         .root_path(root_id)
         .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;

@@ -25,7 +25,8 @@ import Sidebar from './components/Sidebar.vue'
 import TitleBar from './components/TitleBar.vue'
 import Toolbar from './components/Toolbar.vue'
 import { addFolderFlow, addingFolder } from './stores/actions'
-import { dropQueuedJob, enqueue, initJob, job } from './stores/job'
+import { removeRootAndCleanup } from './stores/coordinator'
+import { enqueue, initJob, job } from './stores/job'
 import {
   activeRoot,
   bootLibrary,
@@ -33,7 +34,6 @@ import {
   exitSpecialView,
   imageItems,
   library,
-  removeRoot,
   selectFolder,
 } from './stores/library'
 import { sidebarCollapsed } from './stores/preferences'
@@ -189,8 +189,7 @@ async function confirmRemove(deleteCache: boolean): Promise<void> {
   if (!root) return
   removing.value = true
   try {
-    await removeRoot(root.id, deleteCache && root.available)
-    dropQueuedJob(root.id)
+    await removeRootAndCleanup(root.id, deleteCache && root.available)
     toast.success(`已移除「${rootDisplayName(root)}」`)
     rootToRemove.value = null
   } catch (err) {

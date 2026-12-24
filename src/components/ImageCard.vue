@@ -3,10 +3,10 @@ import { computed, ref, watch } from 'vue'
 import { ImageOff, Star } from 'lucide-vue-next'
 
 import type { ImageItem } from '../api/types'
-import { isFavorite, toggleFavorite } from '../stores/favorites'
+import { toggleFavoriteAndSync } from '../stores/coordinator'
+import { isFavorite } from '../stores/favorites'
 import { copyImageFile, copyImagePath } from '../stores/imageActions'
 import { job } from '../stores/job'
-import { library, syncFavoritesItems } from '../stores/library'
 import { favoriteButtonMode } from '../stores/preferences'
 import { imageUrl } from '../utils/url'
 
@@ -112,9 +112,7 @@ function onContextMenu(event: MouseEvent): void {
 }
 
 async function onToggleFav(): Promise<void> {
-  const result = await toggleFavorite(props.rootId, props.item.rel)
-  if (result === null) return
-  if (library.view === 'favorites') syncFavoritesItems()
+  await toggleFavoriteAndSync(props.rootId, props.item.rel)
 }
 </script>
 

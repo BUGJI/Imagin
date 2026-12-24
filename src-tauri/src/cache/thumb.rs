@@ -126,8 +126,7 @@ pub fn validate_webp_file(path: &Path) -> Result<(u32, u32), String> {
             if filled < 30 || chunk_size < 10 {
                 return Err("WebP VP8X 文件头不完整".to_string());
             }
-            let width =
-                (u32::from(h[24]) | (u32::from(h[25]) << 8) | (u32::from(h[26]) << 16)) + 1;
+            let width = (u32::from(h[24]) | (u32::from(h[25]) << 8) | (u32::from(h[26]) << 16)) + 1;
             let height =
                 (u32::from(h[27]) | (u32::from(h[28]) << 8) | (u32::from(h[29]) << 16)) + 1;
             (width, height)
@@ -224,10 +223,7 @@ fn decode_limits() -> Limits {
     limits
 }
 
-fn estimate_file_decode_bytes(
-    dimensions: Option<(u32, u32)>,
-    file_size: u64,
-) -> u64 {
+fn estimate_file_decode_bytes(dimensions: Option<(u32, u32)>, file_size: u64) -> u64 {
     match dimensions {
         Some((width, height)) => estimate_decode_bytes(width, height, file_size),
         None => UNKNOWN_DECODE_BYTES.max(file_size).max(1),
@@ -499,7 +495,8 @@ mod tests {
         fs::write(&src, b"this is not an image").unwrap();
         let dst = dir.path().join("broken.webp");
 
-        let err = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
+        let err =
+            encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
         assert_eq!(err.kind, "decode");
         assert!(!dst.exists());
     }
@@ -510,7 +507,8 @@ mod tests {
         let src = dir.path().join("nope.png");
         let dst = dir.path().join("nope.webp");
 
-        let err = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
+        let err =
+            encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
         assert_eq!(err.kind, "read");
     }
 
@@ -552,9 +550,14 @@ mod tests {
     #[test]
     fn browser_decodable_formats_are_explicit() {
         for ext in ["png", "jpg", "jpeg", "gif", "bmp", "ico", "webp", "PNG"] {
-            assert!(is_browser_decodable(ext), "{ext} should be browser-decodable");
+            assert!(
+                is_browser_decodable(ext),
+                "{ext} should be browser-decodable"
+            );
         }
-        for ext in ["tif", "tiff", "tga", "pnm", "pbm", "pgm", "ppm", "pam", "qoi", "hdr", "dds"] {
+        for ext in [
+            "tif", "tiff", "tga", "pnm", "pbm", "pgm", "ppm", "pam", "qoi", "hdr", "dds",
+        ] {
             assert!(!is_browser_decodable(ext), "{ext} should not be skipped");
         }
     }
@@ -605,17 +608,21 @@ mod tests {
         assert_eq!(probe_source_dimensions(&src), Some((70_000, 100)));
         let dst = dir.path().join("huge.webp");
 
-        let err = encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle)
-            .unwrap_err();
+        let err =
+            encode_with_default_budget(&src, &dst, 512, 80, ThumbFilter::Triangle).unwrap_err();
         assert_eq!(err.kind, "limit", "unexpected error: {}", err.message);
-        assert!(err.message.contains("尺寸过大"), "unexpected error: {}", err.message);
+        assert!(
+            err.message.contains("尺寸过大"),
+            "unexpected error: {}",
+            err.message
+        );
         assert!(!dst.exists());
 
         let src2 = dir.path().join("many-pixels.png");
         write_png_header(&src2, 20_000, 20_000);
         let dst2 = dir.path().join("many-pixels.webp");
-        let err2 = encode_with_default_budget(&src2, &dst2, 512, 80, ThumbFilter::Triangle)
-            .unwrap_err();
+        let err2 =
+            encode_with_default_budget(&src2, &dst2, 512, 80, ThumbFilter::Triangle).unwrap_err();
         assert_eq!(err2.kind, "limit");
         assert!(!dst2.exists());
     }
@@ -638,8 +645,8 @@ mod tests {
         let budget = DecodeBudget::new(1024);
         let cancel = AtomicBool::new(false);
 
-        let ok = encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle, &budget, &cancel)
-            .unwrap();
+        let ok =
+            encode_thumbnail(&src, &dst, 512, 80, ThumbFilter::Triangle, &budget, &cancel).unwrap();
         assert_eq!((ok.thumb_width, ok.thumb_height), (300, 200));
         assert!(dst.is_file());
     }

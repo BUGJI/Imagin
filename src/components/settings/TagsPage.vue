@@ -3,15 +3,10 @@ import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { Images, Pencil, Plus, Tag as TagIcon, Trash2 } from 'lucide-vue-next'
 
-import {
-  activeRoot,
-  enterTag,
-  exitSpecialView,
-  library,
-  reloadCurrentView,
-} from '../../stores/library'
+import { deleteTagAndSync, renameTagAndSync } from '../../stores/coordinator'
+import { activeRoot, enterTag, exitSpecialView, library } from '../../stores/library'
 import { tagsEnabled } from '../../stores/preferences'
-import { createTag, deleteTag, renameTag, tagState } from '../../stores/tags'
+import { createTag, tagState } from '../../stores/tags'
 import { toast } from '../../stores/toast'
 import SettingCard from './SettingCard.vue'
 import SettingPageHeader from './SettingPageHeader.vue'
@@ -52,11 +47,8 @@ async function onRenameTag(tag: { id: number; name: string }): Promise<void> {
       cancelButtonText: '取消',
       inputValidator: (v: string) => (v && v.trim() ? true : '名称不能为空'),
     })
-    const updated = await renameTag(tag.id, value)
+    const updated = await renameTagAndSync(tag.id, value)
     if (!updated) return
-    if (library.view === 'tag' && library.activeTagId === tag.id) {
-      library.activeTagName = updated.name
-    }
     toast.success(`已重命名为「${updated.name}」`)
   } catch {
     // 用户取消
@@ -78,14 +70,9 @@ async function onDeleteTag(tag: { id: number; name: string }): Promise<void> {
   } catch {
     return
   }
-  const ok = await deleteTag(tag.id)
+  const ok = await deleteTagAndSync(tag.id)
   if (!ok) return
   toast.success(`已删除标签「${tag.name}」`)
-  if (library.view === 'tag' && library.activeTagId === tag.id) {
-    await exitSpecialView()
-  } else if (library.view === 'tag') {
-    await reloadCurrentView()
-  }
 }
 
 function viewTag(tag: { id: number; name: string }): void {

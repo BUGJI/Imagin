@@ -7,10 +7,10 @@ use anyhow::{bail, Context, Result};
 use rusqlite::{params, Connection, OptionalExtension, Row};
 
 use crate::models::{
-    CacheSettings, TagInfo, ThumbFilter, CACHE_DECODE_MEMORY_BUDGET_MB_KEY,
-    CACHE_THUMB_FILTER_KEY, CACHE_THUMB_QUALITY_KEY, CACHE_THUMB_SKIP_MAX_BYTES_KEY,
-    CACHE_THUMB_WIDTH_KEY, LEGACY_CACHE_SETTINGS_KEY, MAX_DECODE_MEMORY_BUDGET_MB,
-    MAX_THUMB_SKIP_MAX_BYTES, MIN_DECODE_MEMORY_BUDGET_MB, SCAN_EXCLUDE_HIDDEN_KEY,
+    CacheSettings, TagInfo, ThumbFilter, CACHE_DECODE_MEMORY_BUDGET_MB_KEY, CACHE_THUMB_FILTER_KEY,
+    CACHE_THUMB_QUALITY_KEY, CACHE_THUMB_SKIP_MAX_BYTES_KEY, CACHE_THUMB_WIDTH_KEY,
+    LEGACY_CACHE_SETTINGS_KEY, MAX_DECODE_MEMORY_BUDGET_MB, MAX_THUMB_SKIP_MAX_BYTES,
+    MIN_DECODE_MEMORY_BUDGET_MB, SCAN_EXCLUDE_HIDDEN_KEY,
 };
 
 pub fn now_ms() -> i64 {
@@ -90,8 +90,12 @@ impl AppDb {
         let mut conn = self.lock();
         let tx = conn.transaction()?;
         {
-            let mut stmt = tx.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)")?;
-            stmt.execute(params![CACHE_THUMB_WIDTH_KEY, legacy.thumb_width.to_string()])?;
+            let mut stmt =
+                tx.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES (?1, ?2)")?;
+            stmt.execute(params![
+                CACHE_THUMB_WIDTH_KEY,
+                legacy.thumb_width.to_string()
+            ])?;
             stmt.execute(params![
                 CACHE_THUMB_QUALITY_KEY,
                 legacy.thumb_quality.to_string()
@@ -434,9 +438,7 @@ impl AppDb {
         let decode_memory_budget_mb = self
             .get_setting(CACHE_DECODE_MEMORY_BUDGET_MB_KEY)?
             .and_then(|v| v.parse::<u32>().ok())
-            .filter(|v| {
-                (MIN_DECODE_MEMORY_BUDGET_MB..=MAX_DECODE_MEMORY_BUDGET_MB).contains(v)
-            })
+            .filter(|v| (MIN_DECODE_MEMORY_BUDGET_MB..=MAX_DECODE_MEMORY_BUDGET_MB).contains(v))
             .unwrap_or(defaults.decode_memory_budget_mb);
         let thumb_filter = self
             .get_setting(CACHE_THUMB_FILTER_KEY)?
@@ -470,7 +472,10 @@ impl AppDb {
                 "INSERT INTO settings (key, value) VALUES (?1, ?2)
                  ON CONFLICT(key) DO UPDATE SET value = excluded.value",
             )?;
-            stmt.execute(params![CACHE_THUMB_WIDTH_KEY, settings.thumb_width.to_string()])?;
+            stmt.execute(params![
+                CACHE_THUMB_WIDTH_KEY,
+                settings.thumb_width.to_string()
+            ])?;
             stmt.execute(params![
                 CACHE_THUMB_QUALITY_KEY,
                 settings.thumb_quality.to_string()
@@ -576,7 +581,10 @@ mod tests {
 
         // 覆盖图片的标签集合
         db.set_image_tag_names(root_id, "a/1.png", &[]).unwrap();
-        assert!(db.get_image_tag_names(root_id, "a/1.png").unwrap().is_empty());
+        assert!(db
+            .get_image_tag_names(root_id, "a/1.png")
+            .unwrap()
+            .is_empty());
         let after = db.list_tags(root_id).unwrap();
         assert_eq!(after.iter().find(|t| t.name == "旅行").unwrap().count, 1);
         assert_eq!(after.iter().find(|t| t.name == "夜景").unwrap().count, 0);
@@ -661,7 +669,10 @@ mod tests {
                 .map(String::as_str),
             Some("2048")
         );
-        assert_eq!(listed.get("thumbFilter").map(String::as_str), Some("lanczos3"));
+        assert_eq!(
+            listed.get("thumbFilter").map(String::as_str),
+            Some("lanczos3")
+        );
         assert_eq!(
             listed.get("thumbSkipMaxBytes").map(String::as_str),
             Some("524288")

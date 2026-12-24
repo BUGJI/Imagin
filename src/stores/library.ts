@@ -129,6 +129,13 @@ export function syncFavoritesItems(): void {
   setItems([...favorites.items])
 }
 
+/** 标签重命名后同步当前标签视图标题（仅匹配当前查看的标签）。 */
+export function syncActiveTagName(tagId: number, name: string): void {
+  if (library.view === 'tag' && library.activeTagId === tagId) {
+    library.activeTagName = name
+  }
+}
+
 async function loadFolders(rootId: number): Promise<void> {
   const seq = ++folderSeq
   try {

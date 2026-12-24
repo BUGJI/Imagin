@@ -194,7 +194,12 @@ where
                     path: err.path().map(Path::to_path_buf),
                     message,
                 });
-                report_progress(files.len() as u64, errors.len() as u64, false, &mut on_progress);
+                report_progress(
+                    files.len() as u64,
+                    errors.len() as u64,
+                    false,
+                    &mut on_progress,
+                );
                 continue;
             }
         };
@@ -222,7 +227,12 @@ where
                     path: Some(path.to_path_buf()),
                     message: format!("读取元数据失败: {err}"),
                 });
-                report_progress(files.len() as u64, errors.len() as u64, false, &mut on_progress);
+                report_progress(
+                    files.len() as u64,
+                    errors.len() as u64,
+                    false,
+                    &mut on_progress,
+                );
                 continue;
             }
         };
@@ -241,11 +251,21 @@ where
         });
 
         if files.len().is_multiple_of(100) {
-            report_progress(files.len() as u64, errors.len() as u64, false, &mut on_progress);
+            report_progress(
+                files.len() as u64,
+                errors.len() as u64,
+                false,
+                &mut on_progress,
+            );
         }
     }
 
-    report_progress(files.len() as u64, errors.len() as u64, cancelled, &mut on_progress);
+    report_progress(
+        files.len() as u64,
+        errors.len() as u64,
+        cancelled,
+        &mut on_progress,
+    );
     ScanReport {
         files,
         errors,

@@ -88,11 +88,7 @@ struct ResponsePermit {
 
 impl Drop for ResponsePermit {
     fn drop(&mut self) {
-        let mut state = self
-            .budget
-            .state
-            .lock()
-            .unwrap_or_else(|e| e.into_inner());
+        let mut state = self.budget.state.lock().unwrap_or_else(|e| e.into_inner());
         state.in_flight = state.in_flight.saturating_sub(1);
         state.reserved_bytes = state.reserved_bytes.saturating_sub(self.bytes);
         drop(state);
@@ -128,7 +124,10 @@ async fn serve(
 ) -> (Response<Vec<u8>>, Option<ResponsePermit>) {
     let method = request.method();
     if method != Method::GET && method != Method::HEAD {
-        return (text_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"), None);
+        return (
+            text_response(StatusCode::METHOD_NOT_ALLOWED, "method not allowed"),
+            None,
+        );
     }
 
     let raw_path = request.uri().path();
@@ -240,15 +239,18 @@ async fn serve(
 
     let outcome = match read_result {
         Ok(outcome) => outcome,
-        Err(_) => return (text_response(StatusCode::INTERNAL_SERVER_ERROR, "read failed"), None),
+        Err(_) => {
+            return (
+                text_response(StatusCode::INTERNAL_SERVER_ERROR, "read failed"),
+                None,
+            )
+        }
     };
 
     let read = match outcome {
         ReadOutcome::File(read) => read,
         ReadOutcome::NotFound => return (text_response(StatusCode::NOT_FOUND, "not found"), None),
-        ReadOutcome::Forbidden => {
-            return (text_response(StatusCode::FORBIDDEN, "forbidden"), None)
-        }
+        ReadOutcome::Forbidden => return (text_response(StatusCode::FORBIDDEN, "forbidden"), None),
         ReadOutcome::TooLarge => {
             return (
                 text_response(StatusCode::PAYLOAD_TOO_LARGE, "file too large"),
@@ -262,7 +264,10 @@ async fn serve(
             )
         }
         ReadOutcome::Failed => {
-            return (text_response(StatusCode::INTERNAL_SERVER_ERROR, "read failed"), None)
+            return (
+                text_response(StatusCode::INTERNAL_SERVER_ERROR, "read failed"),
+                None,
+            )
         }
     };
 
@@ -281,9 +286,9 @@ async fn serve(
             .status(StatusCode::NOT_MODIFIED)
             .header(header::ETAG, &etag)
             .header(header::CACHE_CONTROL, cache_control);
-        let response = builder.body(Vec::new()).unwrap_or_else(|_| {
-            text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error")
-        });
+        let response = builder
+            .body(Vec::new())
+            .unwrap_or_else(|_| text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error"));
         return (response, permit);
     }
 
@@ -301,9 +306,9 @@ async fn serve(
         .header(header::ETAG, &etag);
     if is_head {
         builder = builder.header(header::ACCEPT_RANGES, "none");
-        let response = builder.body(Vec::new()).unwrap_or_else(|_| {
-            text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error")
-        });
+        let response = builder
+            .body(Vec::new())
+            .unwrap_or_else(|_| text_response(StatusCode::INTERNAL_SERVER_ERROR, "response error"));
         return (response, permit);
     }
     let response = builder
@@ -482,7 +487,14 @@ mod tests {
             assert!(is_allowed_image_rel(rel), "{rel} should be allowed");
             assert!(mime_for(rel).is_some_and(|m| m.starts_with("image/")));
         }
-        for rel in ["notes.txt", "secret.json", "a.html", "run.exe", "noext", "a.svg"] {
+        for rel in [
+            "notes.txt",
+            "secret.json",
+            "a.html",
+            "run.exe",
+            "noext",
+            "a.svg",
+        ] {
             assert!(!is_allowed_image_rel(rel), "{rel} should be rejected");
         }
     }
@@ -501,8 +513,11 @@ mod tests {
 
     #[test]
     fn response_budget_limits_count_bytes_and_releases() {
-        let budget: &'static ResponseBudget =
-            Box::leak(Box::new(ResponseBudget::new(2, 100, Duration::from_millis(30))));
+        let budget: &'static ResponseBudget = Box::leak(Box::new(ResponseBudget::new(
+            2,
+            100,
+            Duration::from_millis(30),
+        )));
         let first = budget.acquire(60).unwrap();
         assert!(budget.acquire(60).is_none()); // 60 + 60 > 100，等待超时
         let second = budget.acquire(40).unwrap();

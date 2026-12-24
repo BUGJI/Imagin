@@ -3,8 +3,9 @@ import { computed, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { Trash2 } from 'lucide-vue-next'
 
-import { clearAllFavorites, favorites } from '../../stores/favorites'
-import { activeRoot, exitSpecialView, library, reloadCurrentView } from '../../stores/library'
+import { clearFavoritesAndSync } from '../../stores/coordinator'
+import { favorites } from '../../stores/favorites'
+import { activeRoot, exitSpecialView, library } from '../../stores/library'
 import { favoritesEnabled } from '../../stores/preferences'
 import { rootDisplayName } from '../../stores/rootPrefs'
 import { toast } from '../../stores/toast'
@@ -35,10 +36,9 @@ async function onClearFavorites(): Promise<void> {
   } catch {
     return
   }
-  const ok = await clearAllFavorites(rid)
+  const ok = await clearFavoritesAndSync(rid)
   if (!ok) return
   toast.success('已清空收藏')
-  if (library.view === 'favorites') await reloadCurrentView()
 }
 </script>
 

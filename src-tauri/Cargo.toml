@@ -55,5 +55,5 @@ opt-level = 2
 codegen-units = 1
 lto = true
 opt-level = "s"
-panic = "abort"
+# 所有 profile 统一使用 unwind，缓存任务线程通过 catch_unwind 将 panic 转为失败结果。
 strip = true

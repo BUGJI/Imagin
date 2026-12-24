@@ -151,9 +151,7 @@ fn migrate_files_schema(conn: &Connection) -> rusqlite::Result<()> {
         )?;
     }
     if !columns.iter().any(|name| name == "mtime_ns") {
-        conn.execute_batch(
-            "ALTER TABLE files ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;",
-        )?;
+        conn.execute_batch("ALTER TABLE files ADD COLUMN mtime_ns INTEGER NOT NULL DEFAULT 0;")?;
         // 旧记录只保存毫秒时间戳，迁移为纳秒；后续扫描能识别亚毫秒变化。
         conn.execute("UPDATE files SET mtime_ns = mtime * 1000000", [])?;
     }
@@ -239,11 +237,9 @@ pub fn image_is_indexed(root: &Path, rel: &str) -> bool {
     let Some(conn) = open_readonly(root) else {
         return false;
     };
-    conn.query_row(
-        "SELECT 1 FROM files WHERE rel = ?1",
-        params![rel],
-        |_| Ok(()),
-    )
+    conn.query_row("SELECT 1 FROM files WHERE rel = ?1", params![rel], |_| {
+        Ok(())
+    })
     .optional()
     .ok()
     .flatten()
@@ -341,7 +337,13 @@ pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageI
             } else {
                 continue;
             };
-            matched.push((score, name_lower, item.rel.to_lowercase(), item.root_id, item));
+            matched.push((
+                score,
+                name_lower,
+                item.rel.to_lowercase(),
+                item.root_id,
+                item,
+            ));
         }
     }
 
@@ -437,11 +439,13 @@ mod tests {
         // 旧库在尚未迁移前通过只读连接查询也不能报错，并按旧规则显示可用缩略图
         let legacy_items = list_images(root, 1, "").unwrap();
         assert_eq!(legacy_items.len(), 2);
-        assert!(legacy_items
-            .iter()
-            .find(|i| i.rel == "legacy.png")
-            .unwrap()
-            .has_thumb);
+        assert!(
+            legacy_items
+                .iter()
+                .find(|i| i.rel == "legacy.png")
+                .unwrap()
+                .has_thumb
+        );
         assert_eq!(root_stats(root), (2, 1));
 
         let conn = open_job_conn(root).unwrap();
@@ -525,14 +529,23 @@ mod tests {
                 .unwrap();
             }
         }
-        let roots = vec![(1, dir_a.path().to_path_buf()), (2, dir_b.path().to_path_buf())];
+        let roots = vec![
+            (1, dir_a.path().to_path_buf()),
+            (2, dir_b.path().to_path_buf()),
+        ];
 
         let res = search_images(&roots, "cat").unwrap();
         let names: Vec<&str> = res.iter().map(|i| i.name.as_str()).collect();
         // 前缀（80）排在子串（60）之前；同权重按文件名小写升序
         assert_eq!(
             names,
-            vec!["cat-2.png", "cat.png", "CAT.webp", "catalog.jpg", "my-cat.jpg"]
+            vec![
+                "cat-2.png",
+                "cat.png",
+                "CAT.webp",
+                "catalog.jpg",
+                "my-cat.jpg"
+            ]
         );
         assert_eq!(res[2].root_id, 2);
         assert_eq!(res[4].root_id, 1);

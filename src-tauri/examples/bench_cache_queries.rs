@@ -89,15 +89,8 @@ fn main() {
                 let mtime_ms = 1_700_000_000_000 + i as i64;
                 let mtime_ns = mtime_ms * 1_000_000 + (i as i64 % 1000);
                 let updated_at = 1_700_000_000_000 + (i as i64 % 1000);
-                stmt.execute(params![
-                    rel,
-                    name,
-                    size,
-                    mtime_ms,
-                    mtime_ns,
-                    updated_at
-                ])
-                .unwrap();
+                stmt.execute(params![rel, name, size, mtime_ms, mtime_ns, updated_at])
+                    .unwrap();
             }
         }
         tx.commit().unwrap();
@@ -111,7 +104,10 @@ fn main() {
     );
     println!("- 数据规模：{file_count} 条索引，{dir_count} 个一级目录，10 个子目录/一级目录");
     println!("- 采样：预热 1 次后重复 {runs} 次");
-    println!("- 文件大小：{:.1} KB", fs::metadata(db::cache_db_path(&root)).unwrap().len() as f64 / 1024.0);
+    println!(
+        "- 文件大小：{:.1} KB",
+        fs::metadata(db::cache_db_path(&root)).unwrap().len() as f64 / 1024.0
+    );
 
     let full_columns = "rel, name, ext, size, mtime, width, height,
         (thumb_state = 'ok' AND thumb_cache_state IN ('valid', 'unknown')),

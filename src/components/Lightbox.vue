@@ -17,9 +17,12 @@ import {
 } from 'lucide-vue-next'
 
 import type { ImageItem, TagInfo } from '../api/types'
-import { isFavorite, toggleFavorite } from '../stores/favorites'
+import {
+  saveImageTagsAndSync,
+  toggleFavoriteAndSync,
+} from '../stores/coordinator'
+import { isFavorite } from '../stores/favorites'
 import { copyImageFile, copyImagePath, revealImage } from '../stores/imageActions'
-import { library, reloadCurrentView, syncFavoritesItems } from '../stores/library'
 import {
   favoritesEnabled,
   lightboxZoomMax,
@@ -31,7 +34,6 @@ import {
 import {
   fetchImageTagNames,
   fetchRootTags,
-  saveImageTagNames,
   tagState,
 } from '../stores/tags'
 import { formatBytes, formatDate } from '../utils/format'
@@ -154,9 +156,7 @@ async function toggleFav(): Promise<void> {
   const item = current.value
   if (!item || !favoritesEnabled.value) return
   const rid = item.rootId ?? props.rootId
-  const result = await toggleFavorite(rid, item.rel)
-  if (result === null) return
-  if (rid === library.activeRootId && library.view === 'favorites') syncFavoritesItems()
+  await toggleFavoriteAndSync(rid, item.rel)
 }
 
 async function onTagNamesChange(): Promise<void> {
@@ -168,7 +168,7 @@ async function onTagNamesChange(): Promise<void> {
   const names = [...tagNames.value]
   tagSavingCounts.set(key, (tagSavingCounts.get(key) ?? 0) + 1)
   try {
-    const ok = await saveImageTagNames(rid, item.rel, names)
+    const ok = await saveImageTagsAndSync(rid, item.rel, names)
     if (!ok) {
       const refreshed = await fetchImageTagNames(rid, item.rel)
       if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = refreshed
@@ -180,7 +180,6 @@ async function onTagNamesChange(): Promise<void> {
       const tags = await fetchRootTags(rid)
       if (seq === tagNamesSeq && isCurrentItem(key)) otherRootTags.value = tags
     }
-    if (rid === library.activeRootId && library.view === 'tag') void reloadCurrentView()
   } finally {
     const remaining = (tagSavingCounts.get(key) ?? 1) - 1
     if (remaining > 0) tagSavingCounts.set(key, remaining)

@@ -9,13 +9,13 @@ import {
 } from 'lucide-vue-next'
 
 import type { ImageItem } from '../api/types'
-import { isFavorite, toggleFavorite } from '../stores/favorites'
+import { toggleFavoriteAndSync } from '../stores/coordinator'
+import { isFavorite } from '../stores/favorites'
 import {
   copyImageFile,
   copyImagePath,
   revealImage,
 } from '../stores/imageActions'
-import { library, syncFavoritesItems } from '../stores/library'
 import { favoritesEnabled } from '../stores/preferences'
 
 const props = defineProps<{ x: number; y: number; rootId: number; item: ImageItem; index: number }>()
@@ -51,8 +51,7 @@ function onOpen(): void {
 }
 
 async function onToggleFav(): Promise<void> {
-  const result = await toggleFavorite(props.rootId, props.item.rel)
-  if (result !== null && library.view === 'favorites') syncFavoritesItems()
+  await toggleFavoriteAndSync(props.rootId, props.item.rel)
   close()
 }
 
