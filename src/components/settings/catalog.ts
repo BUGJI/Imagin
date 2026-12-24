@@ -359,6 +359,26 @@ export const SETTINGS_SEARCH_INDEX: readonly SettingsSearchEntry[] = [
     desc: '不超过缩略图宽度且文件小于该值时直接显示原图（0 = 不跳过）',
     keywords: ['小图', '跳过', '压缩', '阈值', '上限', '大小', '原图', '缩略图'],
   },
+
+  // ---------- 关于 / 更新 ----------
+  {
+    key: 'autoCheckUpdates',
+    section: 'about',
+    label: '自动检查更新',
+    desc: '启动时自动检测 GitHub Release 是否有新版本（每天最多检查一次）',
+    keywords: [
+      '更新',
+      '升级',
+      '版本',
+      '新版本',
+      '自动更新',
+      '自动检测',
+      '检查更新',
+      'Release',
+      'GitHub',
+      '关于',
+    ],
+  },
 ]
 
 export interface SettingSearchResult {

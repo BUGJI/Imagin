@@ -6,8 +6,11 @@ use tauri::{AppHandle, State};
 use crate::cache::db as cache_db;
 use crate::cache::db::rel_to_os_path;
 use crate::db::now_ms;
-use crate::models::{AppInfo, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo};
+use crate::models::{
+    AppInfo, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo, UpdateCheckResult,
+};
 use crate::state::AppState;
+use crate::update;
 
 fn err_str(err: impl std::fmt::Display) -> String {
     err.to_string()
@@ -147,6 +150,53 @@ fn explorer_reveal_command(path: &Path) -> std::process::Command {
     command.raw_arg(explorer_reveal_arg(path));
     command.creation_flags(0x0800_0000);
     command
+}
+
+#[tauri::command]
+pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
+    update::check_for_update(env!("CARGO_PKG_VERSION")).await
+}
+
+/// 在系统默认浏览器中打开 Imagin 仓库的 Release 页面
+#[tauri::command]
+pub fn open_release_url(url: String) -> Result<(), String> {
+    if !update::is_release_url(&url) {
+        return Err("不支持打开该链接".into());
+    }
+    open_external_url(&url)
+}
+
+#[cfg(target_os = "windows")]
+fn open_external_url(url: &str) -> Result<(), String> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    // 不使用 cmd /C start，避免 shell 解析 URL 中的特殊字符
+    Command::new("rundll32.exe")
+        .args(["url.dll,FileProtocolHandler", url])
+        .creation_flags(0x0800_0000)
+        .spawn()
+        .map_err(|e| format!("无法打开浏览器: {e}"))?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn open_external_url(url: &str) -> Result<(), String> {
+    use std::process::Command;
+    Command::new("open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| format!("无法打开浏览器: {e}"))?;
+    Ok(())
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn open_external_url(url: &str) -> Result<(), String> {
+    use std::process::Command;
+    Command::new("xdg-open")
+        .arg(url)
+        .spawn()
+        .map_err(|e| format!("无法打开浏览器: {e}"))?;
+    Ok(())
 }
 
 fn open_directory(path: &Path) -> Result<(), String> {

@@ -11,6 +11,7 @@ import App from './App.vue'
 import { applyAnimationPreference, applyBlurPreference } from './stores/preferences'
 import { initSettings } from './stores/settings'
 import { applyTheme } from './stores/theme'
+import { initUpdateChecker } from './stores/updater'
 import { applyTitlebarPreference, initCloseBehavior } from './stores/window'
 import './styles/main.css'
 
@@ -27,6 +28,8 @@ async function bootstrap(): Promise<void> {
   await applyTitlebarPreference()
   await initCloseBehavior()
   createApp(App).use(ElementPlus, { locale: zhCn }).mount('#app')
+  // 自动更新检测在界面挂载后异步进行，不阻塞启动
+  initUpdateChecker()
 }
 
 void bootstrap()

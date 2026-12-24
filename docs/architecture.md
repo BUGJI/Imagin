@@ -59,6 +59,14 @@
 - Linux X11 下需由桌面剪贴板管理器接管数据，否则应用释放剪贴板实例后内容可能无法粘贴
 - 主要在 Windows（WebView2）验证；Linux WebKitGTK 的虚拟滚动与解码性能尚未实测
 
+## 更新检测
+
+- 后端命令 `check_for_update` 请求 GitHub API `repos/BUGJI/Imagin/releases/latest`（仅返回已发布、非草稿、非预发布 Release），按 `vX.X.X` 解析 tag 并与 `Cargo.toml` 当前版本做数值比较
+- 远端暂无 Release（API 404）视为正常状态，返回 `latestVersion: null` 与仓库 Releases 页链接，不作为错误提示
+- 请求带 `User-Agent`、5 秒连接超时与 10 秒总超时；网络失败或非 2xx 响应返回可读错误
+- 前端 `stores/updater.ts` 在界面挂载后异步触发自动检查（受 `autoCheckUpdates` 设置与 24 小时节流控制，仅成功检查写入节流时间）；手动检查不受限制
+- `open_release_url` 仅允许打开 `https://github.com/BUGJI/Imagin/releases` 下的链接，并通过系统默认浏览器打开
+
 ## 异常与 panic 策略
 
 - 所有构建配置（dev / release）统一使用 unwind 异常策略：缓存任务线程 panic 会被 `catch_unwind` 捕获并转换为失败结果，栈展开自动回滚数据库事务并释放解码预算

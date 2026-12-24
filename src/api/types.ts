@@ -99,3 +99,16 @@ export interface JobDone {
 export interface LibraryChanged {
   rootId: number
 }
+
+export interface UpdateCheckResult {
+  currentVersion: string
+  /** 远端最新版本（tag 去掉前缀 v）；远端暂无 Release 时为 null */
+  latestVersion: string | null
+  /** 远端 Release 的原始 tag（如 v0.2.0） */
+  latestTag: string | null
+  updateAvailable: boolean
+  releaseName: string | null
+  /** Release 页面链接；暂无 Release 时指向仓库 Releases 列表页 */
+  releaseUrl: string
+  publishedAt: string | null
+}

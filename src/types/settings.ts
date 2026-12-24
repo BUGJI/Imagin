@@ -132,6 +132,10 @@ export const SETTINGS = {
   thumbSkipMaxBytes: { type: 'number', default: 0, min: 0, max: 16777216 },
   // 目录扫描：跳过以 . 开头的文件夹与带系统隐藏属性的文件夹（.imagin_cache 始终排除）
   scanExcludeHidden: { type: 'bool', default: true },
+
+  // ---------- 更新 ----------
+  // 启动时自动检测 GitHub Release 是否有新版本
+  autoCheckUpdates: { type: 'bool', default: true },
 } as const satisfies Record<string, SettingSpec>
 
 export type SettingKey = keyof typeof SETTINGS

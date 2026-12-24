@@ -149,6 +149,21 @@ test('支持页面名、多词组合与空查询', () => {
   assert.ok(appearance.includes('interface'))
 })
 
+test('自动检查更新设置位于关于页并可被更新相关关键词搜索到', () => {
+  assert.equal(SETTINGS.autoCheckUpdates.type, 'bool')
+  assert.equal(SETTINGS.autoCheckUpdates.default, true)
+
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'autoCheckUpdates')
+  assert.equal(entry?.section, 'about')
+  assert.equal(entry?.label, '自动检查更新')
+
+  const update = searchSettings('自动更新').map((result) => result.entry.key)
+  assert.ok(update.includes('autoCheckUpdates'))
+  const release = searchSettings('Release')
+  assert.equal(release[0]?.entry.key, 'autoCheckUpdates')
+  assert.equal(release[0]?.pageLabel, '关于')
+})
+
 test('关闭行为设置包含三档选项并可被托盘等关键词搜索到', () => {
   assert.deepEqual(SETTINGS.closeBehavior.values, ['ask', 'close', 'minimizeToTray'])
   assert.equal(SETTINGS.closeBehavior.default, 'ask')

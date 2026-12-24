@@ -5,6 +5,7 @@ pub mod models;
 mod protocol;
 mod state;
 mod tray;
+mod update;
 
 use tauri::{Manager, WindowEvent};
 
@@ -60,6 +61,8 @@ pub fn run() {
             commands::start_cache_job,
             commands::cancel_cache_job,
             commands::get_job_status,
+            commands::check_for_update,
+            commands::open_release_url,
             tray::resolve_close_request,
         ])
         .run(tauri::generate_context!())

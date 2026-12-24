@@ -3991,6 +3991,26 @@ code {
   color: var(--text-2);
 }
 
+.update-actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex-shrink: 0;
+}
+
+.update-actions .el-button + .el-button {
+  margin-left: 0;
+}
+
+.update-status-available {
+  color: var(--accent);
+  font-weight: 500;
+}
+
+.update-status-error {
+  color: var(--danger);
+}
+
 /* 窄窗口：导航转为顶部横向标签，设置行改为上下堆叠 */
 @media (max-width: 720px) {
   .settings-layout {

@@ -15,6 +15,7 @@
 | `stores/rootPrefs.ts` | 根目录别名/置顶/排序/最近访问等偏好 | 计算派生根目录展示数据；可只读引用 `library`/`job`，不写入它们 |
 | `stores/rootActions.ts` / `stores/actions.ts` | 无独立业务状态（仅 UI 过渡状态如 `addingFolder`） | 根目录与文件夹添加的显式流程编排 |
 | `stores/coordinator.ts` | 无状态 | 跨 store 流程协调层：收藏/标签/移除根目录后的联动刷新 |
+| `stores/updater.ts` | `updateState`（更新检查状态与远端 Release 信息） | 启动自动检查（受 `autoCheckUpdates` 与 24 小时节流控制）、手动检查、打开 Release 页面；只读偏好设置，不写入其他业务 store |
 
 ## 跨 Store 协调规则
 

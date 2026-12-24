@@ -195,3 +195,20 @@ pub struct JobDone {
 pub struct LibraryChanged {
     pub root_id: i64,
 }
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateCheckResult {
+    /// 当前应用版本（来自 Cargo.toml）
+    pub current_version: String,
+    /// 远端最新版本（tag 去掉前缀 v）；远端暂无 Release 时为 None
+    pub latest_version: Option<String>,
+    /// 远端 Release 的原始 tag（如 v0.2.0）
+    pub latest_tag: Option<String>,
+    /// 远端版本是否高于当前版本
+    pub update_available: bool,
+    pub release_name: Option<String>,
+    /// Release 页面链接；暂无 Release 时指向仓库 Releases 列表页
+    pub release_url: String,
+    pub published_at: Option<String>,
+}

@@ -13,6 +13,7 @@ import type {
   RootInfo,
   RunningJob,
   TagInfo,
+  UpdateCheckResult,
 } from './types'
 
 export function getAppInfo(): Promise<AppInfo> {
@@ -128,6 +129,18 @@ export function setSetting(key: string, value: string): Promise<void> {
 
 export function setSettings(settings: Record<string, string>): Promise<void> {
   return invoke<void>('set_settings', { settings })
+}
+
+// ---------- 更新 ----------
+
+/** 检测 GitHub 最新 Release 是否比当前版本更新 */
+export function checkForUpdate(): Promise<UpdateCheckResult> {
+  return invoke<UpdateCheckResult>('check_for_update')
+}
+
+/** 在系统默认浏览器中打开发布页（仅允许 Imagin 仓库的 Release 链接） */
+export function openReleaseUrl(url: string): Promise<void> {
+  return invoke<void>('open_release_url', { url })
 }
 
 export type CloseRequestAction = 'minimizeToTray' | 'close'
