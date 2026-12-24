@@ -1,0 +1,28 @@
+import { createApp } from 'vue'
+import ElementPlus from 'element-plus'
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+
+import '@fontsource-variable/plus-jakarta-sans'
+import '@fontsource-variable/noto-sans-sc'
+import 'element-plus/dist/index.css'
+import 'element-plus/theme-chalk/dark/css-vars.css'
+
+import App from './App.vue'
+import { applyAnimationPreference } from './stores/preferences'
+import { initSettings } from './stores/settings'
+import { applyTheme } from './stores/theme'
+import './styles/main.css'
+
+async function bootstrap(): Promise<void> {
+  // 先从后端载入设置（首次启动会迁移旧版 localStorage），再应用主题与挂载界面
+  try {
+    await initSettings()
+  } catch (err) {
+    console.error('初始化设置失败，沿用本地默认值', err)
+  }
+  applyTheme()
+  applyAnimationPreference()
+  createApp(App).use(ElementPlus, { locale: zhCn }).mount('#app')
+}
+
+void bootstrap()

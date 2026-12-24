@@ -1,0 +1,349 @@
+import { computed, reactive, ref, shallowRef } from 'vue'
+
+import * as api from '../api/backend'
+import type { FolderInfo, ImageItem, RootInfo } from '../api/types'
+import { setProtocolBase } from '../utils/url'
+import { favorites, loadFavoriteRelsForRoots, loadFavorites } from './favorites'
+import { loadTags, tagState } from './tags'
+import { toast } from './toast'
+
+const LAST_ROOT_KEY = 'imagin.lastRoot'
+
+export type LibraryView = 'folder' | 'favorites' | 'tag'
+
+interface LibraryState {
+  booted: boolean
+  roots: RootInfo[]
+  activeRootId: number | null
+  total: number
+  /** 已生效的搜索词（回车后才写入）；为空表示普通目录/收藏/标签浏览 */
+  query: string
+  folder: string
+  folders: FolderInfo[]
+  /** 当前浏览视图：整个/子目录、我的收藏、某个标签 */
+  view: LibraryView
+  activeTagId: number | null
+  activeTagName: string
+  loadingImages: boolean
+}
+
+export const library = reactive<LibraryState>({
+  booted: false,
+  roots: [],
+  activeRootId: null,
+  total: 0,
+  query: '',
+  folder: '',
+  folders: [],
+  view: 'folder',
+  activeTagId: null,
+  activeTagName: '',
+  loadingImages: false,
+})
+
+/**
+ * 当前视图的完整图片列表（一次性加载，不分页）。
+ * 使用 shallowRef 避免上万条记录被深度代理，整体替换而非 push。
+ */
+export const imageItems = shallowRef<ImageItem[]>([])
+/** 搜索框即时输入内容（与已生效的 library.query 分离，回车才应用） */
+export const searchText = ref('')
+export const appVersion = ref('')
+
+export const activeRoot = computed<RootInfo | null>(
+  () => library.roots.find((r) => r.id === library.activeRootId) ?? null,
+)
+
+let loadSeq = 0
+let folderSeq = 0
+
+function setItems(list: ImageItem[]): void {
+  imageItems.value = list
+  library.total = list.length
+}
+
+/** 拉取当前视图的全部图片（目录 / 收藏 / 标签 / 跨根目录搜索），一次性加载不设分页。 */
+async function loadImages(silent = false): Promise<void> {
+  const rootId = library.activeRootId
+  const seq = ++loadSeq
+  if (rootId === null) {
+    setItems([])
+    library.loadingImages = false
+    return
+  }
+
+  if (!silent) library.loadingImages = true
+  try {
+    const view = library.view
+    if (view === 'favorites') {
+      await loadFavorites(rootId)
+      if (seq !== loadSeq) return
+      setItems([...favorites.items])
+      return
+    }
+    if (view === 'tag' && library.activeTagId !== null) {
+      const items = await api.listTagImages(rootId, library.activeTagId)
+      if (seq !== loadSeq) return
+      setItems(items)
+      return
+    }
+    if (library.query !== '') {
+      // 跨根目录按文件名搜索（支持 * / ? 通配符），忽略当前目录
+      const items = await api.searchImages(library.query)
+      if (seq !== loadSeq) return
+      setItems(items)
+      return
+    }
+    const items = await api.getImages(rootId, library.folder)
+    if (seq !== loadSeq) return
+    setItems(items)
+  } catch (err) {
+    if (seq !== loadSeq) return
+    if (silent) {
+      console.error('刷新图库失败', err)
+      return
+    }
+    setItems([])
+    toast.error(err)
+  } finally {
+    if (seq === loadSeq && !silent) library.loadingImages = false
+  }
+}
+
+/** 重新加载当前视图（收藏状态变化、标签增删后调用）。 */
+export async function reloadCurrentView(): Promise<void> {
+  await loadImages()
+}
+
+/**
+ * 后台任务（扫描 / 生成缩略图）结束后静默刷新当前视图：
+ * 一次性重新取全量列表，不显示加载遮罩、不重置滚动位置（列表顺序不变，同一卡片仍在原处）。
+ */
+async function refreshAfterLibraryChange(): Promise<void> {
+  await loadImages(true)
+}
+
+/** 收藏视图下把收藏 store 的最新列表同步到网格。 */
+export function syncFavoritesItems(): void {
+  if (library.view !== 'favorites') return
+  setItems([...favorites.items])
+}
+
+async function loadFolders(rootId: number): Promise<void> {
+  const seq = ++folderSeq
+  try {
+    const folders = await api.listFolders(rootId)
+    if (seq !== folderSeq || library.activeRootId !== rootId) return
+    library.folders = folders
+  } catch {
+    if (seq === folderSeq && library.activeRootId === rootId) library.folders = []
+  }
+}
+
+export async function refreshFolders(): Promise<void> {
+  const rootId = library.activeRootId
+  if (rootId !== null) await loadFolders(rootId)
+}
+
+function resetSearchImmediately(): void {
+  library.query = ''
+  searchText.value = ''
+}
+
+async function setActive(id: number | null): Promise<void> {
+  library.activeRootId = id
+  if (id !== null) localStorage.setItem(LAST_ROOT_KEY, String(id))
+  library.query = ''
+  searchText.value = ''
+  library.folder = ''
+  library.folders = []
+  library.view = 'folder'
+  library.activeTagId = null
+  library.activeTagName = ''
+  setItems([])
+  if (id !== null) {
+    void loadFolders(id)
+    void loadTags(id)
+    void loadFavorites(id)
+  } else {
+    folderSeq++
+    void loadTags(null)
+    void loadFavorites(null)
+  }
+  await loadImages()
+}
+
+export async function bootLibrary(): Promise<void> {
+  const info = await api.getAppInfo()
+  setProtocolBase(info.protocolBase)
+  appVersion.value = info.version
+
+  const roots = await api.listRoots()
+  library.roots = roots
+  void loadFavoriteRelsForRoots(roots.map((r) => r.id))
+
+  const saved = Number(localStorage.getItem(LAST_ROOT_KEY))
+  const initial = roots.find((r) => r.id === saved) ?? roots[0] ?? null
+  if (initial) {
+    await setActive(initial.id)
+  }
+  library.booted = true
+}
+
+export async function refreshRoots(): Promise<void> {
+  const roots = await api.listRoots()
+  library.roots = roots
+  void loadFavoriteRelsForRoots(roots.map((r) => r.id))
+  if (library.activeRootId !== null && !roots.some((r) => r.id === library.activeRootId)) {
+    // 当前文件夹已被移除
+    await setActive(roots[0]?.id ?? null)
+  }
+}
+
+export async function selectRoot(id: number): Promise<void> {
+  if (library.activeRootId === id) return
+  await setActive(id)
+}
+
+/** 选择子目录（'' 表示整个根目录）；会退出收藏 / 标签 / 搜索视图。 */
+export async function selectFolder(folder: string): Promise<void> {
+  if (library.view === 'folder' && library.folder === folder && !library.query) return
+  resetSearchImmediately()
+  library.view = 'folder'
+  library.activeTagId = null
+  library.activeTagName = ''
+  library.folder = folder
+  await loadImages()
+}
+
+export async function enterFavorites(): Promise<void> {
+  if (library.activeRootId === null) return
+  resetSearchImmediately()
+  library.view = 'favorites'
+  library.activeTagId = null
+  library.activeTagName = ''
+  library.folder = ''
+  setItems([])
+  await loadImages()
+}
+
+export async function enterTag(tagId: number, tagName: string): Promise<void> {
+  if (library.activeRootId === null) return
+  resetSearchImmediately()
+  library.view = 'tag'
+  library.activeTagId = tagId
+  library.activeTagName = tagName
+  library.folder = ''
+  setItems([])
+  await loadImages()
+}
+
+/** 退出收藏 / 标签视图，回到整个根目录的目录视图。 */
+export async function exitSpecialView(): Promise<void> {
+  if (library.view === 'folder') return
+  library.view = 'folder'
+  library.activeTagId = null
+  library.activeTagName = ''
+  setItems([])
+  await loadImages()
+}
+
+export async function addFolder(path: string): Promise<RootInfo> {
+  const root = await api.addRoot(path)
+  await refreshRoots()
+  await selectRoot(root.id)
+  return root
+}
+
+export async function removeRoot(rootId: number, deleteCache: boolean): Promise<void> {
+  let failure: unknown = null
+  try {
+    await api.removeRoot(rootId, deleteCache)
+  } catch (err) {
+    failure = err
+  }
+  await refreshRoots()
+  if (failure !== null) throw failure
+}
+
+/**
+ * 应用搜索：输入框即时回显，按回车才生效（对齐 image_browser）。
+ * 搜索为跨根目录文件名匹配，支持 `*` / `?` 通配符；若当前在收藏/标签视图则切回目录视图。
+ */
+export function applySearch(): void {
+  const next = searchText.value.trim()
+  if (next === library.query) return
+  library.query = next
+  if (next !== '' && library.view !== 'folder') {
+    library.view = 'folder'
+    library.activeTagId = null
+    library.activeTagName = ''
+  }
+  void loadImages()
+}
+
+/** 清空搜索并退出搜索视图。 */
+export function clearSearch(): void {
+  searchText.value = ''
+  if (library.query !== '') {
+    library.query = ''
+    void loadImages()
+  }
+}
+
+// 短时间内的多次库变更通知合并为一次刷新，避免重复拉取全量图片列表与目录树。
+const pendingChangeRoots = new Set<number>()
+let changeTimer: number | null = null
+let changeChain: Promise<void> = Promise.resolve()
+
+function scheduleLibraryFlush(): Promise<void> {
+  if (changeTimer !== null) {
+    window.clearTimeout(changeTimer)
+    changeTimer = null
+  }
+  if (pendingChangeRoots.size === 0) return changeChain
+  const roots = [...pendingChangeRoots]
+  pendingChangeRoots.clear()
+  changeChain = changeChain
+    .then(() => flushLibraryChanged(roots))
+    .catch((err) => {
+      console.error('刷新图库失败', err)
+    })
+  return changeChain
+}
+
+/** 后端缓存索引发生变化（任务结束等）时刷新侧栏与当前列表。 */
+export function onLibraryChanged(rootId: number): void {
+  pendingChangeRoots.add(rootId)
+  if (changeTimer !== null) return
+  changeTimer = window.setTimeout(() => {
+    changeTimer = null
+    void scheduleLibraryFlush()
+  }, 120)
+}
+
+/** 立即执行尚未触发的库刷新，并等待所有已排队刷新完成（任务收尾关闭遮罩前调用）。 */
+export function flushLibraryChanges(): Promise<void> {
+  return scheduleLibraryFlush()
+}
+
+async function flushLibraryChanged(rootIds: number[]): Promise<void> {
+  const before = library.activeRootId
+  await refreshRoots()
+  const activeId = library.activeRootId
+  if (activeId !== null && rootIds.includes(activeId)) {
+    await Promise.all([loadFolders(activeId), loadTags(activeId)])
+    if (library.view === 'tag' && library.activeTagId !== null) {
+      const tag = tagState.tags.find((t) => t.id === library.activeTagId)
+      if (tag) library.activeTagName = tag.name
+      else {
+        library.view = 'folder'
+        library.activeTagId = null
+        library.activeTagName = ''
+      }
+    }
+    await refreshAfterLibraryChange()
+  } else if (library.activeRootId !== before) {
+    // refreshRoots 已自动切换到新的当前文件夹并加载了列表
+  }
+}

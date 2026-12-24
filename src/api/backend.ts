@@ -1,0 +1,165 @@
+import { invoke } from '@tauri-apps/api/core'
+import { listen, type UnlistenFn } from '@tauri-apps/api/event'
+import { open } from '@tauri-apps/plugin-dialog'
+
+import type {
+  AppInfo,
+  CacheJobMode,
+  CacheSettings,
+  FolderInfo,
+  ImageItem,
+  JobDone,
+  JobProgress,
+  LibraryChanged,
+  RootInfo,
+  RunningJob,
+  TagInfo,
+} from './types'
+
+export function getAppInfo(): Promise<AppInfo> {
+  return invoke<AppInfo>('get_app_info')
+}
+
+export function listRoots(): Promise<RootInfo[]> {
+  return invoke<RootInfo[]>('list_roots')
+}
+
+export function addRoot(path: string): Promise<RootInfo> {
+  return invoke<RootInfo>('add_root', { path })
+}
+
+export function removeRoot(rootId: number, deleteCache: boolean): Promise<void> {
+  return invoke<void>('remove_root', { rootId, deleteCache })
+}
+
+/** 一次返回目录（含子目录）全部图片，不分页。 */
+export function getImages(rootId: number, folder: string): Promise<ImageItem[]> {
+  return invoke<ImageItem[]>('get_images', { rootId, folder })
+}
+
+/** 跨根目录按文件名搜索（支持 * / ? 通配符）。 */
+export function searchImages(query: string): Promise<ImageItem[]> {
+  return invoke<ImageItem[]>('search_images', { query })
+}
+
+export function listFolders(rootId: number): Promise<FolderInfo[]> {
+  return invoke<FolderInfo[]>('list_folders', { rootId })
+}
+
+export function revealImage(rootId: number, rel: string): Promise<void> {
+  return invoke<void>('reveal_image', { rootId, rel })
+}
+
+export function copyImageFile(rootId: number, rel: string): Promise<void> {
+  return invoke<void>('copy_image_file', { rootId, rel })
+}
+
+// ---------- 收藏 ----------
+
+export function listFavoriteRels(rootId: number): Promise<string[]> {
+  return invoke<string[]>('list_favorite_rels', { rootId })
+}
+
+export function listFavorites(rootId: number): Promise<ImageItem[]> {
+  return invoke<ImageItem[]>('list_favorites', { rootId })
+}
+
+export function setFavorite(rootId: number, rel: string, favorite: boolean): Promise<void> {
+  return invoke<void>('set_favorite', { rootId, rel, favorite })
+}
+
+export function clearFavorites(rootId: number): Promise<number> {
+  return invoke<number>('clear_favorites', { rootId })
+}
+
+// ---------- 标签 ----------
+
+export function listTags(rootId: number): Promise<TagInfo[]> {
+  return invoke<TagInfo[]>('list_tags', { rootId })
+}
+
+export function createTag(rootId: number, name: string): Promise<TagInfo> {
+  return invoke<TagInfo>('create_tag', { rootId, name })
+}
+
+export function renameTag(tagId: number, name: string): Promise<TagInfo> {
+  return invoke<TagInfo>('rename_tag', { tagId, name })
+}
+
+export function deleteTag(tagId: number): Promise<void> {
+  return invoke<void>('delete_tag', { tagId })
+}
+
+export function getImageTagNames(rootId: number, rel: string): Promise<string[]> {
+  return invoke<string[]>('get_image_tag_names', { rootId, rel })
+}
+
+export function setImageTagNames(
+  rootId: number,
+  rel: string,
+  names: string[],
+): Promise<TagInfo[]> {
+  return invoke<TagInfo[]>('set_image_tag_names', { rootId, rel, names })
+}
+
+export function listTagImages(rootId: number, tagId: number): Promise<ImageItem[]> {
+  return invoke<ImageItem[]>('list_tag_images', { rootId, tagId })
+}
+
+// ---------- 设置 ----------
+
+/** 一次性读取 settings 表中的全部键值（值均为字符串） */
+export function getSettings(): Promise<Record<string, string>> {
+  return invoke<Record<string, string>>('get_settings')
+}
+
+export function setSetting(key: string, value: string): Promise<void> {
+  return invoke<void>('set_setting', { key, value })
+}
+
+export function setSettings(settings: Record<string, string>): Promise<void> {
+  return invoke<void>('set_settings', { settings })
+}
+
+export function getCacheSettings(): Promise<CacheSettings> {
+  return invoke<CacheSettings>('get_cache_settings')
+}
+
+export function setCacheSettings(settings: CacheSettings): Promise<void> {
+  return invoke<void>('set_cache_settings', { settings })
+}
+
+export function startCacheJob(rootId: number, mode: CacheJobMode): Promise<void> {
+  return invoke<void>('start_cache_job', { rootId, mode })
+}
+
+export function cancelCacheJob(): Promise<boolean> {
+  return invoke<boolean>('cancel_cache_job')
+}
+
+export function getJobStatus(): Promise<RunningJob | null> {
+  return invoke<RunningJob | null>('get_job_status')
+}
+
+export async function pickFolder(): Promise<string | null> {
+  const picked = await open({
+    directory: true,
+    multiple: false,
+    title: '选择图片文件夹',
+  })
+  return typeof picked === 'string' && picked.length > 0 ? picked : null
+}
+
+type Unlisten = UnlistenFn
+
+export async function onJobProgress(cb: (payload: JobProgress) => void): Promise<Unlisten> {
+  return listen<JobProgress>('job-progress', (event) => cb(event.payload))
+}
+
+export async function onJobDone(cb: (payload: JobDone) => void): Promise<Unlisten> {
+  return listen<JobDone>('job-done', (event) => cb(event.payload))
+}
+
+export async function onLibraryChanged(cb: (payload: LibraryChanged) => void): Promise<Unlisten> {
+  return listen<LibraryChanged>('library-changed', (event) => cb(event.payload))
+}

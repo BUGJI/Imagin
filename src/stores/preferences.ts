@@ -1,0 +1,99 @@
+import { watch } from 'vue'
+
+import {
+  COLUMN_BASE_WIDTH,
+  DEFAULT_ZOOM,
+  DEFAULT_ZOOM_MAX,
+  ZOOM_MAX_MAX,
+  ZOOM_MAX_MIN,
+  ZOOM_MIN,
+  type SettingValue,
+} from '../types/settings'
+import { flushSetting, useSetting } from './settings'
+
+export {
+  COLUMN_BASE_WIDTH,
+  DEFAULT_ZOOM,
+  DEFAULT_ZOOM_MAX,
+  ZOOM_MAX_MAX,
+  ZOOM_MAX_MIN,
+  ZOOM_MIN,
+}
+
+export type ViewMode = SettingValue<'viewMode'>
+/** 卡片上的可选显示项：不显示 / 悬停显示 / 一直显示 */
+export type DisplayMode = SettingValue<'cardFavMode'>
+/** 灯箱滚轮行为：缩放图片 / 切换上一张下一张 */
+export type WheelAction = SettingValue<'lightboxWheelAction'>
+
+/**
+ * 界面偏好设置：统一通过 useSetting 持久化到后端 settings 表
+ * （键名沿用旧版 localStorage 的后缀：viewMode / cardNameMode / lightboxWheelAction 等）。
+ */
+export const viewMode = useSetting('viewMode')
+export const rememberZoom = useSetting('rememberZoom')
+export const zoomMax = useSetting('zoomMax')
+/** 卡片缩放：值越大卡片越小，一行容纳更多（列宽目标 = 200 / zoom）；仅开启“记忆缩放”时写回 */
+export const itemZoom = useSetting('itemZoom', { shouldPersist: () => rememberZoom.value })
+export const cardNameMode = useSetting('cardNameMode')
+export const cardExtMode = useSetting('cardExtMode')
+export const favoriteButtonMode = useSetting('cardFavMode')
+export const animationsEnabled = useSetting('animationsEnabled')
+export const sidebarCollapsed = useSetting('sidebarCollapsed')
+export const favoritesEnabled = useSetting('favoritesEnabled')
+export const tagsEnabled = useSetting('tagsEnabled')
+export const wheelAction = useSetting('lightboxWheelAction')
+
+// ---------- 开发者选项中的可调策略 ----------
+export const devOptions = useSetting('devOptions')
+export const lightboxZoomMin = useSetting('lightboxZoomMin')
+export const lightboxZoomMax = useSetting('lightboxZoomMax')
+export const lightboxZoomStep = useSetting('lightboxZoomStep')
+export const imageBufferLazy = useSetting('imageBufferLazy')
+export const imagePreload = useSetting('imagePreload')
+export const imageTallCap = useSetting('imageTallCap')
+export const thumbFilter = useSetting('thumbFilter')
+export const thumbSkipMaxBytes = useSetting('thumbSkipMaxBytes')
+export const scanExcludeHidden = useSetting('scanExcludeHidden')
+
+function roundZoom(value: number): number {
+  return Math.round(value * 10) / 10
+}
+
+// zoomMax 收敛在 [1, 8]，调小时同步收敛当前卡片缩放
+watch(zoomMax, (value) => {
+  const clamped = Math.min(
+    ZOOM_MAX_MAX,
+    Math.max(ZOOM_MAX_MIN, Number.isFinite(value) ? value : DEFAULT_ZOOM_MAX),
+  )
+  if (clamped !== value) {
+    zoomMax.value = clamped
+    return
+  }
+  if (itemZoom.value > clamped) itemZoom.value = clamped
+})
+
+// 卡片缩放限制在 [0.5, zoomMax]，保留一位小数
+watch(itemZoom, (value) => {
+  const clamped = roundZoom(Math.min(zoomMax.value, Math.max(ZOOM_MIN, value)))
+  if (clamped !== value) itemZoom.value = clamped
+})
+
+// 开启“记忆缩放”时立即把当前缩放值写回（关闭时不再跟随保存）
+watch(rememberZoom, (value) => {
+  if (value) void flushSetting('itemZoom')
+})
+
+// 灯箱缩放上下限保持 min <= max：修改一侧越界时自动收敛另一侧
+watch(lightboxZoomMin, (min) => {
+  if (lightboxZoomMax.value < min) lightboxZoomMax.value = min
+})
+watch(lightboxZoomMax, (max) => {
+  if (lightboxZoomMin.value > max) lightboxZoomMin.value = max
+})
+
+export function applyAnimationPreference(): void {
+  document.documentElement.classList.toggle('no-anim', !animationsEnabled.value)
+}
+
+watch(animationsEnabled, () => applyAnimationPreference())

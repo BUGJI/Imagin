@@ -1,0 +1,196 @@
+use serde::{Deserialize, Serialize};
+
+/// 旧版把缓存设置整体存成一个 JSON 字符串；启动时会迁移为下面三个独立键。
+pub const LEGACY_CACHE_SETTINGS_KEY: &str = "cache_settings";
+pub const CACHE_THUMB_WIDTH_KEY: &str = "thumbWidth";
+pub const CACHE_THUMB_QUALITY_KEY: &str = "thumbQuality";
+pub const CACHE_WORKERS_KEY: &str = "workers";
+pub const CACHE_THUMB_FILTER_KEY: &str = "thumbFilter";
+pub const CACHE_THUMB_SKIP_MAX_BYTES_KEY: &str = "thumbSkipMaxBytes";
+pub const SCAN_EXCLUDE_HIDDEN_KEY: &str = "scanExcludeHidden";
+
+/// 缩略图缩小使用的重采样算法（质量/速度权衡）
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum ThumbFilter {
+    #[default]
+    Triangle,
+    CatmullRom,
+    Lanczos3,
+}
+
+impl ThumbFilter {
+    pub fn from_db(value: &str) -> Option<Self> {
+        match value {
+            "triangle" => Some(Self::Triangle),
+            "catmullrom" => Some(Self::CatmullRom),
+            "lanczos3" => Some(Self::Lanczos3),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Triangle => "triangle",
+            Self::CatmullRom => "catmullrom",
+            Self::Lanczos3 => "lanczos3",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppInfo {
+    pub version: String,
+    pub protocol_base: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RootInfo {
+    pub id: i64,
+    pub path: String,
+    pub name: String,
+    pub image_count: u64,
+    pub thumb_count: u64,
+    pub added_at: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImageItem {
+    pub root_id: i64,
+    pub rel: String,
+    pub name: String,
+    pub ext: String,
+    pub size: u64,
+    pub mtime: i64,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+    pub has_thumb: bool,
+    /// 缩略图版本（缩略图生成/重建时间），用于在重建后刷新前端图片缓存
+    pub thumb_version: i64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct FolderInfo {
+    /// 相对根目录的文件夹路径，'/' 分隔（不含首尾斜杠）
+    pub rel: String,
+    /// 最后一级文件夹名
+    pub name: String,
+    /// 该文件夹（含子文件夹）下的图片总数
+    pub count: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TagInfo {
+    pub id: i64,
+    pub name: String,
+    pub count: u64,
+    pub created_at: i64,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct CacheSettings {
+    /// 缩略图最大宽度（px）；原图更宽时才等比缩小
+    pub thumb_width: u32,
+    /// WebP 编码质量 1-100
+    pub thumb_quality: u8,
+    /// 并发 worker 数；0 = 自动（CPU 核数）
+    pub workers: u32,
+    /// 缩略图重采样算法
+    pub thumb_filter: ThumbFilter,
+    /// 小图跳过上限（字节）：原图宽度 <= thumb_width 且文件大小 <= 该值时跳过压缩（0 = 不跳过）
+    pub thumb_skip_max_bytes: u64,
+    /// 扫描时排除以 `.` 开头或带隐藏属性的文件夹（默认 true）
+    pub scan_exclude_hidden: bool,
+}
+
+pub const MAX_THUMB_SKIP_MAX_BYTES: u64 = 16 * 1024 * 1024;
+
+impl Default for CacheSettings {
+    fn default() -> Self {
+        Self {
+            thumb_width: 512,
+            thumb_quality: 80,
+            workers: 0,
+            thumb_filter: ThumbFilter::Triangle,
+            thumb_skip_max_bytes: 0,
+            scan_exclude_hidden: true,
+        }
+    }
+}
+
+impl CacheSettings {
+    pub fn validate(&self) -> Result<(), String> {
+        if !(64..=4096).contains(&self.thumb_width) {
+            return Err("缩略图宽度需在 64 - 4096 px 之间".into());
+        }
+        if !(1..=100).contains(&self.thumb_quality) {
+            return Err("WebP 质量需在 1 - 100 之间".into());
+        }
+        if self.workers > 64 {
+            return Err("并发数需在 0 - 64 之间（0 表示自动）".into());
+        }
+        if self.thumb_skip_max_bytes > MAX_THUMB_SKIP_MAX_BYTES {
+            return Err("小图跳过上限需在 0 - 16777216 字节之间".into());
+        }
+        Ok(())
+    }
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RunningJob {
+    pub root_id: i64,
+    /// 维护模式：update / rebuild / scan-cache / clean
+    pub mode: String,
+    pub phase: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobProgress {
+    pub root_id: i64,
+    pub phase: String,
+    pub mode: String,
+    pub total: u64,
+    pub processed: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub skipped: u64,
+    pub added: u64,
+    pub updated: u64,
+    pub removed: u64,
+    /// 清理掉的孤儿缩略图数量
+    pub cleaned_thumbs: u64,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct JobDone {
+    pub root_id: i64,
+    pub mode: String,
+    pub cancelled: bool,
+    pub error: Option<String>,
+    pub total: u64,
+    pub processed: u64,
+    pub succeeded: u64,
+    pub failed: u64,
+    pub skipped: u64,
+    pub added: u64,
+    pub updated: u64,
+    pub removed: u64,
+    pub cleaned_thumbs: u64,
+    pub elapsed_ms: u64,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LibraryChanged {
+    pub root_id: i64,
+}
