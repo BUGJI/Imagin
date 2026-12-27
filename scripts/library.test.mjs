@@ -260,3 +260,19 @@ test('跨根快速切换图片，旧标签请求迟到不会覆盖当前标签',
   await old
   assert.deepEqual(editor.tagNames.value, ['B'])
 })
+
+test('更新正在启动时接受的重建请求不会被启动回执丢弃', async () => {
+  const { enqueue, job } = await import('../src/stores/job.ts')
+  const start = Promise.withResolvers()
+  setup({ start_cache_job: () => start.promise })
+  assert.equal(enqueue(1, 'update'), true)
+  assert.equal(enqueue(1, 'rebuild'), true)
+  assert.equal(enqueue(2, 'update'), true)
+  start.resolve()
+  await new Promise(setImmediate)
+  assert.equal(job.running.mode, 'update')
+  assert.deepEqual(job.queue, [
+    { rootId: 1, mode: 'rebuild' },
+    { rootId: 2, mode: 'update' },
+  ])
+})
