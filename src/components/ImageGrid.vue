@@ -7,7 +7,7 @@ import { imageItems, library } from '../stores/library'
 import {
   cardExtMode,
   cardNameMode,
-  favoriteButtonMode,
+  effectiveFavoriteButtonMode,
   imageBufferLazy,
   imagePreload,
   imageTallCap,
@@ -222,14 +222,14 @@ onBeforeUnmount(() => {
   resizeObserver = null
 })
 
-defineExpose({ scrollToIndex })
+defineExpose({ focusCard })
 </script>
 
 <template>
   <div ref="viewport" class="grid-viewport" @scroll.passive="onScroll">
     <div
       class="grid-canvas"
-      :class="[`name-${cardNameMode}`, `ext-${cardExtMode}`, `fav-${favoriteButtonMode}`]"
+      :class="[`name-${cardNameMode}`, `ext-${cardExtMode}`, `fav-${effectiveFavoriteButtonMode}`]"
       :style="{ height: `${layout.totalHeight}px` }"
     >
       <ImageCard

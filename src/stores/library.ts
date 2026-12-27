@@ -66,13 +66,15 @@ function setItems(list: ImageItem[]): void {
 async function loadImages(silent = false): Promise<void> {
   const rootId = library.activeRootId
   const seq = ++loadSeq
-  if (rootId === null) {
+  if (rootId === null || (!library.query && activeRoot.value?.available === false)) {
     setItems([])
     library.loadingImages = false
     return
   }
 
-  if (!silent) library.loadingImages = true
+  // 如果替代了尚未完成的前台请求，接管它的加载提示和失败处理。
+  const background = silent && !library.loadingImages
+  if (!background) library.loadingImages = true
   try {
     const view = library.view
     if (view === 'favorites') {
@@ -99,14 +101,14 @@ async function loadImages(silent = false): Promise<void> {
     setItems(items)
   } catch (err) {
     if (seq !== loadSeq) return
-    if (silent) {
+    if (background) {
       console.error('刷新图库失败', err)
       return
     }
     setItems([])
     toast.error(err)
   } finally {
-    if (seq === loadSeq && !silent) library.loadingImages = false
+    if (seq === loadSeq) library.loadingImages = false
   }
 }
 
@@ -138,6 +140,10 @@ export function syncActiveTagName(tagId: number, name: string): void {
 
 async function loadFolders(rootId: number): Promise<void> {
   const seq = ++folderSeq
+  if (activeRoot.value?.available === false) {
+    library.folders = []
+    return
+  }
   try {
     const folders = await api.listFolders(rootId)
     if (seq !== folderSeq || library.activeRootId !== rootId) return
@@ -171,7 +177,7 @@ async function setActive(id: number | null): Promise<void> {
   if (id !== null) {
     void loadFolders(id)
     void loadTags(id)
-    void loadFavorites(id)
+    void loadFavorites(activeRoot.value?.available === false ? null : id)
   } else {
     folderSeq++
     void loadTags(null)
@@ -199,11 +205,27 @@ export async function bootLibrary(): Promise<void> {
 
 export async function refreshRoots(): Promise<void> {
   const roots = await api.listRoots()
+  const previous = activeRoot.value
+  const previousRoots = library.roots
   library.roots = roots
   void loadFavoriteRelsForRoots(roots.map((r) => r.id))
-  if (library.activeRootId !== null && !roots.some((r) => r.id === library.activeRootId)) {
+  const current = activeRoot.value
+  if (library.activeRootId !== null && !current) {
     // 当前文件夹已被移除
     await setActive(roots[0]?.id ?? null)
+  } else if (current && previous && previous.available !== current.available) {
+    // 保留目录、收藏、标签或搜索视图，只替换依赖磁盘的内容。
+    if (!current.available || library.view !== 'favorites') {
+      void loadFavorites(current.available ? current.id : null)
+    }
+    await Promise.all([loadFolders(current.id), loadImages()])
+  } else if (library.query) {
+    // 其他根目录的增减、断开或重连也会改变搜索结果。
+    const online = new Set(previousRoots.filter((r) => r.available).map((r) => r.id))
+    const available = roots.filter((r) => r.available)
+    if (available.length !== online.size || available.some((r) => !online.has(r.id))) {
+      await refreshAfterLibraryChange()
+    }
   }
 }
 
@@ -335,11 +357,11 @@ export function flushLibraryChanges(): Promise<void> {
 }
 
 async function flushLibraryChanged(rootIds: number[]): Promise<void> {
-  const before = library.activeRootId
   await refreshRoots()
   const activeId = library.activeRootId
   if (activeId !== null && rootIds.includes(activeId)) {
     await Promise.all([loadFolders(activeId), loadTags(activeId)])
+    if (library.activeRootId !== activeId) return
     if (library.view === 'tag' && library.activeTagId !== null) {
       const tag = tagState.tags.find((t) => t.id === library.activeTagId)
       if (tag) library.activeTagName = tag.name
@@ -350,7 +372,8 @@ async function flushLibraryChanged(rootIds: number[]): Promise<void> {
       }
     }
     await refreshAfterLibraryChange()
-  } else if (library.activeRootId !== before) {
-    // refreshRoots 已自动切换到新的当前文件夹并加载了列表
+  } else if (library.query) {
+    // 搜索覆盖所有根目录，其他根的索引变化也会改变结果。
+    await refreshAfterLibraryChange()
   }
 }

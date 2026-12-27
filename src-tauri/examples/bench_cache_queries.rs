@@ -112,13 +112,13 @@ fn main() {
     let full_columns = "rel, name, ext, size, mtime, width, height,
         (thumb_state = 'ok' AND thumb_cache_state IN ('valid', 'unknown')),
         CASE WHEN thumb_state = 'ok' AND thumb_cache_state IN ('valid', 'unknown')
-             THEN updated_at ELSE 0 END";
+             THEN updated_at ELSE 0 END, mtime_ns";
     explain_plan(
         &root,
         "目录列表（按文件夹过滤）",
         &format!(
             "SELECT {full_columns} FROM files
-             WHERE (?1 = '' OR substr(rel, 1, length(?1) + 1) = ?1 || '/')
+             WHERE rel >= ?1 || '/' AND rel < ?1 || '0'
              ORDER BY rel COLLATE NOCASE ASC, rel ASC"
         ),
         &[&"dir-001/sub-1"],

@@ -13,6 +13,22 @@ export const favorites = reactive({
 })
 
 let loadSeq = 0
+const pendingRels = new Map<number, Promise<void>>()
+
+/** 启动预取、切换目录和首次点星共享在途请求。显式刷新时仍从数据库读取。 */
+async function loadFavoriteRels(rootId: number): Promise<void> {
+  const pending = pendingRels.get(rootId)
+  if (pending) return pending
+  const request = api.listFavoriteRels(rootId).then((rels) => {
+    if (pendingRels.get(rootId) === request) favorites.byRoot[rootId] = new Set(rels)
+  })
+  pendingRels.set(rootId, request)
+  try {
+    await request
+  } finally {
+    if (pendingRels.get(rootId) === request) pendingRels.delete(rootId)
+  }
+}
 
 export function isFavorite(rootId: number | null | undefined, rel: string): boolean {
   if (rootId === null || rootId === undefined) return false
@@ -32,16 +48,14 @@ export async function loadFavorites(rootId: number | null): Promise<void> {
   }
   favorites.loading = true
   try {
-    const [rels, items] = await Promise.all([
-      api.listFavoriteRels(rootId),
+    const [, items] = await Promise.all([
+      loadFavoriteRels(rootId),
       api.listFavorites(rootId),
     ])
     if (seq !== loadSeq) return
-    favorites.byRoot[rootId] = new Set(rels)
     favorites.items = items
   } catch (err) {
     if (seq === loadSeq) {
-      favorites.byRoot[rootId] = new Set()
       favorites.items = []
       toast.error(err)
     }
@@ -57,8 +71,7 @@ export async function loadFavoriteRelsForRoots(rootIds: number[]): Promise<void>
   await Promise.all(
     missing.map(async (id) => {
       try {
-        const rels = await api.listFavoriteRels(id)
-        favorites.byRoot[id] = new Set(rels)
+        await loadFavoriteRels(id)
       } catch {
         // 单个根失败不影响其他根
       }
@@ -73,12 +86,14 @@ export async function loadFavoriteRelsForRoots(rootIds: number[]): Promise<void>
 export async function toggleFavorite(rootId: number, rel: string): Promise<boolean | null> {
   if (!(rootId in favorites.byRoot)) {
     try {
-      const rels = await api.listFavoriteRels(rootId)
-      favorites.byRoot[rootId] = new Set(rels)
-    } catch {
-      favorites.byRoot[rootId] = new Set()
+      await loadFavoriteRels(rootId)
+    } catch (err) {
+      toast.error(err)
+      return null
     }
   }
+  // 丢弃写入前已发出的星标查询，避免旧结果覆盖乐观更新。
+  pendingRels.delete(rootId)
   const set = favorites.byRoot[rootId]!
   const next = !set.has(rel)
   if (next) set.add(rel)
@@ -92,10 +107,15 @@ export async function toggleFavorite(rootId: number, rel: string): Promise<boole
     return null
   }
   if (favorites.rootId === rootId) {
+    // 与切换目录、再次点星和清空收藏共享序号，防止迟到的列表覆盖新状态。
+    const seq = ++loadSeq
     try {
-      favorites.items = await api.listFavorites(rootId)
+      const items = await api.listFavorites(rootId)
+      if (seq === loadSeq) favorites.items = items
     } catch {
       // 列表刷新失败不影响收藏状态本身
+    } finally {
+      if (seq === loadSeq) favorites.loading = false
     }
   }
   return next
@@ -104,8 +124,11 @@ export async function toggleFavorite(rootId: number, rel: string): Promise<boole
 export async function clearAllFavorites(rootId: number): Promise<boolean> {
   try {
     await api.clearFavorites(rootId)
+    pendingRels.delete(rootId)
     favorites.byRoot[rootId] = new Set()
     if (favorites.rootId === rootId) {
+      loadSeq++
+      favorites.loading = false
       favorites.items = []
     }
     return true

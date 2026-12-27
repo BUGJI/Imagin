@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
-use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
 
 use crate::models::{FolderInfo, ImageItem};
 
@@ -212,15 +212,19 @@ pub fn list_images(root: &Path, root_id: i64, folder: &str) -> Result<Vec<ImageI
     };
     let folder = folder.trim_matches('/');
 
+    // rel 主键使用 BINARY 排序。'/' 的下一个字节是 '0'，因此 [目录/, 目录0)
+    // 精确覆盖该目录及其子目录，不把 %、_ 等路径字符解释为通配符。
+    let (filter, arg) = if folder.is_empty() {
+        ("", None)
+    } else {
+        ("WHERE rel >= ?1 || '/' AND rel < ?1 || '0'", Some(folder))
+    };
     let columns = image_columns(&conn);
     let mut stmt = conn.prepare(&format!(
-        "SELECT {columns}
-         FROM files
-         WHERE (?1 = '' OR substr(rel, 1, length(?1) + 1) = ?1 || '/')
-         ORDER BY rel COLLATE NOCASE ASC, rel ASC"
+        "SELECT {columns} FROM files {filter} ORDER BY rel COLLATE NOCASE ASC, rel ASC"
     ))?;
     let items = stmt
-        .query_map(params![folder], |r| map_image(r, root_id))?
+        .query_map(params_from_iter(arg), |r| map_image(r, root_id))?
         .collect::<rusqlite::Result<Vec<_>>>()?;
     Ok(items)
 }
@@ -455,6 +459,42 @@ mod tests {
         assert_eq!(map.get("a/sub"), Some(&1));
         assert_eq!(map.get("b"), Some(&1));
         assert!(!map.contains_key(""));
+    }
+
+    #[test]
+    fn folder_prefix_is_literal_case_sensitive_and_keeps_display_order() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let conn = open_job_conn(root).unwrap();
+        for rel in [
+            "图_A%/z.jpg",
+            "图_A%/a.jpg",
+            "图_A%/A.jpg",
+            "图_A%/子目录/1.jpg",
+            "图_A%0/other.jpg",
+            "图_A%-/other.jpg",
+            "图_a%/other.jpg",
+            "图xABC/other.jpg",
+        ] {
+            conn.execute(
+                "INSERT INTO files (rel, name, ext, size, mtime) VALUES (?1, ?1, 'jpg', 1, 1)",
+                params![rel],
+            )
+            .unwrap();
+        }
+        let items = list_images(root, 7, "/图_A%/").unwrap();
+        let paths: Vec<_> = items.iter().map(|i| i.rel.as_str()).collect();
+        assert_eq!(
+            paths,
+            [
+                "图_A%/A.jpg",
+                "图_A%/a.jpg",
+                "图_A%/z.jpg",
+                "图_A%/子目录/1.jpg",
+            ]
+        );
+        assert_eq!(list_images(root, 7, "/").unwrap().len(), 8);
+        assert!(list_images(root, 7, "图").unwrap().is_empty());
     }
 
     #[test]

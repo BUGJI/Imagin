@@ -117,7 +117,8 @@ async function handleDone(d: JobDone): Promise<void> {
 
 async function pump(): Promise<void> {
   if (job.running || startInFlight || job.queue.length === 0) return
-  const next = job.queue[0]!
+  // 发起请求时就出队，避免启动期间同一根目录的新任务被当成旧任务一起移除。
+  const next = job.queue.shift()!
   startInFlight = true
   const phase = initialPhase(next.mode)
   // 先进入运行态：极短任务可能在 startCacheJob 返回前就发出 job-done。
@@ -128,18 +129,17 @@ async function pump(): Promise<void> {
   let retry = false
   try {
     await api.startCacheJob(next.rootId, next.mode)
-    job.queue.shift()
   } catch (err) {
     // 后端可能已有任务在运行（状态不同步时）：同步后等待其完成事件再继续出队。
     const status = await api.getJobStatus().catch(() => null)
     if (status) {
+      if (!job.queue.some((q) => q.rootId === next.rootId)) job.queue.unshift(next)
       job.running = status
       job.progress = zeroProgress(status.rootId, status.mode, status.phase)
       return
     }
     job.running = null
     job.progress = null
-    job.queue.shift()
     retry = true
     toast.error(err)
   } finally {

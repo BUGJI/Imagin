@@ -95,7 +95,7 @@ const { isFailed, markFailed, preloadNeighbors, cancelPreload } = useLightboxPre
   () => props.rootId,
 )
 
-const { tagNames, tagSaving, tagOptions, refreshCurrentMeta, onTagNamesChange } =
+const { tagNames, tagReadState, tagSaving, tagOptions, refreshCurrentMeta, onTagNamesChange } =
   useLightboxTags(
     () => current.value,
     () => props.rootId,
@@ -385,29 +385,20 @@ watch(loading, (isLoading) => {
   }, LOADING_INDICATOR_DELAY_MS)
 }, { immediate: true })
 
-watch(
-  () =>
-    [
-      props.index,
-      current.value?.rel,
-      current.value?.rootId,
-      current.value?.mtime,
-      current.value?.mtimeRemNs,
-      current.value?.size,
-    ] as const,
-  () => {
-    copied.value = ''
-    window.clearTimeout(copiedTimer)
-    resetView()
-    const item = current.value
-    if (item && isFailed(item)) {
-      loading.value = false
-      failed.value = true
-    }
-    preloadNeighbors()
-    void refreshCurrentMeta()
-  },
-)
+// 刷新标签视图会替换整个列表。同一原图 URL 不会再次触发 load，不能重置加载或缩放。
+watch(origSrc, () => {
+  copied.value = ''
+  window.clearTimeout(copiedTimer)
+  resetView()
+  const item = current.value
+  if (item && isFailed(item)) {
+    loading.value = false
+    failed.value = true
+  }
+  void refreshCurrentMeta()
+})
+
+watch([() => props.items, () => props.index], preloadNeighbors)
 
 // 信息面板展开 / 收起会改变舞台宽度，重新校正放大后的平移边界
 watch(infoOpen, () => {
@@ -466,6 +457,7 @@ onBeforeUnmount(() => {
           :favorites-enabled="favoritesEnabled"
           :tags-enabled="tagsEnabled"
           :tag-options="tagOptions"
+          :tag-read-state="tagReadState"
           :tag-saving="tagSaving"
           :copied="copied"
           :copy-mode="lightboxCopyAction"
@@ -474,6 +466,7 @@ onBeforeUnmount(() => {
           :copying="copying"
           @toggle-favorite="toggleFav"
           @save-tags="onTagNamesChange"
+          @retry-tags="refreshCurrentMeta"
           @copy-current="copyCurrent"
           @copy-path="copyPath"
           @reveal="reveal"
@@ -600,6 +593,7 @@ onBeforeUnmount(() => {
           :favorite="fav"
           :favorites-enabled="favoritesEnabled"
           :tags-enabled="tagsEnabled"
+          :tag-read-state="tagReadState"
           :tag-names="tagNames"
         />
       </div>

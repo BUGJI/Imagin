@@ -1,4 +1,4 @@
-import { watch } from 'vue'
+import { computed, watch } from 'vue'
 
 import {
   COLUMN_BASE_WIDTH,
@@ -49,6 +49,10 @@ export const closeBehavior = useSetting('closeBehavior')
 export const rememberWindowState = useSetting('rememberWindowState')
 export const sidebarCollapsed = useSetting('sidebarCollapsed')
 export const favoritesEnabled = useSetting('favoritesEnabled')
+/** 停用收藏时隐藏卡片星标和快捷键，保留用户设定的显示方式。 */
+export const effectiveFavoriteButtonMode = computed(() =>
+  favoritesEnabled.value ? favoriteButtonMode.value : 'none',
+)
 export const tagsEnabled = useSetting('tagsEnabled')
 export const wheelAction = useSetting('lightboxWheelAction')
 /** 灯箱 Ctrl+C 复制行为：复制原文件 / 复制图片内容（位图） */

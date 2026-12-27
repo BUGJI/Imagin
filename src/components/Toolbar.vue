@@ -94,9 +94,18 @@ function onRootManage(): void {
   rootManagerOpen.value = true
 }
 
+function onSearchInput(value: string): void {
+  if (!value) clearSearch()
+}
+
 function onSearchKeydown(event: Event | KeyboardEvent): void {
-  if (!(event instanceof KeyboardEvent) || event.key !== 'Escape') return
-  if (searchText.value) {
+  if (!(event instanceof KeyboardEvent) || event.isComposing || event.keyCode === 229) return
+  if (event.key === 'Enter') {
+    applySearch()
+    return
+  }
+  if (event.key !== 'Escape') return
+  if (searchText.value || library.query) {
     clearSearch()
   } else {
     searchRef.value?.blur()
@@ -204,7 +213,7 @@ defineExpose({ focusSearch })
           aria-label="搜索文件名"
           title="支持 * 和 ? 通配符"
           clearable
-          @keyup.enter="applySearch"
+          @input="onSearchInput"
           @clear="clearSearch"
           @keydown="onSearchKeydown"
         >

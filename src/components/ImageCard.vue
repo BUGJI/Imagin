@@ -7,7 +7,7 @@ import { toggleFavoriteAndSync } from '../stores/coordinator'
 import { isFavorite } from '../stores/favorites'
 import { copyImageFile, copyImagePath } from '../stores/imageActions'
 import { job } from '../stores/job'
-import { favoriteButtonMode } from '../stores/preferences'
+import { effectiveFavoriteButtonMode } from '../stores/preferences'
 import { origImageVersion } from '../utils/imageKey'
 import { imageUrl } from '../utils/url'
 
@@ -74,6 +74,7 @@ function onError(): void {
 }
 
 const fav = computed(() => isFavorite(props.rootId, props.item.rel))
+const showFavorite = computed(() => effectiveFavoriteButtonMode.value !== 'none')
 
 function onCardClick(event: MouseEvent): void {
   const target = event.target as HTMLElement | null
@@ -97,7 +98,7 @@ function onCardKeydown(event: KeyboardEvent): void {
       break
     case 's':
     case 'S':
-      if (favoriteButtonMode.value === 'none') return
+      if (!showFavorite.value) return
       event.preventDefault()
       void onToggleFav()
       break
@@ -134,13 +135,13 @@ async function onToggleFav(): Promise<void> {
     :tabindex="tabbable ? 0 : -1"
     :data-index="index"
     :aria-label="item.name"
-    :aria-keyshortcuts="favoriteButtonMode !== 'none' ? 'S' : undefined"
+    :aria-keyshortcuts="showFavorite ? 'S' : undefined"
     @click="onCardClick"
     @keydown="onCardKeydown"
     @contextmenu.prevent="onContextMenu"
   >
     <button
-      v-if="favoriteButtonMode !== 'none'"
+      v-if="showFavorite"
       type="button"
       class="card-fav"
       tabindex="-1"

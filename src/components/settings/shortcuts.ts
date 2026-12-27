@@ -140,7 +140,7 @@ const SHORTCUTS_DEF = [
     id: 'shortcut-gallery-favorite',
     group: 'gallery',
     label: '收藏 / 取消收藏',
-    desc: '卡片上显示收藏按钮时可用',
+    desc: '启用收藏功能且卡片上显示收藏按钮时可用',
     shortcuts: [{ keys: ['S'] }],
     keywords: ['收藏', '星标', '喜欢', '取消收藏', 'favorite'],
   },

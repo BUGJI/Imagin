@@ -9,19 +9,11 @@ use crate::db::now_ms;
 use crate::models::{
     AppInfo, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo, UpdateCheckResult,
 };
-use crate::state::AppState;
+use crate::state::{same_path, AppState};
 use crate::update;
 
 fn err_str(err: impl std::fmt::Display) -> String {
     err.to_string()
-}
-
-fn same_path(a: &Path, b: &Path) -> bool {
-    if cfg!(windows) {
-        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
-    } else {
-        a == b
-    }
 }
 
 #[tauri::command]
@@ -43,8 +35,12 @@ pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<RootInfo>, String> {
     let mut roots = Vec::with_capacity(rows.len());
     for row in rows {
         let root_path = Path::new(&row.path);
-        let available = root_path.is_dir();
-        let (image_count, thumb_count) = cache_db::root_stats(root_path);
+        let available = state.refresh_root(row.id, root_path);
+        let (image_count, thumb_count) = if available {
+            cache_db::root_stats(root_path)
+        } else {
+            (0, 0)
+        };
         roots.push(RootInfo {
             id: row.id,
             path: row.path,
