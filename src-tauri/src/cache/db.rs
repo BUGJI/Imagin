@@ -4,6 +4,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::{Context, Result};
+use rusqlite::functions::FunctionFlags;
 use rusqlite::{params, params_from_iter, Connection, OpenFlags, OptionalExtension};
 
 use crate::models::{FolderInfo, ImageItem};
@@ -271,11 +272,13 @@ pub fn list_images_by_rels(root: &Path, root_id: i64, rels: &[String]) -> Result
     if rels.is_empty() {
         return Ok(Vec::new());
     }
-    let Some(conn) = open_readonly(root) else {
+    let Some(mut conn) = open_readonly(root) else {
         return Ok(Vec::new());
     };
-    let columns = image_columns(&conn);
-    let mut stmt = conn.prepare(&format!("SELECT {columns} FROM files WHERE rel = ?1"))?;
+    // 同一批收藏或标签共用一个只读快照，避免每条路径单独开始和结束事务。
+    let tx = conn.transaction()?;
+    let columns = image_columns(&tx);
+    let mut stmt = tx.prepare(&format!("SELECT {columns} FROM files WHERE rel = ?1"))?;
     let mut items = Vec::with_capacity(rels.len());
     for rel in rels {
         if let Some(item) = stmt
@@ -285,33 +288,56 @@ pub fn list_images_by_rels(root: &Path, root_id: i64, rels: &[String]) -> Result
             items.push(item);
         }
     }
+    drop(stmt);
+    tx.commit()?;
     Ok(items)
 }
 
 /// 通配符匹配：`*` 任意长度，`?` 单个字符；用于文件名整体匹配。
-fn wildcard_match(text: &[char], pattern: &[char]) -> bool {
-    let (mut ti, mut pi) = (0usize, 0usize);
-    let (mut star, mut match_i) = (usize::MAX, 0usize);
-    while ti < text.len() {
-        if pi < pattern.len() && (pattern[pi] == '?' || pattern[pi] == text[ti]) {
-            ti += 1;
-            pi += 1;
-        } else if pi < pattern.len() && pattern[pi] == '*' {
-            star = pi;
-            match_i = ti;
-            pi += 1;
-        } else if star != usize::MAX {
-            pi = star + 1;
-            match_i += 1;
-            ti = match_i;
+fn wildcard_match(mut text: &str, mut pattern: &[char]) -> bool {
+    // 在 UTF-8 字符边界保留回溯位置，不为每个候选文件名分配 Vec<char>。
+    let mut star = None;
+    while let Some(ch) = text.chars().next() {
+        if pattern.first().is_some_and(|&p| p == '?' || p == ch) {
+            text = &text[ch.len_utf8()..];
+            pattern = &pattern[1..];
+        } else if pattern.first() == Some(&'*') {
+            pattern = &pattern[1..];
+            star = Some((text, pattern));
+        } else if let Some((rest, after_star)) = star {
+            let mut chars = rest.chars();
+            if chars.next().is_none() {
+                return false;
+            }
+            text = chars.as_str();
+            pattern = after_star;
+            star = Some((text, pattern));
         } else {
             return false;
         }
     }
-    while pi < pattern.len() && pattern[pi] == '*' {
-        pi += 1;
-    }
-    pi == pattern.len()
+    pattern.iter().all(|&p| p == '*')
+}
+
+/// 在取图片列之前只匹配 name。沿用 Rust 的 Unicode 小写转换及通配符语义，
+/// 避免 SQLite 内置 lower/LIKE 对非 ASCII 字符和 %、_ 的处理差异。
+fn register_name_filter(conn: &Connection, query: &str, wildcard: bool) -> rusqlite::Result<()> {
+    let needle = query.to_owned();
+    let pattern: Vec<_> = needle.chars().collect();
+    let flags = FunctionFlags::SQLITE_UTF8
+        | FunctionFlags::SQLITE_DETERMINISTIC
+        | FunctionFlags::SQLITE_DIRECTONLY;
+    conn.create_scalar_function("imagin_match", 1, flags, move |ctx| {
+        let Ok(name) = ctx.get_raw(0).as_str() else {
+            return Ok(false);
+        };
+        let lower = name.to_lowercase();
+        Ok(if wildcard {
+            wildcard_match(&lower, &pattern)
+        } else {
+            lower.contains(&needle)
+        })
+    })
 }
 
 /// 跨根目录按文件名搜索（仅匹配文件名，不匹配路径）：
@@ -326,15 +352,16 @@ pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageI
     }
     let q_lower = q.to_lowercase();
     let is_wildcard = q_lower.contains('*') || q_lower.contains('?');
-    let pattern: Vec<char> = q_lower.chars().collect();
 
-    let mut matched: Vec<(u8, String, String, i64, ImageItem)> = Vec::new();
+    let mut matched = Vec::new();
     for (root_id, root_path) in roots {
         let Some(conn) = open_readonly(root_path) else {
             continue;
         };
         let columns = image_columns(&conn);
-        let Ok(mut stmt) = conn.prepare(&format!("SELECT {columns} FROM files")) else {
+        register_name_filter(&conn, &q_lower, is_wildcard)?;
+        let sql = format!("SELECT {columns} FROM files WHERE imagin_match(name)");
+        let Ok(mut stmt) = conn.prepare(&sql) else {
             continue;
         };
         let Ok(rows) = stmt.query_map([], |r| map_image(r, *root_id)) else {
@@ -343,38 +370,26 @@ pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageI
         for item in rows.flatten() {
             let name_lower = item.name.to_lowercase();
             let score = if is_wildcard {
-                let chars: Vec<char> = name_lower.chars().collect();
-                if wildcard_match(&chars, &pattern) {
-                    60
-                } else {
-                    continue;
-                }
+                60
             } else if name_lower == q_lower {
                 100
             } else if name_lower.starts_with(&q_lower) {
                 80
-            } else if name_lower.contains(&q_lower) {
-                60
             } else {
-                continue;
+                60
             };
-            matched.push((
-                score,
-                name_lower,
-                item.rel.to_lowercase(),
-                item.root_id,
-                item,
-            ));
+            matched.push((score, name_lower, item));
         }
     }
 
-    matched.sort_by(|a, b| {
-        b.0.cmp(&a.0)
-            .then_with(|| a.1.cmp(&b.1))
-            .then_with(|| a.2.cmp(&b.2))
-            .then_with(|| a.3.cmp(&b.3))
-    });
-    Ok(matched.into_iter().map(|(_, _, _, _, item)| item).collect())
+    matched.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| a.1.cmp(&b.1)));
+    // 只有同分且同名的条目才需要比较完整路径和根目录 id。
+    for group in matched.chunk_by_mut(|a, b| a.0 == b.0 && a.1 == b.1) {
+        if group.len() > 1 {
+            group.sort_by_cached_key(|(_, _, item)| (item.rel.to_lowercase(), item.root_id));
+        }
+    }
+    Ok(matched.into_iter().map(|(_, _, item)| item).collect())
 }
 
 /// 列出根目录下的所有文件夹（含多级子目录）及各自（递归）图片数量。
@@ -383,15 +398,17 @@ pub fn list_folders(root: &Path) -> Result<Vec<FolderInfo>> {
         return Ok(Vec::new());
     };
     let mut stmt = conn.prepare("SELECT rel FROM files")?;
-    let rels = stmt
-        .query_map([], |r| r.get::<_, String>(0))?
-        .collect::<rusqlite::Result<Vec<_>>>()?;
-
+    let mut rows = stmt.query([])?;
     let mut counts: HashMap<String, u64> = HashMap::new();
-    for rel in rels {
-        for (idx, ch) in rel.char_indices() {
-            if ch == '/' && idx > 0 {
-                *counts.entry(rel[..idx].to_string()).or_insert(0) += 1;
+    // 借用当前行，只在首次遇到目录时复制路径，不保留整库的文件名。
+    while let Some(row) = rows.next()? {
+        let rel = row.get_ref(0)?.as_str()?;
+        for (idx, _) in rel.match_indices('/') {
+            let folder = &rel[..idx];
+            if let Some(count) = counts.get_mut(folder) {
+                *count += 1;
+            } else if !folder.is_empty() {
+                counts.insert(folder.to_owned(), 1);
             }
         }
     }
@@ -403,12 +420,9 @@ pub fn list_folders(root: &Path) -> Result<Vec<FolderInfo>> {
             FolderInfo { rel, name, count }
         })
         .collect();
-    folders.sort_by(|a, b| {
-        a.rel
-            .to_lowercase()
-            .cmp(&b.rel.to_lowercase())
-            .then_with(|| a.rel.cmp(&b.rel))
-    });
+    // 先按原路径打破同名排序的平局，再稳定排序，每个目录仅转小写一次。
+    folders.sort_unstable_by(|a, b| a.rel.cmp(&b.rel));
+    folders.sort_by_cached_key(|f| f.rel.to_lowercase());
     Ok(folders)
 }
 
@@ -416,6 +430,115 @@ pub fn list_folders(root: &Path) -> Result<Vec<FolderInfo>> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    fn insert_paths(root: &Path, paths: &[&str]) {
+        let conn = open_job_conn(root).unwrap();
+        for rel in paths {
+            let name = rel.rsplit('/').next().unwrap();
+            conn.execute(
+                "INSERT INTO files (rel, name, ext, size, mtime) VALUES (?1, ?2, 'png', 1, 1)",
+                params![rel, name],
+            )
+            .unwrap();
+        }
+    }
+
+    #[test]
+    fn search_keeps_unicode_case_wildcards_and_literal_punctuation() {
+        let dir = tempdir().unwrap();
+        insert_paths(
+            dir.path(),
+            &[
+                "cat/other.png",
+                "a/Kite.png",
+                "b/CAFÉ.png",
+                "c/📷_100%.png",
+                "d/图_100%.png",
+                "e/图X1000.png",
+                "f/İzmir.png",
+            ],
+        );
+        let roots = [(42, dir.path().to_owned())];
+        let names = |q| {
+            search_images(&roots, q)
+                .unwrap()
+                .into_iter()
+                .map(|item| item.name)
+                .collect::<Vec<_>>()
+        };
+        assert!(names("cat").is_empty());
+        assert_eq!(names(" kite "), ["Kite.png"]);
+        assert_eq!(names("café"), ["CAFÉ.png"]);
+        assert_eq!(names("i"), ["İzmir.png", "Kite.png"]);
+        assert_eq!(names("?_100%.png"), ["图_100%.png", "📷_100%.png"]);
+        assert_eq!(names("**图?1*%.PNG"), ["图_100%.png"]);
+        assert!(names("*.jpg").is_empty());
+    }
+
+    #[test]
+    fn duplicate_names_keep_path_then_root_order() {
+        let a = tempdir().unwrap();
+        let b = tempdir().unwrap();
+        insert_paths(a.path(), &["z/Pic.png", "a/pic.png"]);
+        insert_paths(b.path(), &["A/PIC.png", "b/pic.png"]);
+        let roots = [(8, a.path().to_owned()), (2, b.path().to_owned())];
+        for query in ["PiC", "p?c.*"] {
+            let items = search_images(&roots, query).unwrap();
+            let order: Vec<_> = items.iter().map(|i| (i.root_id, i.rel.as_str())).collect();
+            assert_eq!(
+                order,
+                [
+                    (2, "A/PIC.png"),
+                    (8, "a/pic.png"),
+                    (2, "b/pic.png"),
+                    (8, "z/Pic.png"),
+                ]
+            );
+        }
+    }
+
+    #[test]
+    fn recursive_folder_counts_keep_case_and_directory_boundaries() {
+        let dir = tempdir().unwrap();
+        insert_paths(
+            dir.path(),
+            &[
+                "top.png",
+                "a/0.png",
+                "a/子/深/1.png",
+                "a/子/2.png",
+                "a/末.png",
+                "a-/3.png",
+                "A/4.png",
+                "a0/5.png",
+            ],
+        );
+        let folders = list_folders(dir.path()).unwrap();
+        let result: Vec<_> = folders.iter().map(|f| (f.rel.as_str(), f.count)).collect();
+        assert_eq!(
+            result,
+            [
+                ("A", 1),
+                ("a", 4),
+                ("a-", 1),
+                ("a/子", 2),
+                ("a/子/深", 1),
+                ("a0", 1),
+            ]
+        );
+        assert_eq!(folders[4].name, "深");
+    }
+
+    #[test]
+    fn selected_paths_preserve_input_order_and_skip_missing_entries() {
+        let dir = tempdir().unwrap();
+        insert_paths(dir.path(), &["a.png", "b.png"]);
+        let rels = ["b.png", "missing.png", "a.png", "b.png"].map(String::from);
+        let items = list_images_by_rels(dir.path(), 7, &rels).unwrap();
+        let names: Vec<_> = items.iter().map(|i| i.name.as_str()).collect();
+        assert_eq!(names, ["b.png", "a.png", "b.png"]);
+        assert!(items.iter().all(|i| i.root_id == 7));
+    }
 
     #[test]
     fn filters_images_by_folder_and_lists_folders() {

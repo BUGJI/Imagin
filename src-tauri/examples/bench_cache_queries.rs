@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::time::Instant;
 
 use imagin_lib::cache::db;
+use rusqlite::functions::FunctionFlags;
 use rusqlite::params;
 
 fn arg_value(args: &[String], name: &str) -> Option<String> {
@@ -41,6 +42,9 @@ fn explain_plan(root: &std::path::Path, label: &str, sql: &str, params: &[&dyn r
         println!("(无法打开缓存数据库)");
         return;
     };
+    // EXPLAIN 只编译语句，不执行谓词。计时仍调用真实的 search_images。
+    conn.create_scalar_function("imagin_match", 1, FunctionFlags::SQLITE_UTF8, |_| Ok(true))
+        .unwrap();
     let mut stmt = conn.prepare(&format!("EXPLAIN QUERY PLAN {sql}")).unwrap();
     let rows = stmt
         .query_map(params, |row| {
@@ -125,13 +129,13 @@ fn main() {
     );
     explain_plan(
         &root,
-        "全局搜索（当前实现：全表读取后在 Rust 侧过滤/排序）",
-        &format!("SELECT {full_columns} FROM files"),
+        "全局搜索（扫描名称并在读取图片列前过滤）",
+        &format!("SELECT {full_columns} FROM files WHERE imagin_match(name)"),
         &[],
     );
     explain_plan(
         &root,
-        "文件夹列表（当前实现：全表读取后在 Rust 侧聚合）",
+        "文件夹列表（逐行统计目录前缀）",
         "SELECT rel FROM files",
         &[],
     );
@@ -154,6 +158,26 @@ fn main() {
     println!("| 目录列表（根目录全部） | {avg:.3} | {p50:.3} | {p95:.3} | {all_len} |");
 
     let roots = vec![(1, root.clone())];
+    for query in ["不存在的文件", "cat-000000.jpg", "*-00000?.jpg"] {
+        let hits = db::search_images(&roots, query).unwrap().len();
+        let (avg, p50, p95) = measure(runs, || {
+            let _ = db::search_images(&roots, query).unwrap();
+        });
+        println!("| 全局搜索 `{query}` | {avg:.3} | {p50:.3} | {p95:.3} | {hits} |");
+    }
+
+    let selected: Vec<_> = db::list_images(&root, 1, "")
+        .unwrap()
+        .into_iter()
+        .step_by(20)
+        .map(|item| item.rel)
+        .collect();
+    let (avg, p50, p95) = measure(runs, || {
+        let _ = db::list_images_by_rels(&root, 1, &selected).unwrap();
+    });
+    let hits = selected.len();
+    println!("| 收藏 / 标签列表 | {avg:.3} | {p50:.3} | {p95:.3} | {hits} |");
+
     let search_len = db::search_images(&roots, "cat").unwrap().len();
     let (avg, p50, p95) = measure(runs, || {
         let _ = db::search_images(&roots, "cat").unwrap();
