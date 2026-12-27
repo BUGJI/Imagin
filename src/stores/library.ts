@@ -66,7 +66,7 @@ function setItems(list: ImageItem[]): void {
 async function loadImages(silent = false): Promise<void> {
   const rootId = library.activeRootId
   const seq = ++loadSeq
-  if (rootId === null) {
+  if (rootId === null || (!library.query && activeRoot.value?.available === false)) {
     setItems([])
     library.loadingImages = false
     return
@@ -140,6 +140,10 @@ export function syncActiveTagName(tagId: number, name: string): void {
 
 async function loadFolders(rootId: number): Promise<void> {
   const seq = ++folderSeq
+  if (activeRoot.value?.available === false) {
+    library.folders = []
+    return
+  }
   try {
     const folders = await api.listFolders(rootId)
     if (seq !== folderSeq || library.activeRootId !== rootId) return
@@ -173,7 +177,7 @@ async function setActive(id: number | null): Promise<void> {
   if (id !== null) {
     void loadFolders(id)
     void loadTags(id)
-    void loadFavorites(id)
+    void loadFavorites(activeRoot.value?.available === false ? null : id)
   } else {
     folderSeq++
     void loadTags(null)
@@ -201,11 +205,27 @@ export async function bootLibrary(): Promise<void> {
 
 export async function refreshRoots(): Promise<void> {
   const roots = await api.listRoots()
+  const previous = activeRoot.value
+  const previousRoots = library.roots
   library.roots = roots
   void loadFavoriteRelsForRoots(roots.map((r) => r.id))
-  if (library.activeRootId !== null && !roots.some((r) => r.id === library.activeRootId)) {
+  const current = activeRoot.value
+  if (library.activeRootId !== null && !current) {
     // 当前文件夹已被移除
     await setActive(roots[0]?.id ?? null)
+  } else if (current && previous && previous.available !== current.available) {
+    // 保留目录、收藏、标签或搜索视图，只替换依赖磁盘的内容。
+    if (!current.available || library.view !== 'favorites') {
+      void loadFavorites(current.available ? current.id : null)
+    }
+    await Promise.all([loadFolders(current.id), loadImages()])
+  } else if (library.query) {
+    // 其他根目录的增减、断开或重连也会改变搜索结果。
+    const online = new Set(previousRoots.filter((r) => r.available).map((r) => r.id))
+    const available = roots.filter((r) => r.available)
+    if (available.length !== online.size || available.some((r) => !online.has(r.id))) {
+      await refreshAfterLibraryChange()
+    }
   }
 }
 
@@ -272,10 +292,6 @@ export async function removeRoot(rootId: number, deleteCache: boolean): Promise<
     failure = err
   }
   await refreshRoots()
-  // 后端可能已经移除目录，只在清理缓存时失败。以刷新后的根列表为准。
-  if (library.query && !library.roots.some((root) => root.id === rootId)) {
-    await refreshAfterLibraryChange()
-  }
   if (failure !== null) throw failure
 }
 

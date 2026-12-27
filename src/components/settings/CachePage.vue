@@ -41,6 +41,7 @@ const maintainRoot = computed(
   () => library.roots.find((root) => root.id === maintainRootId.value) ?? null,
 )
 const maintainBusy = computed(() => !!job.running || job.queue.length > 0)
+const canMaintain = computed(() => !!maintainRoot.value?.available && !maintainBusy.value)
 const runningRootName = computed(() => {
   const root = library.roots.find((item) => item.id === job.running?.rootId)
   return root ? rootDisplayName(root) : ''
@@ -60,7 +61,7 @@ watch(
 
 function runMaintenance(mode: Exclude<CacheJobMode, 'rebuild'>): void {
   const root = maintainRoot.value
-  if (!root || maintainBusy.value) return
+  if (!root || !canMaintain.value) return
   if (enqueue(root.id, mode)) {
     toast.info(`开始${MODE_LABELS[mode]}「${rootDisplayName(root)}」`)
   }
@@ -68,7 +69,7 @@ function runMaintenance(mode: Exclude<CacheJobMode, 'rebuild'>): void {
 
 function requestRebuild(): void {
   const root = maintainRoot.value
-  if (!root || maintainBusy.value) return
+  if (!root || !canMaintain.value) return
   emit('rebuild', root)
 }
 </script>
@@ -134,7 +135,8 @@ function requestRebuild(): void {
       <div class="field maintain-root-field">
         <div class="field-head">
           <label>维护文件夹</label>
-          <span v-if="maintainRoot" class="field-value">
+          <span v-if="maintainRoot && !maintainRoot.available" class="field-value">路径不可用</span>
+          <span v-else-if="maintainRoot" class="field-value">
             {{ maintainRoot.thumbCount }} / {{ maintainRoot.imageCount }} 张已缓存
           </span>
         </div>
@@ -162,16 +164,16 @@ function requestRebuild(): void {
       <div class="maintain-actions" role="group" aria-label="缓存维护工具">
         <el-button
           type="primary"
-          :disabled="!maintainRoot || maintainBusy"
+          :disabled="!canMaintain"
           @click="runMaintenance('update')"
         >
           更新索引
         </el-button>
-        <el-button :disabled="!maintainRoot || maintainBusy" @click="requestRebuild">
+        <el-button :disabled="!canMaintain" @click="requestRebuild">
           重建缓存
         </el-button>
         <el-button
-          :disabled="!maintainRoot || maintainBusy"
+          :disabled="!canMaintain"
           @click="runMaintenance('scan-cache')"
         >
           扫描缓存
@@ -179,7 +181,7 @@ function requestRebuild(): void {
         <el-button
           type="danger"
           plain
-          :disabled="!maintainRoot || maintainBusy"
+          :disabled="!canMaintain"
           @click="runMaintenance('clean')"
         >
           清理缓存

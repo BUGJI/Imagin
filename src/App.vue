@@ -37,6 +37,7 @@ import {
   selectFolder,
 } from './stores/library'
 import { sidebarCollapsed } from './stores/preferences'
+import { recheckRootPath } from './stores/rootActions'
 import { rootManagerOpen } from './stores/rootManager'
 import { rootDisplayName, touchRecentRoot } from './stores/rootPrefs'
 import { errorText, toast } from './stores/toast'
@@ -213,7 +214,7 @@ async function confirmRemove(deleteCache: boolean): Promise<void> {
 
 function startActiveScan(): void {
   const root = activeRoot.value
-  if (root && !job.running) enqueue(root.id, 'update')
+  if (root?.available && !job.running) enqueue(root.id, 'update')
 }
 
 function onClosePromptMinimize(remember: boolean): void {
@@ -277,7 +278,18 @@ function onClosePromptClose(remember: boolean): void {
             </div>
 
             <div v-else-if="imageItems.length === 0" class="state-screen">
-              <template v-if="library.view === 'favorites'">
+              <template v-if="!activeRoot.available && !library.query">
+                <div class="state-icon">
+                  <FolderOpen :size="34" />
+                </div>
+                <h3>「{{ rootDisplayName(activeRoot) }}」路径不可用</h3>
+                <p>请确认文件夹仍在原位置，或重新连接存储设备。</p>
+                <el-button type="primary" @click="activeRoot && recheckRootPath(activeRoot)">
+                  <RefreshCw :size="15" />
+                  <span>重新检测路径</span>
+                </el-button>
+              </template>
+              <template v-else-if="library.view === 'favorites'">
                 <div class="state-icon fav">
                   <Star :size="34" />
                 </div>

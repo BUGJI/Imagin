@@ -30,13 +30,14 @@ const a = { rootId: 1, rel: 'a.jpg' }
 const b = { rootId: 2, rel: 'b.jpg' }
 
 function setup(overrides) {
+  library.roots = [{ id: 1, available: true }, { id: 2, available: true }]
   library.activeRootId = 1
   library.query = ''
   library.folder = ''
   library.view = 'folder'
   favorites.byRoot = {}
   const commands = {
-    list_roots: () => [{ id: 1 }, { id: 2 }],
+    list_roots: () => library.roots,
     list_folders: () => [],
     list_tags: () => [],
     list_favorite_rels: () => [],
@@ -82,7 +83,7 @@ test('移除非当前根后清掉该根搜索结果，即使清理缓存时报�
       removed = true
       throw new Error('缓存清理失败')
     },
-    list_roots: () => removed ? [{ id: 1 }] : [{ id: 1 }, { id: 2 }],
+    list_roots: () => library.roots.filter((r) => !removed || r.id !== 2),
     search_images: () => removed ? [a] : [a, b],
   })
   await lib.refreshRoots()
@@ -91,6 +92,55 @@ test('移除非当前根后清掉该根搜索结果，即使清理缓存时报�
   await assert.rejects(lib.removeRoot(2, true), /缓存清理失败/)
   assert.deepEqual(imageItems.value, [a])
   assert.equal(library.total, 1)
+  assert.equal(library.query, '*.jpg')
+})
+
+test('离线启动不读取不可用的索引，重新检测后原地恢复目录、图片和收藏', async () => {
+  let available = false
+  const reads = []
+  setup({
+    get_app_info: () => ({ protocolBase: 'imagin://localhost', version: 'test' }),
+    list_roots: () => [{ id: 1, available }],
+    list_folders: () => { reads.push('folders'); return [{ rel: '旅行' }] },
+    list_favorites: () => { reads.push('favorites'); return [a] },
+    get_images: ({ folder }) => { reads.push(folder); return [a] },
+  })
+  await lib.bootLibrary()
+  assert.deepEqual(reads, [])
+  assert.deepEqual(imageItems.value, [])
+  available = true
+  await lib.refreshRoots()
+  assert.deepEqual(imageItems.value, [a])
+  assert.deepEqual(library.folders, [{ rel: '旅行' }])
+  assert.deepEqual(favorites.items, [a])
+  await lib.selectFolder('旅行')
+  available = false
+  await lib.refreshRoots()
+  assert.deepEqual(imageItems.value, [])
+  assert.deepEqual(library.folders, [])
+  assert.deepEqual(favorites.items, [])
+  available = true
+  await lib.refreshRoots()
+  assert.equal(library.folder, '旅行')
+  assert.equal(reads.at(-1), '旅行')
+  assert.deepEqual(imageItems.value, [a])
+})
+
+test('当前根离线仍可跨库搜索，其他根断开和重连时更新结果', async () => {
+  let available = true
+  setup({
+    list_roots: () => [{ id: 1, available: false }, { id: 2, available }],
+    search_images: () => available ? [b] : [],
+  })
+  library.query = '*.jpg'
+  await lib.refreshRoots()
+  assert.deepEqual(imageItems.value, [b])
+  available = false
+  await lib.refreshRoots()
+  assert.deepEqual(imageItems.value, [])
+  available = true
+  await lib.refreshRoots()
+  assert.deepEqual(imageItems.value, [b])
   assert.equal(library.query, '*.jpg')
 })
 

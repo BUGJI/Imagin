@@ -10,6 +10,21 @@ use crate::cache::job::JobManager;
 use crate::db::AppDb;
 use crate::models::CacheSettings;
 
+pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
+    if cfg!(windows) {
+        a.to_string_lossy().to_lowercase() == b.to_string_lossy().to_lowercase()
+    } else {
+        a == b
+    }
+}
+
+fn available_path(stored: &Path) -> Option<PathBuf> {
+    // 入库时已保存规范路径。重新挂载后不能跟随改指其他目录的链接。
+    dunce::canonicalize(stored)
+        .ok()
+        .filter(|path| path.is_dir() && same_path(stored, path))
+}
+
 /// 单个根目录的运行时入口：规范化路径 + 懒加载的只读索引连接。
 /// 协议层每个图片请求都要确认文件已入库，复用只读连接避免逐请求打开/关闭 SQLite。
 struct RootEntry {
@@ -59,8 +74,8 @@ impl RootEntry {
 
 pub struct AppState {
     pub db: AppDb,
-    /// 已注册文件夹 id -> 规范化绝对路径（同时用于协议请求的快速校验）。
-    roots: RwLock<HashMap<i64, Arc<RootEntry>>>,
+    /// 已注册文件夹。离线时保留 id，移除后连同 id 一起删除。
+    roots: RwLock<HashMap<i64, Option<Arc<RootEntry>>>>,
     pub jobs: JobManager,
     /// 复制图片内容等非缓存任务解码共享的内存预算（按启动时的「解码内存预算」设置初始化）。
     pub(crate) copy_budget: DecodeBudget,
@@ -70,9 +85,8 @@ impl AppState {
     pub fn new(db: AppDb) -> Result<Self> {
         let mut roots = HashMap::new();
         for row in db.list_root_rows()? {
-            if let Ok(path) = dunce::canonicalize(&row.path) {
-                roots.insert(row.id, Arc::new(RootEntry::new(path)));
-            }
+            let path = available_path(Path::new(&row.path));
+            roots.insert(row.id, path.map(|p| Arc::new(RootEntry::new(p))));
         }
         let decode_budget_mb = db
             .get_cache_settings()
@@ -91,7 +105,21 @@ impl AppState {
             .read()
             .unwrap_or_else(|e| e.into_inner())
             .get(&id)
-            .cloned()
+            .and_then(Option::clone)
+    }
+
+    /// 先在锁外检测磁盘。保留在线目录的索引连接，离线时释放旧连接。
+    pub(crate) fn refresh_root(&self, id: i64, stored: &Path) -> bool {
+        let path = available_path(stored);
+        let mut roots = self.roots.write().unwrap_or_else(|e| e.into_inner());
+        let Some(entry) = roots.get_mut(&id) else {
+            // 检测期间可能已移除，不能根据旧列表重新注册。
+            return false;
+        };
+        if entry.as_ref().map(|e| e.path()) != path.as_deref() {
+            *entry = path.map(|p| Arc::new(RootEntry::new(p)));
+        }
+        entry.is_some()
     }
 
     pub fn root_path(&self, id: i64) -> Option<PathBuf> {
@@ -112,7 +140,7 @@ impl AppState {
         self.roots
             .write()
             .unwrap_or_else(|e| e.into_inner())
-            .insert(id, Arc::new(RootEntry::new(path)));
+            .insert(id, Some(Arc::new(RootEntry::new(path))));
     }
 
     pub fn unregister_root(&self, id: i64) {
@@ -212,6 +240,36 @@ mod tests {
             canonical,
             dunce::canonicalize(cache_db::thumbs_dir(&root)).unwrap()
         );
+    }
+
+    #[test]
+    fn recheck_restores_offline_root_but_never_revives_removed_root() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = AppDb::open(&dir.path().join("app.db")).unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap().join("library");
+        let path = root.to_string_lossy();
+        let id = db.insert_root(&path, "library", 1).unwrap();
+        let state = AppState::new(db).unwrap();
+        assert!(state.root_path(id).is_none());
+
+        std::fs::create_dir(&root).unwrap();
+        assert!(state.refresh_root(id, &root));
+        assert_eq!(state.root_path(id).as_deref(), Some(root.as_path()));
+        let entry = state.root_entry(id).unwrap();
+        assert!(state.refresh_root(id, &root));
+        assert!(Arc::ptr_eq(&entry, &state.root_entry(id).unwrap()));
+
+        std::fs::remove_dir(&root).unwrap();
+        std::fs::write(&root, b"not a directory").unwrap();
+        assert!(!state.refresh_root(id, &root));
+        assert!(state.root_path(id).is_none());
+        std::fs::remove_file(&root).unwrap();
+        std::fs::create_dir(&root).unwrap();
+        assert!(state.refresh_root(id, &root));
+        assert!(!Arc::ptr_eq(&entry, &state.root_entry(id).unwrap()));
+        state.remove_root(id, false).unwrap();
+        assert!(!state.refresh_root(id, &root));
+        assert!(state.root_path(id).is_none());
     }
 
     #[test]
