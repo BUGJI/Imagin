@@ -12,6 +12,10 @@ use tauri::{Manager, RunEvent, WindowEvent};
 
 pub fn run() {
     tauri::Builder::default()
+        // 单实例插件需最先注册：重复启动时仅唤起已运行的主窗口，不再创建新窗口。
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            tray::show_main_window(app);
+        }))
         .plugin(tauri_plugin_dialog::init())
         .register_asynchronous_uri_scheme_protocol("imagin", protocol::handle)
         .setup(|app| {
