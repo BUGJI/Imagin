@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import {
   FolderOpen,
@@ -21,7 +21,6 @@ import JobOverlay from './components/JobOverlay.vue'
 import Lightbox from './components/Lightbox.vue'
 import RemoveRootDialog from './components/RemoveRootDialog.vue'
 import RootManagerDialog from './components/RootManagerDialog.vue'
-import SettingsDialog from './components/SettingsDialog.vue'
 import Sidebar from './components/Sidebar.vue'
 import TitleBar from './components/TitleBar.vue'
 import Toolbar from './components/Toolbar.vue'
@@ -48,6 +47,8 @@ import {
   customTitlebarVisible,
   resolveClosePrompt,
 } from './stores/window'
+
+const SettingsDialog = defineAsyncComponent(() => import('./components/SettingsDialog.vue'))
 
 const booting = ref(true)
 const bootError = ref('')
@@ -163,7 +164,7 @@ function onOpenLightbox(index: number): void {
 
 function onCloseLightbox(): void {
   lightboxOpen.value = false
-  gridRef.value?.scrollToIndex(lightboxIndex.value)
+  void gridRef.value?.focusCard(lightboxIndex.value)
 }
 
 function onRebuildFromSettings(root?: RootInfo): void {

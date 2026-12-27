@@ -6,11 +6,13 @@ import { tagsEnabled } from '../stores/preferences'
 import { fetchImageTagNames, fetchRootTags, tagState } from '../stores/tags'
 import { imageKey } from '../utils/imageKey'
 
+export type TagReadState = 'loading' | 'ready' | 'error'
+
 /**
  * 灯箱图片的标签读取与保存：
  * - 跨根目录搜索时，当前图片可能属于其他根目录，标签候选单独读取该根的标签列表；
  * - 快速切换图片或连续保存时用递增序号丢弃过期结果；
- * - 按图片维护在途保存计数，用于禁用重复提交。
+ * - 仅允许读取成功后编辑，按图片禁用重复提交。
  */
 export function useLightboxTags(
   current: () => ImageItem | null,
@@ -18,12 +20,13 @@ export function useLightboxTags(
 ) {
   const tagNames = ref<string[]>([])
   const otherRootTags = ref<TagInfo[]>([])
-  const tagSavingCounts = reactive(new Map<string, number>())
+  const tagReadState = ref<TagReadState>('loading')
+  const saving = reactive(new Set<string>())
   let tagNamesSeq = 0
 
   const tagSaving = computed(() => {
     const item = current()
-    return item ? (tagSavingCounts.get(imageKey(item, fallbackRootId())) ?? 0) > 0 : false
+    return !!item && saving.has(imageKey(item, fallbackRootId()))
   })
 
   const tagOptions = computed<TagInfo[]>(() => {
@@ -38,56 +41,39 @@ export function useLightboxTags(
   }
 
   async function refreshCurrentMeta(): Promise<void> {
-    const item = current()
-    if (!item || !tagsEnabled.value) {
-      tagNamesSeq++
-      tagNames.value = []
-      otherRootTags.value = []
-      return
-    }
-    const rid = item.rootId ?? fallbackRootId()
-    const key = imageKey(item, fallbackRootId())
-    const seq = ++tagNamesSeq
     // 先同步清空旧标签：切换图片后到新标签返回前，界面不会展示或误保存上一张图的标签
     tagNames.value = []
     otherRootTags.value = []
-    // 当前图片属于其他根目录时，单独读取该根的标签列表
-    if (tagState.rootId !== rid) {
-      const tags = await fetchRootTags(rid)
-      if (seq !== tagNamesSeq || !isCurrentItem(key)) return
-      otherRootTags.value = tags
-    }
-    const names = await fetchImageTagNames(rid, item.rel)
-    if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = names
+    tagReadState.value = 'loading'
+    const seq = ++tagNamesSeq
+    const item = current()
+    if (!item || !tagsEnabled.value) return
+    const rid = item.rootId ?? fallbackRootId()
+    const key = imageKey(item, fallbackRootId())
+    const [names, options] = await Promise.all([
+      fetchImageTagNames(rid, item.rel),
+      tagState.rootId === rid ? [] : fetchRootTags(rid),
+    ])
+    if (seq !== tagNamesSeq || !isCurrentItem(key)) return
+    otherRootTags.value = options
+    tagNames.value = names ?? []
+    tagReadState.value = names === null ? 'error' : 'ready'
   }
 
   async function onTagNamesChange(): Promise<void> {
     const item = current()
-    if (!item) return
+    if (!item || !tagsEnabled.value || tagReadState.value !== 'ready' || tagSaving.value) return
     const rid = item.rootId ?? fallbackRootId()
     const key = imageKey(item, fallbackRootId())
-    const seq = ++tagNamesSeq
-    const names = [...tagNames.value]
-    tagSavingCounts.set(key, (tagSavingCounts.get(key) ?? 0) + 1)
+    saving.add(key)
     try {
-      const ok = await saveImageTagsAndSync(rid, item.rel, names)
-      if (!ok) {
-        const refreshed = await fetchImageTagNames(rid, item.rel)
-        if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = refreshed
-        return
-      }
-      const refreshed = await fetchImageTagNames(rid, item.rel)
-      if (seq === tagNamesSeq && isCurrentItem(key)) tagNames.value = refreshed
-      if (isCurrentItem(key) && tagState.rootId !== rid) {
-        const tags = await fetchRootTags(rid)
-        if (seq === tagNamesSeq && isCurrentItem(key)) otherRootTags.value = tags
-      }
+      await saveImageTagsAndSync(rid, item.rel, [...tagNames.value])
+      // 保存成功后读取规范化的名称；失败则恢复原值。切走又切回时也以写入后的结果为准。
+      if (isCurrentItem(key)) await refreshCurrentMeta()
     } finally {
-      const remaining = (tagSavingCounts.get(key) ?? 1) - 1
-      if (remaining > 0) tagSavingCounts.set(key, remaining)
-      else tagSavingCounts.delete(key)
+      saving.delete(key)
     }
   }
 
-  return { tagNames, tagSaving, tagOptions, refreshCurrentMeta, onTagNamesChange }
+  return { tagNames, tagReadState, tagSaving, tagOptions, refreshCurrentMeta, onTagNamesChange }
 }

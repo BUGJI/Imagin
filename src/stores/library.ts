@@ -72,7 +72,9 @@ async function loadImages(silent = false): Promise<void> {
     return
   }
 
-  if (!silent) library.loadingImages = true
+  // 如果替代了尚未完成的前台请求，接管它的加载提示和失败处理。
+  const background = silent && !library.loadingImages
+  if (!background) library.loadingImages = true
   try {
     const view = library.view
     if (view === 'favorites') {
@@ -99,14 +101,14 @@ async function loadImages(silent = false): Promise<void> {
     setItems(items)
   } catch (err) {
     if (seq !== loadSeq) return
-    if (silent) {
+    if (background) {
       console.error('刷新图库失败', err)
       return
     }
     setItems([])
     toast.error(err)
   } finally {
-    if (seq === loadSeq && !silent) library.loadingImages = false
+    if (seq === loadSeq) library.loadingImages = false
   }
 }
 
@@ -270,6 +272,10 @@ export async function removeRoot(rootId: number, deleteCache: boolean): Promise<
     failure = err
   }
   await refreshRoots()
+  // 后端可能已经移除目录，只在清理缓存时失败。以刷新后的根列表为准。
+  if (library.query && !library.roots.some((root) => root.id === rootId)) {
+    await refreshAfterLibraryChange()
+  }
   if (failure !== null) throw failure
 }
 
@@ -335,11 +341,11 @@ export function flushLibraryChanges(): Promise<void> {
 }
 
 async function flushLibraryChanged(rootIds: number[]): Promise<void> {
-  const before = library.activeRootId
   await refreshRoots()
   const activeId = library.activeRootId
   if (activeId !== null && rootIds.includes(activeId)) {
     await Promise.all([loadFolders(activeId), loadTags(activeId)])
+    if (library.activeRootId !== activeId) return
     if (library.view === 'tag' && library.activeTagId !== null) {
       const tag = tagState.tags.find((t) => t.id === library.activeTagId)
       if (tag) library.activeTagName = tag.name
@@ -350,7 +356,8 @@ async function flushLibraryChanged(rootIds: number[]): Promise<void> {
       }
     }
     await refreshAfterLibraryChange()
-  } else if (library.activeRootId !== before) {
-    // refreshRoots 已自动切换到新的当前文件夹并加载了列表
+  } else if (library.query) {
+    // 搜索覆盖所有根目录，其他根的索引变化也会改变结果。
+    await refreshAfterLibraryChange()
   }
 }

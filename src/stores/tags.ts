@@ -68,11 +68,12 @@ export async function deleteTag(tagId: number): Promise<boolean> {
   }
 }
 
-export async function fetchImageTagNames(rootId: number, rel: string): Promise<string[]> {
+/** null 表示读取失败。保存会替换全部标签，不能把失败当作空列表。 */
+export async function fetchImageTagNames(rootId: number, rel: string): Promise<string[] | null> {
   try {
     return await api.getImageTagNames(rootId, rel)
   } catch {
-    return []
+    return null
   }
 }
 

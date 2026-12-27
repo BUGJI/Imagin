@@ -2,12 +2,14 @@
 import { Copy, Files, FolderOpen, Info, Link2, Star, Tags, X } from 'lucide-vue-next'
 
 import type { TagInfo } from '../../api/types'
+import type { TagReadState } from '../../composables/useLightboxTags'
 
 defineProps<{
   favorite: boolean
   favoritesEnabled: boolean
   tagsEnabled: boolean
   tagOptions: TagInfo[]
+  tagReadState: TagReadState
   tagSaving: boolean
   copied: '' | 'file' | 'content' | 'path'
   copying: boolean
@@ -19,6 +21,7 @@ defineProps<{
 const emit = defineEmits<{
   (e: 'toggle-favorite'): void
   (e: 'save-tags'): void
+  (e: 'retry-tags'): void
   (e: 'copy-current'): void
   (e: 'copy-path'): void
   (e: 'reveal'): void
@@ -75,7 +78,7 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true })
           allow-create
           default-first-option
           :reserve-keyword="false"
-          :disabled="tagSaving"
+          :disabled="tagSaving || tagReadState !== 'ready'"
           placeholder="选择或输入标签"
           class="lb-tag-select"
           @change="emit('save-tags')"
@@ -87,7 +90,12 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true })
             :value="tag.name"
           />
         </el-select>
-        <p class="lb-tag-tip">输入新名称后回车创建</p>
+        <p v-if="tagReadState === 'error'" class="lb-tag-tip" role="alert">
+          标签读取失败
+          <el-button link type="primary" @click="emit('retry-tags')">重试</el-button>
+        </p>
+        <p v-else-if="tagReadState === 'loading'" class="lb-tag-tip" role="status">正在读取标签…</p>
+        <p v-else class="lb-tag-tip">输入新名称后回车创建</p>
       </div>
     </el-popover>
     <el-tooltip content="图片信息 (I)" placement="bottom" :show-after="250">

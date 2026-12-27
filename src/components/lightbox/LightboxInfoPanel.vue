@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { ImageItem } from '../../api/types'
+import type { TagReadState } from '../../composables/useLightboxTags'
 import { formatBytes, formatDate } from '../../utils/format'
 
 defineProps<{
@@ -9,6 +10,7 @@ defineProps<{
   favorite: boolean
   favoritesEnabled: boolean
   tagsEnabled: boolean
+  tagReadState: TagReadState
   tagNames: string[]
 }>()
 </script>
@@ -37,7 +39,9 @@ defineProps<{
       </template>
       <template v-if="tagsEnabled">
         <dt>标签</dt>
-        <dd>{{ tagNames.length ? tagNames.join('、') : '无' }}</dd>
+        <dd v-if="tagReadState === 'loading'">正在读取…</dd>
+        <dd v-else-if="tagReadState === 'error'">读取失败</dd>
+        <dd v-else>{{ tagNames.length ? tagNames.join('、') : '无' }}</dd>
       </template>
     </dl>
   </aside>
