@@ -6,6 +6,8 @@
 
 ## [未发布]
 
+## [0.1.3] - 2026-12-28
+
 ### Added
 
 - 标签管理支持多选合并、合并到新建或已有标签；重命名为同名标签时可直接合并
@@ -64,7 +66,8 @@
 - 设置项持久化，以及 GitHub Release 更新检测与关于页
 - 前端脚本测试、Rust 单元测试与多平台 CI / 发布工作流
 
-[未发布]: https://github.com/BUGJI/Imagin/compare/v0.1.2...HEAD
+[未发布]: https://github.com/BUGJI/Imagin/compare/v0.1.3...HEAD
+[0.1.3]: https://github.com/BUGJI/Imagin/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/BUGJI/Imagin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/BUGJI/Imagin/compare/v0.1.0...v0.1.1
 [0.1.0]: https://github.com/BUGJI/Imagin/releases/tag/v0.1.0
