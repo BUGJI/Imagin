@@ -11,6 +11,7 @@
 | `stores/favorites.ts` | `favorites`（各根收藏关系、收藏列表/加载状态） | 收藏关系读取/切换/清空；只处理收藏域，不感知当前视图 |
 | `stores/tags.ts` | `tagState`（当前根标签列表） | 标签列表加载、创建/重命名/合并/删除、图片标签读取/保存；只处理标签域 |
 | `stores/job.ts` | `job`（当前任务、进度、本地队列、取消状态） | 任务入队/取消/进度事件处理；通过 `library` 的公开刷新 action 在任务完成后刷新图库 |
+| `stores/ocr.ts` | OCR 设置、模型状态、下载进度 | 管理模型安装和卸载，关闭设置页仍可跟踪下载。通过 `library` 的公开 action 刷新已有搜索，识别与清除任务交给 `job` |
 | `stores/settings.ts` / `stores/preferences.ts` | 用户设置与派生偏好 | 设置持久化与读取；组件消费，不直接修改其他业务 store |
 | `stores/rootPrefs.ts` | 根目录别名/置顶/排序/最近访问等偏好 | 计算派生根目录展示数据；可只读引用 `library`/`job`，不写入它们 |
 | `stores/rootActions.ts` / `stores/actions.ts` | 无独立业务状态（仅 UI 过渡状态如 `addingFolder`） | 根目录与文件夹添加的显式流程编排 |

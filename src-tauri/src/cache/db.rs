@@ -230,7 +230,7 @@ pub fn list_images(root: &Path, root_id: i64, folder: &str) -> Result<Vec<ImageI
     Ok(items)
 }
 
-fn map_image(r: &rusqlite::Row<'_>, root_id: i64) -> rusqlite::Result<ImageItem> {
+pub(crate) fn map_image(r: &rusqlite::Row<'_>, root_id: i64) -> rusqlite::Result<ImageItem> {
     let mtime_ns: i64 = r.get(9)?;
     Ok(ImageItem {
         root_id,
@@ -346,6 +346,15 @@ fn register_name_filter(conn: &Connection, query: &str, wildcard: bool) -> rusql
 ///
 /// 结果按权重降序、文件名升序排列。
 pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageItem>> {
+    search_with(roots, query, |_, _, _| {})
+}
+
+/// 使每个根目录的文字和文件名共享同一只读快照。
+pub(crate) fn search_with(
+    roots: &[(i64, PathBuf)],
+    query: &str,
+    mut search_text: impl FnMut(&Connection, i64, &str),
+) -> Result<Vec<ImageItem>> {
     let q = query.trim();
     if q.is_empty() {
         return Ok(Vec::new());
@@ -360,6 +369,10 @@ pub fn search_images(roots: &[(i64, PathBuf)], query: &str) -> Result<Vec<ImageI
         };
         let columns = image_columns(&conn);
         register_name_filter(&conn, &q_lower, is_wildcard)?;
+        let snapshot = conn.unchecked_transaction()?;
+        if !is_wildcard {
+            search_text(&snapshot, *root_id, &columns);
+        }
         let sql = format!("SELECT {columns} FROM files WHERE imagin_match(name)");
         let Ok(mut stmt) = conn.prepare(&sql) else {
             continue;

@@ -93,6 +93,12 @@ pub(super) fn run_job(
     started: Instant,
 ) -> Result<JobDone, AppError> {
     let mode_str = mode.as_str();
+    if matches!(
+        mode,
+        CacheJobMode::Ocr | CacheJobMode::OcrRebuild | CacheJobMode::OcrClear
+    ) {
+        return crate::ocr::run(app, root_id, root, mode, settings, cancel, started);
+    }
     if mode == CacheJobMode::ScanCache {
         return run_scan_cache_job(app, root_id, root, mode_str, cancel, started);
     }

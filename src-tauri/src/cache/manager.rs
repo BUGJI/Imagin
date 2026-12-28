@@ -13,7 +13,8 @@ use crate::error::AppError;
 use crate::models::{CacheSettings, RunningJob};
 use crate::state::AppState;
 
-/// 缓存维护模式（对齐 image_browser 的四个维护工具）：
+/// 缓存维护模式：
+/// - ocr / ocr-rebuild / ocr-clear：增量识别、重识别和清除文字缓存
 /// - update     ：增量扫描新增/修改/删除的图片，并补齐缺失缩略图
 /// - rebuild    ：忽略已有缩略图，按当前设置全部重新生成
 /// - scan-cache ：扫描已有缓存缩略图并回填索引，不重新生成缩略图
@@ -24,6 +25,9 @@ pub enum CacheJobMode {
     Rebuild,
     ScanCache,
     Clean,
+    Ocr,
+    OcrRebuild,
+    OcrClear,
 }
 
 impl CacheJobMode {
@@ -33,6 +37,9 @@ impl CacheJobMode {
             "rebuild" => Ok(Self::Rebuild),
             "scan-cache" => Ok(Self::ScanCache),
             "clean" => Ok(Self::Clean),
+            "ocr" => Ok(Self::Ocr),
+            "ocr-rebuild" => Ok(Self::OcrRebuild),
+            "ocr-clear" => Ok(Self::OcrClear),
             other => Err(AppError::with_detail("unknownCacheMode", other)),
         }
     }
@@ -43,11 +50,15 @@ impl CacheJobMode {
             Self::Rebuild => "rebuild",
             Self::ScanCache => "scan-cache",
             Self::Clean => "clean",
+            Self::Ocr => "ocr",
+            Self::OcrRebuild => "ocr-rebuild",
+            Self::OcrClear => "ocr-clear",
         }
     }
 
     fn initial_phase(self) -> &'static str {
         match self {
+            Self::Ocr | Self::OcrRebuild | Self::OcrClear => "ocr",
             Self::ScanCache => "scan-cache",
             Self::Clean => "clean",
             _ => "scan",
@@ -220,7 +231,9 @@ impl JobManager {
                 app_handle.state::<AppState>().jobs.finish(root_id);
                 // 先通知前端刷新图库，再发出任务完成事件：前端在关闭遮罩前等待列表刷新完成，
                 // 避免遮罩关闭瞬间新条目仍以旧状态（无缩略图）请求原图。
-                if job_changed_library(&done) {
+                if done.mode.starts_with("ocr") {
+                    let _ = app_handle.emit("ocr-index-changed", root_id);
+                } else if job_changed_library(&done) {
                     emit_library_changed(&app_handle, root_id);
                 }
                 let _ = app_handle.emit(EVENT_JOB_DONE, &done);
@@ -247,6 +260,9 @@ mod tests {
             ("rebuild", CacheJobMode::Rebuild),
             ("scan-cache", CacheJobMode::ScanCache),
             ("clean", CacheJobMode::Clean),
+            ("ocr", CacheJobMode::Ocr),
+            ("ocr-rebuild", CacheJobMode::OcrRebuild),
+            ("ocr-clear", CacheJobMode::OcrClear),
         ] {
             assert_eq!(CacheJobMode::parse(raw).unwrap(), mode);
             assert_eq!(mode.as_str(), raw);

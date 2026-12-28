@@ -59,6 +59,8 @@ export const SETTINGS = {
   cardNameMode: { type: 'enum', default: 'hover', values: ['none', 'hover', 'always'] },
   cardExtMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
   cardFavMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
+  // 搜索命中信息浮层（来源标签、文件名、OCR 摘要）
+  cardMatchMode: { type: 'enum', default: 'always', values: ['none', 'hover', 'always'] },
   lightboxWheelAction: { type: 'enum', default: 'zoom', values: ['zoom', 'navigate'] },
   // 灯箱 Ctrl+C 复制行为：file = 复制原文件；content = 复制图片内容（位图）
   lightboxCopyAction: { type: 'enum', default: 'file', values: ['file', 'content'] },
@@ -109,6 +111,11 @@ export const SETTINGS = {
   // ---------- 收藏 / 标签 ----------
   favoritesEnabled: { type: 'bool', default: true },
   tagsEnabled: { type: 'bool', default: true },
+
+  ocrEnabled: { type: 'bool', default: false },
+  ocrAutoAfterUpdate: { type: 'bool', default: false },
+  ocrMinConfidence: { type: 'number', default: 50, min: 0, max: 100, precision: 0 },
+  ocrThreads: { type: 'number', default: 2, min: 1, max: 4, precision: 0 },
 
   // ---------- 缓存（对应后端 CacheSettings 的 thumbWidth / thumbQuality / decodeMemoryBudgetMb） ----------
   thumbWidth: { type: 'number', default: 512, min: 64, max: 4096 },
@@ -201,6 +208,7 @@ export type SettingsSection =
   | 'lightbox'
   | 'shortcuts'
   | 'cache'
+  | 'ocr'
   | 'favorites'
   | 'tags'
   | 'dev-options'

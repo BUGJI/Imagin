@@ -39,6 +39,8 @@ export const itemZoom = useSetting('itemZoom', { shouldPersist: () => rememberZo
 export const cardNameMode = useSetting('cardNameMode')
 export const cardExtMode = useSetting('cardExtMode')
 export const favoriteButtonMode = useSetting('cardFavMode')
+/** 搜索命中信息浮层的显示方式：不显示 / 悬停显示 / 一直显示 */
+export const cardMatchMode = useSetting('cardMatchMode')
 export const animationsEnabled = useSetting('animationsEnabled')
 export const disableBlur = useSetting('disableBlur')
 export const nativeTitlebar = useSetting('nativeTitlebar')

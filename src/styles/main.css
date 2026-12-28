@@ -2271,6 +2271,58 @@ code {
   opacity: 1;
 }
 
+.ocr-hit {
+  position: absolute;
+  inset: auto 0 0;
+  z-index: 2;
+  padding: 26px var(--s2) var(--s2);
+  background: linear-gradient(transparent, rgb(0 0 0 / 82%) 48%);
+  color: white;
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.ocr-hit span {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--r-sm);
+  background: var(--panel);
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.ocr-hit div {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.grid-canvas.name-none .ocr-file {
+  display: none;
+}
+
+.grid-canvas.match-none .ocr-hit {
+  display: none;
+}
+
+.grid-canvas.match-hover .ocr-hit,
+.grid-canvas.name-hover .ocr-file {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.grid-canvas.match-hover .image-card:hover .ocr-hit,
+.grid-canvas.match-hover .image-card:focus-visible .ocr-hit,
+.grid-canvas.name-hover .image-card:hover .ocr-file,
+.grid-canvas.name-hover .image-card:focus-visible .ocr-file {
+  opacity: 1;
+}
+
+.grid-canvas.match-always .ocr-hit,
+.grid-canvas.name-always .ocr-file {
+  opacity: 1;
+}
+
 .card-name {
   position: absolute;
   left: 0;

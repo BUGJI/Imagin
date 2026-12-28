@@ -2,7 +2,7 @@
 import { computed, ref, watch } from 'vue'
 import { CircleCheck } from 'lucide-vue-next'
 
-import type { CacheJobMode, RootInfo } from '../../api/types'
+import type { RootInfo } from '../../api/types'
 import { t } from '../../i18n'
 import { enqueue, job } from '../../stores/job'
 import { activeRoot, library } from '../../stores/library'
@@ -60,7 +60,7 @@ watch(
   { immediate: true },
 )
 
-function runMaintenance(mode: Exclude<CacheJobMode, 'rebuild'>): void {
+function runMaintenance(mode: 'update' | 'scan-cache' | 'clean'): void {
   const root = maintainRoot.value
   if (!root || !canMaintain.value) return
   if (enqueue(root.id, mode)) {

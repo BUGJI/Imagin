@@ -6,6 +6,7 @@ import { useMasonry, type LayoutBox } from '../composables/useMasonry'
 import { imageItems, library } from '../stores/library'
 import {
   cardExtMode,
+  cardMatchMode,
   cardNameMode,
   effectiveFavoriteButtonMode,
   imageBufferLazy,
@@ -229,7 +230,12 @@ defineExpose({ focusCard })
   <div ref="viewport" class="grid-viewport" @scroll.passive="onScroll">
     <div
       class="grid-canvas"
-      :class="[`name-${cardNameMode}`, `ext-${cardExtMode}`, `fav-${effectiveFavoriteButtonMode}`]"
+      :class="[
+        `name-${cardNameMode}`,
+        `ext-${cardExtMode}`,
+        `fav-${effectiveFavoriteButtonMode}`,
+        `match-${cardMatchMode}`,
+      ]"
       :style="{ height: `${layout.totalHeight}px` }"
     >
       <ImageCard

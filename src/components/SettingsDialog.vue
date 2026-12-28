@@ -19,6 +19,7 @@ import FoldersPage from './settings/FoldersPage.vue'
 import GridPage from './settings/GridPage.vue'
 import InterfacePage from './settings/InterfacePage.vue'
 import LightboxPage from './settings/LightboxPage.vue'
+import OcrPage from './settings/OcrPage.vue'
 import SettingsNav from './settings/SettingsNav.vue'
 import ShortcutsPage from './settings/ShortcutsPage.vue'
 import TagsPage from './settings/TagsPage.vue'
@@ -49,6 +50,7 @@ const pageMap: Record<SettingsSection, Component> = {
   lightbox: LightboxPage,
   shortcuts: ShortcutsPage,
   cache: CachePage,
+  ocr: OcrPage,
   favorites: FavoritesPage,
   tags: TagsPage,
   'dev-options': DevOptionsPage,
