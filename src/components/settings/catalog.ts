@@ -31,6 +31,7 @@ export const SETTINGS_PAGES: Record<SettingsSection, SettingsPageInfo> = {
   favorites: { group: 'library' },
   tags: { group: 'library' },
   cache: { group: 'library' },
+  ocr: { group: 'library' },
   'dev-options': { group: null },
   about: { group: null },
 }
@@ -105,6 +106,10 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'thumbWidth', section: 'cache' },
   { key: 'thumbQuality', section: 'cache' },
   { key: 'decodeMemoryBudgetMb', section: 'cache' },
+  { key: 'ocrEnabled', section: 'ocr' },
+  { key: 'ocrAutoAfterUpdate', section: 'ocr' },
+  { key: 'ocrMinConfidence', section: 'ocr' },
+  { key: 'ocrThreads', section: 'ocr' },
 
   // ---------- 快捷键 ----------
   { key: 'lightboxCopyAction', section: 'shortcuts' },

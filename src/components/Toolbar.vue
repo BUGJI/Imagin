@@ -39,6 +39,7 @@ import {
   searchText,
   selectRoot,
 } from '../stores/library'
+import { model as ocrModel, ocrEnabled, downloadPercent } from '../stores/ocr'
 import { ZOOM_MIN, itemZoom, viewMode, zoomMax } from '../stores/preferences'
 import { rootManagerOpen } from '../stores/rootManager'
 import { rootDisplayName } from '../stores/rootPrefs'
@@ -211,14 +212,17 @@ defineExpose({ focusSearch })
       </div>
 
       <div class="tb-actions">
+        <span v-if="ocrModel?.downloading" class="tb-meta" role="status">
+          {{ t('ocr.downloadProgress', { percent: downloadPercent }) }}
+        </span>
         <el-input
           ref="searchRef"
           v-model="searchText"
           class="search-box"
           :disabled="!activeRoot"
-          :placeholder="t('toolbar.searchPlaceholder')"
-          :aria-label="t('toolbar.searchPlaceholder')"
-          :title="t('toolbar.searchTitle')"
+          :placeholder="t(ocrEnabled ? 'ocr.search' : 'toolbar.searchPlaceholder')"
+          :aria-label="t(ocrEnabled ? 'ocr.search' : 'toolbar.searchPlaceholder')"
+          :title="t(ocrEnabled ? 'ocr.searchHint' : 'toolbar.searchTitle')"
           clearable
           @input="onSearchInput"
           @clear="clearSearch"

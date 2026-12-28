@@ -3,6 +3,7 @@ mod commands;
 mod db;
 pub mod error;
 pub mod models;
+mod ocr;
 mod protocol;
 mod state;
 mod tray;
@@ -32,6 +33,7 @@ pub fn run() {
             let app_state =
                 state::AppState::new(app_db).map_err(|e| std::io::Error::other(e.to_string()))?;
             app.manage(app_state);
+            app.manage(ocr::Models::new(&data_dir));
             app.manage(window_state::WindowStateTracker::default());
             tray::setup_tray(app)?;
             window_state::init(app.handle());
@@ -55,6 +57,12 @@ pub fn run() {
             commands::open_root,
             commands::get_images,
             commands::search_images,
+            ocr::ocr_model_status,
+            ocr::download_ocr_model,
+            ocr::cancel_ocr_download,
+            ocr::remove_ocr_model,
+            ocr::ocr_stats,
+            ocr::ocr_document,
             commands::list_folders,
             commands::reveal_image,
             commands::copy_image_file,

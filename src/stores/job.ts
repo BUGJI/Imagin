@@ -4,13 +4,12 @@ import * as api from '../api/backend'
 import type { CacheJobMode, JobDone, JobProgress, RunningJob } from '../api/types'
 import { t, tp } from '../i18n'
 import { formatDuration } from '../utils/format'
+import { queueJob, type QueuedJob } from '../utils/jobQueue'
 import { flushLibraryChanges, onLibraryChanged } from './library'
+import { ocrAuto, ocrEnabled, refreshOcrSearch } from './ocr'
 import { errorText, toast } from './toast'
 
-export interface QueuedJob {
-  rootId: number
-  mode: CacheJobMode
-}
+export type { QueuedJob } from '../utils/jobQueue'
 
 /** 缓存任务模式的本地化名称 */
 export function jobModeLabel(mode: CacheJobMode): string {
@@ -30,6 +29,7 @@ let startInFlight = false
 const unlisteners: Array<() => void> = []
 
 function initialPhase(mode: CacheJobMode): string {
+  if (mode.startsWith('ocr')) return 'ocr'
   if (mode === 'scan-cache') return 'scan-cache'
   if (mode === 'clean') return 'clean'
   return 'scan'
@@ -80,8 +80,18 @@ async function handleDone(d: JobDone): Promise<void> {
   }
 
   const label = jobModeLabel(d.mode)
+  if (d.mode.startsWith('ocr')) refreshOcrSearch()
   if (d.error) {
     toast.error(t('job.failed', { label, detail: errorText(d.error) }))
+  } else if (d.mode === 'ocr-clear') {
+    toast.success(t('ocr.cleared'))
+  } else if (d.mode.startsWith('ocr')) {
+    const text = t(d.cancelled ? 'ocr.stopped' : 'ocr.finished', {
+      processed: d.processed, total: d.total, found: d.succeeded,
+      empty: d.processed - d.succeeded - d.failed, failed: d.failed,
+    })
+    if (d.failed || d.cancelled) toast.info(text)
+    else toast.success(text)
   } else if (d.cancelled) {
     const kept = d.succeeded > 0 ? tp('job.kept', d.succeeded) : ''
     const incomplete = !d.scanComplete ? t('job.cancelledIncomplete') : ''
@@ -119,6 +129,13 @@ async function handleDone(d: JobDone): Promise<void> {
       else toast.success(text)
     }
   }
+  if (d.mode === 'update' && !d.error && !d.cancelled && d.scanComplete && ocrEnabled.value && ocrAuto.value) {
+    const status = await api.ocrModel().catch(() => null)
+    if (status?.installed && ocrEnabled.value && ocrAuto.value &&
+        !job.queue.some((q) => q.rootId === d.rootId && q.mode.startsWith('ocr'))) {
+      queueJob(job.queue, job.running, d.rootId, 'ocr')
+    }
+  }
   await pump()
 }
 
@@ -140,7 +157,7 @@ async function pump(): Promise<void> {
     // 后端可能已有任务在运行（状态不同步时）：同步后等待其完成事件再继续出队。
     const status = await api.getJobStatus().catch(() => null)
     if (status) {
-      if (!job.queue.some((q) => q.rootId === next.rootId)) job.queue.unshift(next)
+      job.queue.unshift(next)
       job.running = status
       job.progress = zeroProgress(status.rootId, status.mode, status.phase)
       return
@@ -199,8 +216,7 @@ export function disposeJob(): void {
  * 根目录被移除时，把它在本地队列中尚未开始的任务一并移除。
  */
 export function dropQueuedJob(rootId: number): void {
-  const index = job.queue.findIndex((q) => q.rootId === rootId)
-  if (index >= 0) job.queue.splice(index, 1)
+  job.queue = job.queue.filter((q) => q.rootId !== rootId)
 }
 
 /**
@@ -209,13 +225,7 @@ export function dropQueuedJob(rootId: number): void {
  * 但 rebuild 可以排队覆盖正在进行的增量任务）。
  */
 export function enqueue(rootId: number, mode: CacheJobMode = 'update'): boolean {
-  const queued = job.queue.find((q) => q.rootId === rootId)
-  if (queued) {
-    queued.mode = mode
-    return true
-  }
-  if (job.running && job.running.rootId === rootId && mode !== 'rebuild') return false
-  job.queue.push({ rootId, mode })
+  if (!queueJob(job.queue, job.running, rootId, mode)) return false
   void pump()
   return true
 }

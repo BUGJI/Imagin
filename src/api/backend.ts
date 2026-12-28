@@ -11,6 +11,9 @@ import type {
   JobDone,
   JobProgress,
   LibraryChanged,
+  OcrDocument,
+  OcrModel,
+  OcrStats,
   RootInfo,
   RunningJob,
   TagInfo,
@@ -163,6 +166,14 @@ export function resolveCloseRequest(action: CloseRequestAction): Promise<void> {
 export function startCacheJob(rootId: number, mode: CacheJobMode): Promise<void> {
   return invoke<void>('start_cache_job', { rootId, mode })
 }
+
+export const ocrModel = () => invoke<OcrModel>('ocr_model_status')
+export const installOcr = () => invoke<void>('download_ocr_model')
+export const cancelOcrDownload = () => invoke<void>('cancel_ocr_download')
+export const removeOcr = () => invoke<void>('remove_ocr_model')
+export const ocrStats = (rootId: number) => invoke<OcrStats>('ocr_stats', { rootId })
+export const ocrDocument = ({ rootId, rel }: ImageItem) =>
+  invoke<OcrDocument | null>('ocr_document', { rootId, rel })
 
 export function cancelCacheJob(): Promise<boolean> {
   return invoke<boolean>('cancel_cache_job')

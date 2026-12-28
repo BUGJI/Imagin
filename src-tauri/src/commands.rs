@@ -257,12 +257,12 @@ pub fn get_images(
     cache_db::list_images(&root, root_id, &folder).map_err(db_error)
 }
 
-/// 跨根目录按文件名搜索（回车触发，支持 `*` / `?` 通配符）。
+/// 跨目录搜索，启用 OCR 后合并文本命中。通配符始终只匹配文件名。
 #[tauri::command]
-pub fn search_images(
+pub async fn search_images(
     state: State<'_, AppState>,
     query: String,
-) -> Result<Vec<ImageItem>, AppError> {
+) -> Result<Vec<crate::ocr::Hit>, AppError> {
     let rows = state.db.list_root_rows().map_err(db_error)?;
     let mut roots: Vec<(i64, PathBuf)> = Vec::with_capacity(rows.len());
     for row in rows {
@@ -270,7 +270,11 @@ pub fn search_images(
             roots.push((row.id, path));
         }
     }
-    cache_db::search_images(&roots, &query).map_err(db_error)
+    let enabled = crate::ocr::enabled(&state);
+    tauri::async_runtime::spawn_blocking(move || crate::ocr::search(&roots, &query, enabled))
+        .await
+        .map_err(db_error)?
+        .map_err(db_error)
 }
 
 #[tauri::command]
@@ -662,9 +666,20 @@ pub fn start_cache_job(
 ) -> Result<(), AppError> {
     let mode = crate::cache::job::CacheJobMode::parse(&mode)?;
     let settings = state.cache_settings().map_err(db_error)?;
-    state
-        .jobs
-        .start(&app, root_id, || state.root_path(root_id), settings, mode)
+    let start = || {
+        state
+            .jobs
+            .start(&app, root_id, || state.root_path(root_id), settings, mode)
+    };
+    use crate::cache::job::CacheJobMode;
+    if matches!(mode, CacheJobMode::Ocr | CacheJobMode::OcrRebuild) {
+        use tauri::Manager;
+        if !crate::ocr::enabled(&state) {
+            return Err(AppError::new("ocrDisabled"));
+        }
+        return app.state::<crate::ocr::Models>().with_installed(start);
+    }
+    start()
 }
 
 #[tauri::command]

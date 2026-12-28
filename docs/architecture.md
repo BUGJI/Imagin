@@ -9,7 +9,7 @@
 ```text
 <folder>/
 ├── .imagin_cache/
-│   ├── cache.db                 # SQLite (WAL)：索引 + 缩略图状态
+│   ├── cache.db                 # SQLite (WAL)：索引、缩略图状态、可选 OCR 文字与索引
 │   └── thumbs/
 │       └── 风景/山脉.jpg.webp    # 保留相对路径与原文件名，追加 .webp
 └── 风景/山脉.jpg
@@ -18,6 +18,30 @@
 - `files` 表记录相对路径、大小、mtime、原始尺寸、`thumb_state`（`pending` / `ok` / `failed`）、缩略图尺寸与体积、错误信息、`updated_at`
 - 应用级数据库保存根目录列表、设置、收藏与标签；Windows 路径为 `%APPDATA%\com.bugji.imagin\imagin.db`
 - 前端 Store 状态归属与跨 Store 协调规则见 [state-ownership.md](state-ownership.md)
+
+## OCR
+
+### 模型与任务
+
+- OCR 和索引更新后的自动识别分别默认关闭。安装时从 PaddlePaddle 的固定版本下载 [检测](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx) 和 [识别](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx) 模型及配置，校验长度与 SHA-256 后将暂存目录重命名为应用数据目录下的 `models/ocr/PP-OCRv5-mobile-v1`。取消下载后需重新下载。卸载只移除模型目录。
+- `ocr`、`ocr-rebuild`、`ocr-clear` 复用缓存任务队列。只有索引更新成功且扫描完整时才考虑自动追加增量识别。增量任务先检查是否有待处理记录，无需处理时跳过模型加载。
+- `pure-onnx-ocr` 使用 `tract-onnx` 在 CPU 上逐张推理，默认 2 个线程（1–4），按行过滤低置信度文字（默认阈值 50%）。沿用原图解码预算，透明区域合成白底，单张最多保存 20,000 个字符。推理期间不占用数据库写事务，结果分批提交。
+
+### 缓存与检索
+
+- 首次识别才在该根的 `cache.db` 创建 `ocr_docs` 和 `ocr_fts`。前者保存原文、归一化文本、最近成功的参数和最近尝试的参数。参数包括模型版本、引擎版本和置信度阈值。无文字也算成功。失败保留同一源文件的旧结果，相同参数下不会自动反复尝试。重建先重置尝试记录，取消后可增量续跑。
+- 识别时校验根路径和文件指纹，写入时复核索引中的大小与纳秒修改时间。更新索引发现文件变化或删除时，触发器同步删除旧文本与搜索索引。清除文字缓存只移除 OCR 表及触发器，不保证安全擦除数据库残留或外部备份。
+- 将文本做 NFKC 归一化、转小写并合并空白，每个 Unicode 标量编码成一个 ASCII 词元。使用 [FTS5 无内容表](https://www.sqlite.org/fts5.html#contentless_delete_tables)（`contentless_delete=1`）匹配连续词元，再用归一化文本复核子串。单个汉字、英文片段和数字片段可查，标点与空格保留位置。只有标点的查询、带通配符的查询或 OCR 关闭时沿用文件名搜索。
+- 跨根先按全文、整行、行首、子串及命中次数、置信度和长度对文字命中排序，再合并文件名结果，按根 ID 和相对路径去重。缺少 OCR 表时仍可搜索文件名。大量命中时仍需构造和排序完整结果集。
+
+### 手动验证
+
+常规测试不联网下载权重。下面两项按需运行。第一项生成 10 万条合成短文本，校验命中数并报告后端查询耗时。第二项需将 `IMAGIN_OCR_PACK` 指向已安装的模型目录（含 `det`、`rec`），`IMAGIN_OCR_FIXTURE` 指向一张白底黑字 PNG，分三行写「图片文字搜索」「GitHub Imagin」「订单编号 20261228」。测试将样张复制为 `a.png`，识别后用 `文字`、`hub`、`1228` 分别检索。
+
+```sh
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib benchmark_ocr_100k -- --ignored --nocapture
+cargo test --manifest-path src-tauri/Cargo.toml --locked --lib real_ocr_roundtrip -- --ignored --nocapture
+```
 
 ## 索引与缩略图任务
 

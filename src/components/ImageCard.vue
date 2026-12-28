@@ -8,6 +8,7 @@ import { toggleFavoriteAndSync } from '../stores/coordinator'
 import { isFavorite } from '../stores/favorites'
 import { copyImageFile, copyImagePath } from '../stores/imageActions'
 import { job } from '../stores/job'
+import { ocrEnabled } from '../stores/ocr'
 import { effectiveFavoriteButtonMode } from '../stores/preferences'
 import { origImageVersion } from '../utils/imageKey'
 import { imageUrl } from '../utils/url'
@@ -175,6 +176,11 @@ async function onToggleFav(): Promise<void> {
 
     <div v-if="usingOrig && loaded" class="card-badge orig">{{ t('imageCard.original') }}</div>
     <div class="card-badge right card-ext">{{ item.ext.toUpperCase() }}</div>
-    <div class="card-name">{{ item.name }}</div>
+    <div v-if="ocrEnabled && item.matched" class="ocr-hit" :title="item.snippet || item.name">
+      <span>{{ t(`ocr.match.${item.matched}`) }}</span>
+      <div class="ocr-file">{{ item.name }}</div>
+      <div v-if="item.snippet">{{ item.snippet }}</div>
+    </div>
+    <div v-else class="card-name">{{ item.name }}</div>
   </div>
 </template>

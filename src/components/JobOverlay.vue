@@ -33,13 +33,18 @@ const rootName = computed(() => {
   return root ? rootDisplayName(root) : ''
 })
 
-const indeterminate = computed(() => phase.value === 'scan' || phase.value === 'refresh')
+const indeterminate = computed(() => phase.value === 'scan' || phase.value === 'refresh' ||
+  (phase.value === 'ocr' && !job.progress?.total))
 
 const statusText = computed(() => {
   if (!job.running) return ''
   const p = job.progress
   if (phase.value === 'refresh') {
     return t('jobOverlay.refreshing')
+  }
+  if (phase.value === 'ocr') {
+    if (job.running.mode === 'ocr-clear') return t('jobs.modes.ocr-clear')
+    return p?.total ? t('ocr.progress', { processed: p.processed, total: p.total }) : t('ocr.preparing')
   }
   if (phase.value === 'scan') {
     const errors = p?.scanErrors ? tp('jobOverlay.scanErrors', p.scanErrors) : ''
@@ -62,6 +67,9 @@ const statusText = computed(() => {
 
 const detailText = computed(() => {
   const p = job.progress
+  if (p && phase.value === 'ocr') return t('ocr.details', {
+    found: p.succeeded, empty: p.processed - p.succeeded - p.failed, failed: p.failed,
+  })
   if (phase.value !== 'thumb' || !p) return ''
   const parts: string[] = []
   if (p.succeeded > 0) parts.push(t('jobOverlay.succeeded', { count: p.succeeded }))
@@ -160,7 +168,7 @@ function onDialogKeydown(event: KeyboardEvent): void {
         </div>
 
         <div class="job-dialog-actions">
-          <el-button type="danger" plain :loading="job.cancelling" @click="cancelJob">
+          <el-button v-if="job.running?.mode !== 'ocr-clear'" type="danger" plain :loading="job.cancelling" @click="cancelJob">
             <Square v-if="!job.cancelling" :size="13" />
             <span>{{ job.cancelling ? t('jobOverlay.cancelling') : t('jobOverlay.cancelTask') }}</span>
           </el-button>
