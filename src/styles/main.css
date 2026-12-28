@@ -2301,6 +2301,28 @@ code {
   display: none;
 }
 
+.grid-canvas.match-none .ocr-hit {
+  display: none;
+}
+
+.grid-canvas.match-hover .ocr-hit,
+.grid-canvas.name-hover .ocr-file {
+  opacity: 0;
+  transition: opacity 0.16s ease;
+}
+
+.grid-canvas.match-hover .image-card:hover .ocr-hit,
+.grid-canvas.match-hover .image-card:focus-visible .ocr-hit,
+.grid-canvas.name-hover .image-card:hover .ocr-file,
+.grid-canvas.name-hover .image-card:focus-visible .ocr-file {
+  opacity: 1;
+}
+
+.grid-canvas.match-always .ocr-hit,
+.grid-canvas.name-always .ocr-file {
+  opacity: 1;
+}
+
 .card-name {
   position: absolute;
   left: 0;

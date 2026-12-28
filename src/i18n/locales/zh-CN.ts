@@ -450,6 +450,8 @@ const zhCN = {
       extAria: '格式角标显示方式',
       fav: '收藏按钮',
       favAria: '收藏按钮显示方式',
+      match: '匹配信息',
+      matchAria: '匹配信息显示方式',
       none: '隐藏',
       hover: '悬停',
       always: '常显',
@@ -748,6 +750,11 @@ const zhCN = {
         label: '收藏按钮',
         desc: '隐藏 / 悬停 / 常显',
         keywords: ['收藏', '星标', '星', '按钮', '卡片', '显示', '隐藏', '悬停', '常显'],
+      },
+      cardMatchMode: {
+        label: '匹配信息',
+        desc: '搜索命中时的来源标签、文件名与文字摘要',
+        keywords: ['OCR', '匹配', '来源', '摘要', '命中', '搜索结果', '卡片', '显示', '隐藏', '悬停', '常显'],
       },
       lightboxWheelAction: {
         label: '滚轮行为',

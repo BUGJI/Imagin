@@ -455,6 +455,8 @@ const enUS: MessageSchema = {
       extAria: 'Format badge display',
       fav: 'Favorite button',
       favAria: 'Favorite button display',
+      match: 'Match info',
+      matchAria: 'Match info display',
       none: 'Hidden',
       hover: 'On hover',
       always: 'Always',
@@ -763,6 +765,11 @@ const enUS: MessageSchema = {
         label: 'Favorite button',
         desc: 'Hidden / on hover / always',
         keywords: ['favorite', 'star', 'button', 'card', 'show', 'hide', 'hover', 'always'],
+      },
+      cardMatchMode: {
+        label: 'Match info',
+        desc: 'Source badge, file name and text snippet for search hits',
+        keywords: ['match', 'source', 'snippet', 'ocr', 'search', 'result', 'hit', 'card', 'show', 'hide', 'hover', 'always'],
       },
       lightboxWheelAction: {
         label: 'Mouse wheel action',

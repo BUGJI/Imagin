@@ -59,6 +59,8 @@ export const SETTINGS = {
   cardNameMode: { type: 'enum', default: 'hover', values: ['none', 'hover', 'always'] },
   cardExtMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
   cardFavMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
+  // 搜索命中信息浮层（来源标签、文件名、OCR 摘要）
+  cardMatchMode: { type: 'enum', default: 'always', values: ['none', 'hover', 'always'] },
   lightboxWheelAction: { type: 'enum', default: 'zoom', values: ['zoom', 'navigate'] },
   // 灯箱 Ctrl+C 复制行为：file = 复制原文件；content = 复制图片内容（位图）
   lightboxCopyAction: { type: 'enum', default: 'file', values: ['file', 'content'] },

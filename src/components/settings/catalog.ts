@@ -95,6 +95,7 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'cardNameMode', section: 'card' },
   { key: 'cardExtMode', section: 'card' },
   { key: 'cardFavMode', section: 'card' },
+  { key: 'cardMatchMode', section: 'card' },
 
   // ---------- 灯箱 ----------
   { key: 'lightboxWheelAction', section: 'lightbox' },
