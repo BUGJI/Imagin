@@ -66,13 +66,20 @@
 - 启动时按保存几何恢复，并按当前显示器工作区校验：选取重叠面积最大的显示器，收敛尺寸并把窗口移回工作区内；完全不可见或数据非法时沿用默认居中窗口
 - 关闭 `rememberWindowState` 时立即清除已保存的 `windowState`；退出时若该设置为关闭也不会写回
 
-## 更新检测
+## 更新检测与安装
 
-- 后端命令 `check_for_update` 请求 GitHub API `repos/BUGJI/Imagin/releases/latest`（仅返回已发布、非草稿、非预发布 Release），按 `vX.X.X` 解析 tag 并与 `Cargo.toml` 当前版本做数值比较
+- 更新方式由 `updateMode` 设置二选一：`release`（默认）跳转 GitHub Release 发布页，`inApp` 使用 Tauri Updater 在应用内下载并安装签名更新包
+- 发布页模式走后端命令 `check_for_update`：请求 GitHub API `repos/BUGJI/Imagin/releases/latest`（仅返回已发布、非草稿、非预发布 Release），按 `vX.X.X` 解析 tag 并与 `Cargo.toml` 当前版本做数值比较
 - 远端暂无 Release（API 404）视为正常状态，返回 `latestVersion: null` 与仓库 Releases 页链接，不作为错误提示
 - 请求带 `User-Agent`、5 秒连接超时与 10 秒总超时；网络失败或非 2xx 响应返回可读错误
-- 前端 `stores/updater.ts` 在界面挂载后异步触发自动检查（受 `autoCheckUpdates` 设置与 24 小时节流控制，仅成功检查写入节流时间）；手动检查不受限制
+- 应用内模式使用 `tauri-plugin-updater` 请求 `https://github.com/BUGJI/Imagin/releases/latest/download/latest.json`，校验公钥后下载安装；Windows 使用 `passive` 安装模式，macOS / Linux 安装后需点击「重启并完成更新」调用 `tauri-plugin-process` 重启
+- 应用内检查失败（尚无 `latest.json`、签名/网络/平台不支持等）时自动回退到发布页模式，检测到新版本后显示回退提示；应用内下载或安装失败时保留更新信息，可重试或手动打开发布页
+- 自动检查时机由 `updateCheckInterval` 控制：`startup` 仅启动时、`hourly`、`every3h`、`every6h`、`every12h`、`daily`（默认）、`weekly`、`monthly`（按 30 天）
+- 启动时若从未成功检查或已超过当前周期则立即检查；未到期则按上次成功检查时间安排定时器。定时周期内成功检查后重新计时，自动检查失败则从失败时刻起等待一个完整周期再重试；仅成功检查写入 `localStorage` 的 `imagin.updateLastCheck`。`setTimeout` 超过 32 位范围的「每月」等长周期按 12 小时分段续接
+- 手动检查不受自动检查开关与周期限制；修改检测时机后立即按新周期重新排程，修改更新方式会使进行中的旧检查结果失效并按需重新检查
+- 应用内下载/安装进度写入 `updater` store 的 `downloadedBytes` / `totalBytes`，期间阻止新的检查与再次安装
 - `open_release_url` 仅允许打开 `https://github.com/BUGJI/Imagin/releases` 下的链接，并通过系统默认浏览器打开
+- 打包配置开启 `bundle.createUpdaterArtifacts`；Release workflow 需要 `TAURI_SIGNING_PRIVATE_KEY`（及可选密码）Secret 才能生成签名更新包与 `latest.json`，且草稿 Release 需发布后客户端才能获取更新清单
 
 ## 异常与 panic 策略
 

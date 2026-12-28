@@ -3994,6 +3994,8 @@ code {
 .update-actions {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
   gap: var(--s2);
   flex-shrink: 0;
 }
@@ -4008,6 +4010,26 @@ code {
 }
 
 .update-status-error {
+  color: var(--danger);
+}
+
+.update-progress {
+  margin-top: var(--s2);
+  max-width: 280px;
+}
+
+.update-progress .el-progress-bar__outer {
+  background-color: var(--panel);
+}
+
+.update-note {
+  margin-top: var(--s1);
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+}
+
+.update-note-error {
   color: var(--danger);
 }
 

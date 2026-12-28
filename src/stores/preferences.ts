@@ -70,8 +70,14 @@ export const imageTallCap = useSetting('imageTallCap')
 export const thumbFilter = useSetting('thumbFilter')
 export const thumbSkipMaxBytes = useSetting('thumbSkipMaxBytes')
 export const scanExcludeHidden = useSetting('scanExcludeHidden')
-/** 启动时自动检测远端 Release 是否有新版本 */
+/** 启动时及按设定时机自动检测远端 Release 是否有新版本 */
 export const autoCheckUpdates = useSetting('autoCheckUpdates')
+/** 自动检查时机：仅启动时或固定时间间隔 */
+export type UpdateCheckInterval = SettingValue<'updateCheckInterval'>
+export const updateCheckInterval = useSetting('updateCheckInterval')
+/** 更新方式：跳转发布页 / 应用内下载安装 */
+export type UpdateMode = SettingValue<'updateMode'>
+export const updateMode = useSetting('updateMode')
 
 /** 开发者选项页内的可调策略（关闭开发者选项时全部恢复默认值） */
 export const DEV_OPTION_KEYS = [

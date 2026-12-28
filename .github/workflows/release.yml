@@ -10,64 +10,145 @@ concurrency:
   cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  publish:
-    name: 发布 (${{ matrix.name }})
+  preflight:
+    name: 发布预检
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: 校验发布标签与版本号
+        shell: bash
+        run: node scripts/check-release-version.mjs "$GITHUB_REF_NAME"
+
+      - name: 校验应用内更新签名密钥
+        shell: bash
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          if [ -z "$TAURI_SIGNING_PRIVATE_KEY" ]; then
+            echo "::error::缺少仓库 Secret TAURI_SIGNING_PRIVATE_KEY，无法生成应用内更新包与 latest.json"
+            exit 1
+          fi
+
+  checks:
+    name: 发布前检查
+    needs: preflight
+    uses: ./.github/workflows/check.yml
+
+  create-release:
+    name: 创建草稿 Release
+    needs: [preflight, checks]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: release
+    permissions:
+      contents: write
+    outputs:
+      release_id: ${{ steps.release.outputs.release_id }}
+    steps:
+      - name: 创建或复用草稿 Release
+        id: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          existing_id=$(gh api --paginate "repos/$REPO/releases?per_page=100" \
+            --jq ".[] | select(.tag_name == \"$TAG\" and .draft == true) | .id" | head -n 1 || true)
+          if [ -n "$existing_id" ]; then
+            echo "复用已有草稿 Release #$existing_id"
+            echo "release_id=$existing_id" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          body=$(cat <<'BODY'
+          Imagin ${{ github.ref_name }} 桌面安装包。
+
+          - Windows：`.exe`（NSIS）或 `.msi`
+          - Linux：`.deb`、`.rpm` 或 `.AppImage`
+          - macOS：`.dmg`（Apple Silicon 与 Intel 分别下载）
+
+          当前为未签名构建，首次打开时系统可能提示需要手动允许。
+          BODY
+          )
+          release_id=$(gh api "repos/$REPO/releases" \
+            --method POST \
+            -f tag_name="$TAG" \
+            -f name="Imagin $TAG" \
+            -f body="$body" \
+            -F draft=true \
+            -F prerelease=false \
+            -F generate_release_notes=true \
+            --jq .id)
+          echo "release_id=$release_id" >> "$GITHUB_OUTPUT"
+
+  build:
+    name: 构建 (${{ matrix.name }})
+    needs: [preflight, create-release]
+    runs-on: ${{ matrix.platform }}
+    timeout-minutes: 60
+    permissions:
+      contents: write
     strategy:
       fail-fast: false
       matrix:
         include:
           - name: Windows x64
             platform: windows-latest
+            artifact: windows-x64
             args: ''
           - name: Linux x64
             platform: ubuntu-22.04
+            artifact: linux-x64
             args: ''
           - name: macOS Apple Silicon
             platform: macos-latest
+            artifact: macos-arm64
             args: '--target aarch64-apple-darwin'
           - name: macOS Intel
             platform: macos-latest
+            artifact: macos-x64
             args: '--target x86_64-apple-darwin'
-    runs-on: ${{ matrix.platform }}
-    timeout-minutes: 60
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
 
       - name: 安装 Linux 系统依赖
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y \
-            libwebkit2gtk-4.1-dev \
-            libayatana-appindicator3-dev \
-            librsvg2-dev \
-            patchelf \
-            libfuse2 \
-            rpm \
-            libxdo-dev \
-            libssl-dev \
-            build-essential \
-            curl wget file xdg-utils
+        uses: ./.github/actions/install-linux-deps
 
       - name: 安装 Node.js
-        uses: actions/setup-node@v6
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
-          node-version: 22
+          node-version-file: .nvmrc
           cache: npm
 
       - name: 安装 Rust 工具链
-        uses: dtolnay/rust-toolchain@stable
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
         with:
+          toolchain: '1.94.0'
           targets: ${{ runner.os == 'macOS' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - name: Rust 构建缓存
-        uses: Swatinem/rust-cache@v2
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
         with:
           workspaces: ./src-tauri -> target
           key: ${{ matrix.name }}
@@ -75,21 +156,93 @@ jobs:
       - name: 安装前端依赖
         run: npm ci
 
-      - name: 构建并发布草稿 Release
-        uses: tauri-apps/tauri-action@v1
+      - name: 构建并上传草稿 Release 资产
+        uses: tauri-apps/tauri-action@2bdb93444bec41549fade7826d20ae1631b599eb # v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
+          releaseId: ${{ needs.create-release.outputs.release_id }}
           tagName: ${{ github.ref_name }}
-          releaseName: 'Imagin ${{ github.ref_name }}'
-          releaseBody: |
-            Imagin ${{ github.ref_name }} 桌面安装包。
-
-            - Windows：`.exe`（NSIS）或 `.msi`
-            - Linux：`.deb`、`.rpm` 或 `.AppImage`
-            - macOS：`.dmg`（Apple Silicon 与 Intel 分别下载）
-
-            当前为未签名构建，首次打开时系统可能提示需要手动允许。
           releaseDraft: true
-          prerelease: false
+          uploadUpdaterJson: false
           args: ${{ matrix.args }}
+
+      - name: 上传更新包签名
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: updater-sigs-${{ matrix.artifact }}
+          path: |
+            src-tauri/target/release/bundle/**/*.sig
+            src-tauri/target/*/release/bundle/**/*.sig
+          if-no-files-found: error
+          retention-days: 1
+
+  publish-updater:
+    name: 发布更新清单与校验和
+    needs: [create-release, build]
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: 安装 Node.js
+        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version-file: .nvmrc
+
+      - name: 下载更新包签名
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: updater-sigs-*
+          path: updater-sigs
+          merge-multiple: true
+
+      - name: 生成 latest.json
+        shell: bash
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          node scripts/generate-latest-json.mjs \
+            --tag "$TAG" \
+            --repo "$REPO" \
+            --sig-dir updater-sigs \
+            --notes "Imagin $TAG 更新说明与下载：https://github.com/$REPO/releases/tag/$TAG" \
+            --output latest.json
+
+      - name: 下载 Release 资产并生成校验和
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh release download "$TAG" --repo "$REPO" --dir release-assets --clobber
+          find release-assets -maxdepth 1 -type f \
+            ! -name '*.sig' ! -name 'latest.json' ! -name 'SHA256SUMS' -printf '%f\n' \
+            | sort > checksum-files.txt
+          if [ ! -s checksum-files.txt ]; then
+            echo "::error::Release 中没有任何可计算校验和的安装包"
+            exit 1
+          fi
+          : > SHA256SUMS
+          while IFS= read -r file; do
+            (cd release-assets && sha256sum "$file") >> SHA256SUMS
+          done < checksum-files.txt
+          cat SHA256SUMS
+
+      - name: 上传 latest.json 与 SHA256SUMS
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: gh release upload "$TAG" latest.json SHA256SUMS --repo "$REPO" --clobber

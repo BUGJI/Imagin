@@ -136,8 +136,25 @@ export const SETTINGS = {
   scanExcludeHidden: { type: 'bool', default: true },
 
   // ---------- 更新 ----------
-  // 启动时自动检测 GitHub Release 是否有新版本
+  // 启动时及按设定时机自动检测 GitHub Release 是否有新版本
   autoCheckUpdates: { type: 'bool', default: true },
+  // 自动检查时机：仅启动时 / 每小时 / 每 3 小时 / 每 6 小时 / 每 12 小时 / 每天 / 每周 / 每月
+  updateCheckInterval: {
+    type: 'enum',
+    default: 'daily',
+    values: [
+      'startup',
+      'hourly',
+      'every3h',
+      'every6h',
+      'every12h',
+      'daily',
+      'weekly',
+      'monthly',
+    ],
+  },
+  // 更新方式：release = 跳转发布页；inApp = 应用内下载并安装（不可用时自动回退到发布页）
+  updateMode: { type: 'enum', default: 'release', values: ['release', 'inApp'] },
 } as const satisfies Record<string, SettingSpec>
 
 export type SettingKey = keyof typeof SETTINGS

@@ -4,7 +4,7 @@
 [![CI](https://github.com/BUGJI/Imagin/actions/workflows/ci.yml/badge.svg)](https://github.com/BUGJI/Imagin/actions/workflows/ci.yml)
 [![Tauri](https://img.shields.io/badge/Tauri-2.x-24c8db.svg)](https://v2.tauri.app/)
 [![Vue](https://img.shields.io/badge/Vue-3.x-42b883.svg)](https://vuejs.org/)
-[![Rust](https://img.shields.io/badge/Rust-1.92%2B-dea584.svg)](https://www.rust-lang.org/)
+[![Rust](https://img.shields.io/badge/Rust-1.94%2B-dea584.svg)](https://www.rust-lang.org/)
 
 **以视觉探索为核心的本地桌面图片浏览器。** 它把一个或多个图片文件夹变成连续、自由的视觉空间：通过灵活的目录层级、网格与瀑布流布局，你不必带着明确目标，也能轻松浏览自己的图片收藏。有时是在找素材，有时只是想看看有什么新发现——灵感，往往就来自这些不经意的浏览。
 
@@ -162,7 +162,7 @@ npm run tauri build
 - 设置面板分为 外观（主题 / 界面 / 文件夹与侧栏 / 网格 / 卡片）、浏览与缓存（灯箱 / 快捷键 / 缓存）、扩展（收藏 / 标签），以及开发者选项与关于；左侧搜索框支持按名称、描述或常用别名（如「深色」「缩略图」「后缀」）查找设置，点击结果直接跳转并高亮对应选项
 - 快捷键页集中展示灯箱与图库快捷键，并可设置灯箱 `Ctrl+C` 复制原文件还是图片内容（位图）
 - 开发者选项可调缓冲区懒加载与预加载距离、卡片比例限制、缩放算法与小图跳过上限
-- **更新检测**：启动时自动检测 GitHub 最新 Release（每天最多检查一次），发现新版本时提示并可在 设置 → 关于 查看发布页；自动检查可在 设置 → 关于 关闭，也可随时手动检查
+- **更新检测与安装**：自动检查可关闭；检测时机可选 仅启动时 / 每小时 / 每 3、6、12 小时 / 每天（默认）/ 每周 / 每月。发现新版本后可按「更新方式」二选一：跳转 GitHub Release 发布页（默认），或在应用内下载并安装签名更新包；应用内更新不可用或安装失败时可回退到发布页。也支持随时手动检查
 
 ## 数据与缓存
 
@@ -188,8 +188,8 @@ npm run tauri build
 
 ### 环境要求
 
-- **Node.js ≥ 22.18**：`npm run test:ui` 直接运行 TypeScript 源码，依赖 Node 默认开启的类型擦除（22.6–22.17 需加 `--experimental-strip-types`，Node 20 不支持）
-- **Rust ≥ 1.92**（MSVC 工具链）；Windows 需 WebView2 Runtime（Win11 已内置）
+- **Node.js ≥ 22.18**：`npm run test:ui` 直接运行 TypeScript 源码，依赖 Node 默认开启的类型擦除（22.6–22.17 需加 `--experimental-strip-types`，Node 20 不支持）；仓库 `.nvmrc` 与 CI 固定使用 22.18.0
+- **Rust ≥ 1.94**（MSVC 工具链）；仓库 `rust-toolchain.toml` 与 CI 固定使用 1.94.0；Windows 需 WebView2 Runtime（Win11 已内置）
 - 各平台 Tauri 2 系统依赖见 [Tauri 文档](https://v2.tauri.app/start/prerequisites/)
 
 ### 常用命令
@@ -208,7 +208,9 @@ npm run tauri build
 
 CI 使用 `npm ci` 与 `--locked` 运行检查与测试，以保证依赖版本可复现。提交前建议同时跑通 `npm run check` 与 `npm test`。
 
-发布由推送 `v*` 标签触发（tag 采用 `vX.X.X`），Release workflow 会构建三平台安装包并生成草稿 Release。
+CI 在 `main` push、PR 与手动触发时运行前端检查、Rust 格式 / Clippy / 单元测试（Ubuntu、Windows、macOS）。PR 默认只做 Linux 单平台安装包冒烟构建（`src-tauri/tauri.ci.conf.json` 会关闭更新包签名，fork PR 无需 Secrets）；`main` push、手动触发或带 `ci:full-package` 标签的 PR 会构建 Windows / Linux / macOS 三平台安装包并上传 Artifact。
+
+发布由推送 `vX.Y.Z` 标签触发。Release workflow 先执行预检（校验标签与 `package.json`、`package-lock.json`、`tauri.conf.json`、`Cargo.toml`、`Cargo.lock` 的版本一致，检查签名密钥，并复用 CI 完成全部检查），再由单个任务创建草稿 Release、四个平台矩阵任务上传安装包与更新包签名，最后统一生成并上传 `latest.json` 与 `SHA256SUMS`，避免并行任务互相覆盖更新清单。应用内更新依赖签名更新包与 `latest.json`：仓库 Secrets 需配置 `TAURI_SIGNING_PRIVATE_KEY`（对应公钥已写入 `src-tauri/tauri.conf.json`；如私钥设置了密码，再配置 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`），发布草稿 Release 后客户端才能检测到应用内更新。可在仓库设置中为 `release` Environment 配置 Required reviewers、为 `v*` 标签配置 Tag protection rules 以保护发布流程。本地执行 `npm run tauri build` 生成更新包时也需设置同名环境变量。此处的“签名”是 Tauri Updater 的更新包校验，不等同于 macOS / Windows 的系统级代码签名；应用内更新不可用或安装失败时仍可回退到发布页手动下载。
 
 生成测试图片（各种尺寸 / 格式、损坏文件、错扩展名、GIF 动图、中文及特殊字符路径）：
 

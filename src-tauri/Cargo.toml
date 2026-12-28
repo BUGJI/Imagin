@@ -5,7 +5,7 @@ description = "Imagin - 轻量高性能本地图片浏览器"
 authors = ["BUGJI"]
 license = "MIT"
 edition = "2021"
-rust-version = "1.92"
+rust-version = "1.94"
 
 [lib]
 name = "imagin_lib"
@@ -17,7 +17,9 @@ tauri-build = { version = "2", features = [] }
 [dependencies]
 tauri = { version = "2", features = ["tray-icon"] }
 tauri-plugin-dialog = "2"
+tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
+tauri-plugin-updater = "2"
 # 仅用于检测 GitHub Release 更新（不下载 / 安装）；复用系统 TLS（Windows schannel / macOS Security / Linux OpenSSL）
 reqwest = { version = "0.13", default-features = false, features = [
     "json",

@@ -30,6 +30,7 @@
   "bundle": {
     "active": true,
     "targets": "all",
+    "createUpdaterArtifacts": true,
     "category": "Photography",
     "shortDescription": "轻量高性能本地图片浏览器",
     "longDescription": "Imagin 是一个基于 Tauri 的轻量高性能本地图片浏览器，支持文件夹管理与 WebP 缩略图缓存。",
@@ -40,5 +41,16 @@
       "icons/icon.icns",
       "icons/icon.ico"
     ]
+  },
+  "plugins": {
+    "updater": {
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDY4Qzk4NTBDQjc1QUNDRDIKUldUU3pGcTNESVhKYVByUmlZMU45WmxyeEQvTllmZUJFd3pJOGtQTytqVUpFOFpCOHRrNWRNOHEK",
+      "endpoints": [
+        "https://github.com/BUGJI/Imagin/releases/latest/download/latest.json"
+      ],
+      "windows": {
+        "installMode": "passive"
+      }
+    }
   }
 }

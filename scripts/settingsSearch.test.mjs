@@ -164,6 +164,45 @@ test('自动检查更新设置位于关于页并可被更新相关关键词搜�
   assert.equal(release[0]?.pageLabel, '关于')
 })
 
+test('检测时机包含全部周期选项并可被相关关键词搜索到', () => {
+  assert.equal(SETTINGS.updateCheckInterval.type, 'enum')
+  assert.equal(SETTINGS.updateCheckInterval.default, 'daily')
+  assert.deepEqual(SETTINGS.updateCheckInterval.values, [
+    'startup',
+    'hourly',
+    'every3h',
+    'every6h',
+    'every12h',
+    'daily',
+    'weekly',
+    'monthly',
+  ])
+
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'updateCheckInterval')
+  assert.equal(entry?.section, 'about')
+  assert.equal(entry?.label, '检测时机')
+
+  const timing = searchSettings('检测时机').map((result) => result.entry.key)
+  assert.ok(timing.includes('updateCheckInterval'))
+  const hourly = searchSettings('每小时').map((result) => result.entry.key)
+  assert.ok(hourly.includes('updateCheckInterval'))
+})
+
+test('更新方式支持跳转发布页与应用内更新二选一', () => {
+  assert.equal(SETTINGS.updateMode.type, 'enum')
+  assert.equal(SETTINGS.updateMode.default, 'release')
+  assert.deepEqual(SETTINGS.updateMode.values, ['release', 'inApp'])
+
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'updateMode')
+  assert.equal(entry?.section, 'about')
+  assert.equal(entry?.label, '更新方式')
+
+  const inApp = searchSettings('应用内更新').map((result) => result.entry.key)
+  assert.ok(inApp.includes('updateMode'))
+  const releasePage = searchSettings('发布页').map((result) => result.entry.key)
+  assert.ok(releasePage.includes('updateMode'))
+})
+
 test('关闭行为设置包含三档选项并可被托盘等关键词搜索到', () => {
   assert.deepEqual(SETTINGS.closeBehavior.values, ['ask', 'close', 'minimizeToTray'])
   assert.equal(SETTINGS.closeBehavior.default, 'ask')

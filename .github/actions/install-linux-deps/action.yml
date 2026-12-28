@@ -1,0 +1,24 @@
+name: 安装 Linux 系统依赖
+description: 安装 Tauri 构建、测试与打包所需的 Linux 系统依赖
+
+runs:
+  using: composite
+  steps:
+    - name: 安装 Tauri Linux 依赖
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends \
+          build-essential \
+          curl \
+          file \
+          libayatana-appindicator3-dev \
+          libfuse2 \
+          librsvg2-dev \
+          libssl-dev \
+          libwebkit2gtk-4.1-dev \
+          libxdo-dev \
+          patchelf \
+          rpm \
+          wget \
+          xdg-utils
