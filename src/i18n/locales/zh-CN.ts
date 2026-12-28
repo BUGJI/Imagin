@@ -301,7 +301,7 @@ const zhCN = {
     searchResultsAria: '设置搜索结果',
     searchEmpty: '没有找到相关设置',
     searchHint:
-      '{count} 项结果 · 按 Enter 打开第一项 | {count} 项结果 · 按 Enter 打开第一项',
+      '{count} 项结果 · ↑↓ 选择，Enter 打开',
     navAria: '设置分类',
     resetAria: '恢复本页默认设置',
     resetLabel: '恢复默认',
@@ -310,8 +310,8 @@ const zhCN = {
     restored: '已恢复默认设置',
     groups: {
       appearance: '外观',
-      browse: '浏览与缓存',
-      extensions: '扩展',
+      browse: '图片浏览',
+      library: '图库管理',
     },
     pages: {
       theme: '主题',
@@ -374,6 +374,7 @@ const zhCN = {
     },
     folders: {
       listCard: '文件夹列表',
+      scanCard: '扫描与管理',
       showFolders: '显示文件夹',
       showFoldersDesc: '关闭后隐藏侧栏的文件夹列表',
       excludeHidden: '排除隐藏文件夹',
@@ -505,7 +506,16 @@ const zhCN = {
         '已存在标签「{target}」。是否将「{source}」合并到「{target}」？源标签会被删除，图片会保留。',
     },
     dev: {
-      loadCard: '图片加载与预加载',
+      loadCard: '图库卡片',
+      lightboxCard: '灯箱',
+      enabledDesc: '关闭时，本页的高级设置会恢复默认值。',
+      neighbors: '预载相邻原图',
+      neighborsDesc: '预载可加快翻页。使用移动硬盘或网络存储时，可减少预载以降低读取量。',
+      off: '关闭',
+      oneEach: '前后各 1 张',
+      twoEach: '前后各 2 张',
+      defer: '延后预载',
+      deferDesc: '停止翻页 150 毫秒后再读取相邻原图，当前图片仍会立即加载。',
       compressCard: '图片压缩',
       enabled: '启用开发者选项',
       lazy: '缓冲区图片懒加载',
@@ -722,7 +732,7 @@ const zhCN = {
       thumbQuality: {
         label: 'WebP 编码质量',
         desc: '数值越低体积越小',
-        keywords: ['缩略图', 'WebP', '质量', '清晰度', '压缩', '体积', '画质', '编码'],
+        keywords: ['缩略图', '缩略图质量', 'WebP', '质量', '清晰度', '压缩', '体积', '画质', '编码'],
       },
       decodeMemoryBudgetMb: {
         label: '解码内存预算',
@@ -762,6 +772,16 @@ const zhCN = {
         label: '启用开发者选项',
         desc: '开启后可调整高级性能与调试参数',
         keywords: ['开发者', '开发', '高级', '调试', '选项', '性能'],
+      },
+      lightboxPreloadRadius: {
+        label: '预载相邻原图',
+        desc: '设置灯箱翻页时提前读取的原图数量',
+        keywords: ['灯箱', '预加载', '预读', '相邻图片', '原图', '硬盘', 'NAS', '性能'],
+      },
+      lightboxDeferPreload: {
+        label: '延后预载',
+        desc: '连续翻页时暂缓读取相邻原图',
+        keywords: ['灯箱', '延迟', '快速翻页', '磁盘', '预读', '性能'],
       },
       imageBufferLazy: {
         label: '缓冲区图片懒加载',

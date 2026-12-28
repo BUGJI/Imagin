@@ -67,6 +67,8 @@ export const lightboxZoomStep = useSetting('lightboxZoomStep')
 export const imageBufferLazy = useSetting('imageBufferLazy')
 export const imagePreload = useSetting('imagePreload')
 export const imageTallCap = useSetting('imageTallCap')
+export const lightboxPreloadRadius = useSetting('lightboxPreloadRadius', { debounce: 0 })
+export const lightboxDeferPreload = useSetting('lightboxDeferPreload')
 export const thumbFilter = useSetting('thumbFilter')
 export const thumbSkipMaxBytes = useSetting('thumbSkipMaxBytes')
 export const scanExcludeHidden = useSetting('scanExcludeHidden')
@@ -84,6 +86,8 @@ export const DEV_OPTION_KEYS = [
   'imageBufferLazy',
   'imagePreload',
   'imageTallCap',
+  'lightboxPreloadRadius',
+  'lightboxDeferPreload',
   'thumbFilter',
   'thumbSkipMaxBytes',
 ] as const satisfies readonly SettingKey[]

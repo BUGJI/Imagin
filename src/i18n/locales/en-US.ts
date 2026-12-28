@@ -304,7 +304,7 @@ const enUS: MessageSchema = {
     searchResultsAria: 'Settings search results',
     searchEmpty: 'No matching settings',
     searchHint:
-      '{count} result · Press Enter to open the first one | {count} results · Press Enter to open the first one',
+      '{count} result · Enter to open | {count} results · ↑↓ to select, Enter to open',
     navAria: 'Settings categories',
     resetAria: 'Restore defaults for this page',
     resetLabel: 'Restore defaults',
@@ -313,8 +313,8 @@ const enUS: MessageSchema = {
     restored: 'Default settings restored',
     groups: {
       appearance: 'Appearance',
-      browse: 'Browsing & cache',
-      extensions: 'Extensions',
+      browse: 'Photo browsing',
+      library: 'Library management',
     },
     pages: {
       theme: 'Theme',
@@ -379,6 +379,7 @@ const enUS: MessageSchema = {
     },
     folders: {
       listCard: 'Folder list',
+      scanCard: 'Scanning & management',
       showFolders: 'Show folders',
       showFoldersDesc: 'Hide the folder list in the sidebar when off',
       excludeHidden: 'Exclude hidden folders',
@@ -516,7 +517,16 @@ const enUS: MessageSchema = {
         'Tag "{target}" already exists. Merge "{source}" into "{target}"? The source tag will be removed; images are kept.',
     },
     dev: {
-      loadCard: 'Image loading & preloading',
+      loadCard: 'Gallery cards',
+      lightboxCard: 'Lightbox',
+      enabledDesc: 'Turning this off restores the advanced settings on this page to their defaults.',
+      neighbors: 'Preload nearby originals',
+      neighborsDesc: 'Preloading speeds up navigation. Reduce it to limit reads on external or network drives.',
+      off: 'Off',
+      oneEach: '1 each way',
+      twoEach: '2 each way',
+      defer: 'Delay preloading',
+      deferDesc: 'Load the current image immediately and preload neighbors after you pause for 150 ms.',
       compressCard: 'Image compression',
       enabled: 'Enable developer options',
       lazy: 'Lazy-load buffered images',
@@ -737,7 +747,7 @@ const enUS: MessageSchema = {
       thumbQuality: {
         label: 'WebP quality',
         desc: 'Lower values produce smaller files',
-        keywords: ['thumbnail', 'webp', 'quality', 'compression', 'size', 'encoding'],
+        keywords: ['thumbnail', 'thumbnail quality', 'webp', 'quality', 'compression', 'size', 'encoding'],
       },
       decodeMemoryBudgetMb: {
         label: 'Decode memory budget',
@@ -776,6 +786,16 @@ const enUS: MessageSchema = {
         label: 'Enable developer options',
         desc: 'Adjust advanced performance and debugging parameters',
         keywords: ['developer', 'dev', 'advanced', 'debug', 'options', 'performance'],
+      },
+      lightboxPreloadRadius: {
+        label: 'Preload nearby originals',
+        desc: 'Choose how many originals to load on either side of the current image in the lightbox',
+        keywords: ['lightbox', 'preload', 'prefetch', 'neighbors', 'originals', 'drive', 'NAS', 'performance'],
+      },
+      lightboxDeferPreload: {
+        label: 'Delay preloading',
+        desc: 'Pause background reads while navigating quickly through the lightbox',
+        keywords: ['lightbox', 'delay', 'defer', 'fast navigation', 'disk', 'performance'],
       },
       imageBufferLazy: {
         label: 'Lazy-load buffered images',

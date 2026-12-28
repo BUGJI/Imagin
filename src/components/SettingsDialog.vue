@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from 'vue'
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch, type Component } from 'vue'
 import { Search, Settings as SettingsIcon } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
@@ -70,6 +70,15 @@ watch(active, () => {
 const searchQuery = ref('')
 const searching = computed(() => searchQuery.value.trim().length > 0)
 const searchResults = computed(() => searchSettings(searchQuery.value))
+const listId = useId()
+const selected = ref(0)
+const resultsRef = ref<HTMLElement | null>(null)
+
+watch(searchResults, () => {
+  selected.value = 0
+  if (searching.value) clearHighlight()
+  if (resultsRef.value) resultsRef.value.scrollTop = 0
+})
 
 /** 正在等待页面切换完成后需要定位的设置项（含快捷键速查条目） */
 const pendingKey = ref<SettingsSearchEntry['key'] | null>(null)
@@ -123,11 +132,21 @@ function isImeEvent(event: Event | KeyboardEvent): boolean {
   return event instanceof KeyboardEvent && (event.isComposing || event.keyCode === 229)
 }
 
+function moveSelection(event: Event | KeyboardEvent, step: number): void {
+  const count = searchResults.value.length
+  if (!count || isImeEvent(event)) return
+  event.preventDefault()
+  selected.value = (selected.value + step + count) % count
+  void nextTick(() => {
+    resultsRef.value?.children[selected.value]?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
 function onSearchEnter(event: Event | KeyboardEvent): void {
   if (isImeEvent(event)) return
   event.preventDefault()
-  const first = searchResults.value[0]
-  if (first) onSelectResult(first)
+  const result = searchResults.value[selected.value]
+  if (result) onSelectResult(result)
 }
 
 function onSearchEsc(event: Event | KeyboardEvent): void {
@@ -173,7 +192,14 @@ onBeforeUnmount(clearHighlight)
             v-model="searchQuery"
             :placeholder="t('settings.searchPlaceholder')"
             :aria-label="t('settings.searchPlaceholder')"
+            container-role="combobox"
+            aria-autocomplete="list"
+            :aria-expanded="searching"
+            :aria-controls="searching ? listId : undefined"
+            :aria-activedescendant="searchResults.length ? `${listId}-${selected}` : undefined"
             clearable
+            @keydown.up="moveSelection($event, -1)"
+            @keydown.down="moveSelection($event, 1)"
             @keydown.enter="onSearchEnter"
             @keydown.esc="onSearchEsc"
           >
@@ -186,16 +212,20 @@ onBeforeUnmount(clearHighlight)
         <SettingsNav v-if="!searching" v-model="active" />
         <div
           v-else
+          :id="listId"
+          ref="resultsRef"
           class="settings-search-results"
           role="listbox"
           :aria-label="t('settings.searchResultsAria')"
         >
           <button
-            v-for="result in searchResults"
+            v-for="(result, index) in searchResults"
+            :id="`${listId}-${index}`"
             :key="result.entry.key"
             type="button"
             role="option"
-            aria-selected="false"
+            :aria-selected="index === selected"
+            tabindex="-1"
             class="settings-search-item"
             @click="onSelectResult(result)"
           >
@@ -209,13 +239,10 @@ onBeforeUnmount(clearHighlight)
               {{ result.entry.desc }}
             </span>
           </button>
-          <p v-if="searchResults.length === 0" class="settings-search-empty">
-            {{ t('settings.searchEmpty') }}
-          </p>
-          <p v-else class="settings-search-hint">
-            {{ tp('settings.searchHint', searchResults.length) }}
-          </p>
         </div>
+        <p v-if="searching" class="settings-search-hint" role="status">
+          {{ searchResults.length ? tp('settings.searchHint', searchResults.length) : t('settings.searchEmpty') }}
+        </p>
       </aside>
 
       <div ref="contentRef" class="settings-content">

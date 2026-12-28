@@ -29,6 +29,78 @@ const { library, imageItems, onLibraryChanged, flushLibraryChanges } = lib
 const a = { rootId: 1, rel: 'a.jpg' }
 const b = { rootId: 2, rel: 'b.jpg' }
 
+test('灯箱按预载范围复用邻图，缩小范围或关闭时取消多余请求', async (t) => {
+  const { useLightboxPreload } = await import('../src/composables/useLightboxPreload.ts')
+  const requests = []
+  const oldImage = globalThis.Image
+  globalThis.Image = class {
+    constructor() { requests.push(this) }
+  }
+  t.after(() => {
+    if (oldImage) globalThis.Image = oldImage
+    else delete globalThis.Image
+  })
+  const items = Array.from({ length: 5 }, (_, i) => ({
+    rootId: 1, rel: i + '.jpg', ext: 'jpg', mtime: 1, size: 100,
+  }))
+  let radius = 2
+  const { preloadNeighbors, markFailed, cancelPreload } =
+    useLightboxPreload(() => items, () => 2, () => 1, () => ({ radius, defer: false }))
+  const active = () => requests.filter((img) => img.src).map((img) => img.src.split('?')[0].split('/').pop())
+  preloadNeighbors()
+  assert.deepEqual(active(), ['0.jpg', '1.jpg', '3.jpg', '4.jpg'])
+  radius = 1
+  preloadNeighbors()
+  assert.deepEqual(active(), ['1.jpg', '3.jpg'])
+  assert.equal(requests.length, 4)
+  radius = 0
+  preloadNeighbors()
+  assert.deepEqual(active(), [])
+  assert.equal(requests.length, 4)
+  markFailed(items[1])
+  items[3].ext = 'tiff'
+  radius = 2
+  preloadNeighbors()
+  assert.deepEqual(active(), ['0.jpg', '4.jpg'])
+  cancelPreload()
+  assert.deepEqual(active(), [])
+})
+
+test('连续翻页只预载最终位置的邻图，关闭灯箱取消尚未执行的预载', async (t) => {
+  const { useLightboxPreload } = await import('../src/composables/useLightboxPreload.ts')
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const started = []
+  const oldImage = globalThis.Image
+  globalThis.Image = class {
+    set src(value) { if (value) started.push(value.split('?')[0].split('/').pop()) }
+  }
+  t.after(() => {
+    if (oldImage) globalThis.Image = oldImage
+    else delete globalThis.Image
+  })
+  const items = Array.from({ length: 30 }, (_, i) => ({
+    rootId: 1, rel: i + '.jpg', ext: 'jpg', mtime: 1, size: 100,
+  }))
+  let at = 0
+  const preload = useLightboxPreload(
+    () => items, () => at, () => 1, () => ({ radius: 2, defer: true }),
+  )
+  for (let i = 1; i <= 20; i++) {
+    at = i
+    preload.preloadNeighbors()
+    t.mock.timers.tick(50)
+  }
+  t.mock.timers.tick(99)
+  assert.deepEqual(started, [])
+  t.mock.timers.tick(1)
+  assert.deepEqual(started, ['18.jpg', '19.jpg', '21.jpg', '22.jpg'])
+  at = 25
+  preload.preloadNeighbors()
+  preload.cancelPreload()
+  t.mock.timers.tick(200)
+  assert.equal(started.length, 4)
+})
+
 function setup(overrides) {
   library.roots = [{ id: 1, available: true }, { id: 2, available: true }]
   library.activeRootId = 1

@@ -2,27 +2,24 @@ import type { ImageItem } from '../api/types'
 import { imageVersionKey, origImageVersion } from '../utils/imageKey'
 import { imageUrl } from '../utils/url'
 
-// 预载前后各 2 张原图，保留当前附近已发起的请求，避免快速滚动时反复取消
-const PRELOAD_RADIUS = 2
 // 与后端 is_browser_decodable 对齐：WebView 无法直接解码的格式不预载原图
 const BROWSER_DECODABLE_EXTENSIONS = new Set(['png', 'jpg', 'jpeg', 'gif', 'bmp', 'ico', 'webp'])
+const PRELOAD_DELAY_MS = 150
 
 /**
  * 灯箱邻图预载与解码失败记录：
  * - 记录本次会话中确认无法解码的图片（按文件版本区分），←/→ 切换时跳过；
- * - 预载当前图片前后各 2 张原图，保留附近在途请求，仅取消距离过远的项。
+ * - 按设置预载相邻原图，保留附近在途请求，仅取消距离过远的项。
  */
 export function useLightboxPreload(
   items: () => ImageItem[],
   index: () => number,
   fallbackRootId: () => number,
+  policy: () => { radius: number; defer: boolean },
 ) {
   const failedKeys = new Set<string>()
   const preloads = new Map<string, HTMLImageElement>()
-
-  function currentItem(): ImageItem | null {
-    return items()[index()] ?? null
-  }
+  let timer: ReturnType<typeof setTimeout> | undefined
 
   function isFailed(item: ImageItem): boolean {
     return failedKeys.has(imageVersionKey(item, fallbackRootId()))
@@ -33,18 +30,33 @@ export function useLightboxPreload(
   }
 
   function preloadNeighbors(): void {
+    const { radius, defer } = policy()
+    if (radius === 0) {
+      cancelPreload()
+      return
+    }
+    clearTimeout(timer)
+    if (defer) {
+      // 快速翻页只保留最后一次预载计划，不影响当前原图的加载。
+      timer = setTimeout(() => loadNeighbors(radius), PRELOAD_DELAY_MS)
+    } else {
+      loadNeighbors(radius)
+    }
+  }
+
+  function loadNeighbors(radius: number): void {
     const list = items()
     const at = index()
+    const currentKey = list[at] && imageVersionKey(list[at], fallbackRootId())
     const count = list.length
     const want = new Map<string, { item: ImageItem; distance: number }>()
     if (count > 1) {
-      for (let delta = -PRELOAD_RADIUS; delta <= PRELOAD_RADIUS; delta++) {
+      for (let delta = -radius; delta <= radius; delta++) {
         if (delta === 0) continue
         const item = list[at + delta]
         if (!item) continue
         const key = imageVersionKey(item, fallbackRootId())
-        const cur = currentItem()
-        if (cur && key === imageVersionKey(cur, fallbackRootId())) continue
+        if (key === currentKey) continue
         if (failedKeys.has(key)) continue
         if (!BROWSER_DECODABLE_EXTENSIONS.has(item.ext.toLowerCase())) continue
         want.set(key, { item, distance: Math.abs(delta) })
@@ -81,6 +93,7 @@ export function useLightboxPreload(
   }
 
   function cancelPreload(): void {
+    clearTimeout(timer)
     for (const img of preloads.values()) {
       try {
         img.src = ''

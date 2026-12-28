@@ -8,6 +8,8 @@ import {
   imageBufferLazy,
   imagePreload,
   imageTallCap,
+  lightboxDeferPreload,
+  lightboxPreloadRadius,
   thumbFilter,
   thumbSkipMaxBytes,
 } from '../../stores/preferences'
@@ -39,8 +41,45 @@ const skipText = computed(() =>
     <SettingPageHeader :title="t('settings.pages.dev-options')" :keys="resetKeys" />
 
     <SettingCard>
-      <SettingRow :label="t('settings.dev.enabled')" setting-key="devOptions">
+      <SettingRow
+        :label="t('settings.dev.enabled')"
+        :desc="t('settings.dev.enabledDesc')"
+        setting-key="devOptions"
+      >
         <el-switch v-model="devOptions" :aria-label="t('settings.dev.enabled')" />
+      </SettingRow>
+    </SettingCard>
+
+    <SettingCard
+      :title="t('settings.dev.lightboxCard')"
+      class="dev-card"
+      :class="{ 'is-disabled': disabled }"
+    >
+      <SettingRow
+        :label="t('settings.dev.neighbors')"
+        :desc="t('settings.dev.neighborsDesc')"
+        setting-key="lightboxPreloadRadius"
+      >
+        <el-radio-group
+          v-model="lightboxPreloadRadius"
+          :aria-label="t('settings.dev.neighbors')"
+          :disabled="disabled"
+        >
+          <el-radio-button :value="0">{{ t('settings.dev.off') }}</el-radio-button>
+          <el-radio-button :value="1">{{ t('settings.dev.oneEach') }}</el-radio-button>
+          <el-radio-button :value="2">{{ t('settings.dev.twoEach') }}</el-radio-button>
+        </el-radio-group>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.dev.defer')"
+        :desc="t('settings.dev.deferDesc')"
+        setting-key="lightboxDeferPreload"
+      >
+        <el-switch
+          v-model="lightboxDeferPreload"
+          :disabled="disabled || lightboxPreloadRadius === 0"
+          :aria-label="t('settings.dev.defer')"
+        />
       </SettingRow>
     </SettingCard>
 
