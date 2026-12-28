@@ -21,6 +21,8 @@ export interface RootInfo {
 }
 
 export interface ImageItem {
+  matched?: 'ocr' | 'filename' | 'both'
+  snippet?: string | null
   /** 所属根目录 id（跨根目录搜索时结果可能来自不同根） */
   rootId: number
   rel: string
@@ -51,7 +53,28 @@ export interface TagInfo {
 }
 
 /** 缓存维护模式：更新索引 / 重建缓存 / 扫描缓存 / 清理缓存 */
-export type CacheJobMode = 'update' | 'rebuild' | 'scan-cache' | 'clean'
+export type OcrMode = 'ocr' | 'ocr-rebuild' | 'ocr-clear'
+export type CacheJobMode = 'update' | 'rebuild' | 'scan-cache' | 'clean' | OcrMode
+
+export interface OcrModel {
+  installed: boolean
+  downloading: boolean
+  downloaded: number
+  total: number
+}
+
+export interface OcrStats {
+  recognized: number
+  withText: number
+  pending: number
+  failed: number
+}
+
+export interface OcrDocument {
+  text: string
+  profile: string
+  recognizedAt: number
+}
 
 export interface RunningJob {
   rootId: number

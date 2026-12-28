@@ -1,10 +1,15 @@
 <script setup lang="ts">
-import type { ImageItem } from '../../api/types'
+import { ref, watch } from 'vue'
+
+import { ocrDocument } from '../../api/backend'
+import type { ImageItem, OcrDocument } from '../../api/types'
 import type { TagReadState } from '../../composables/useLightboxTags'
 import { t } from '../../i18n'
+import { ocrEnabled } from '../../stores/ocr'
+import { toast } from '../../stores/toast'
 import { formatBytes, formatDate } from '../../utils/format'
 
-defineProps<{
+const props = defineProps<{
   item: ImageItem
   dimsText: string
   thumbStateText: string
@@ -14,6 +19,26 @@ defineProps<{
   tagReadState: TagReadState
   tagNames: string[]
 }>()
+
+const doc = ref<OcrDocument | null>(null)
+watch([ocrEnabled, () => props.item], async ([enabled, item], _, onCleanup) => {
+  let active = true
+  onCleanup(() => { active = false })
+  doc.value = null
+  if (!enabled) return
+  const result = await ocrDocument(item).catch(() => null)
+  if (active) doc.value = result
+}, { immediate: true })
+
+async function copyText(): Promise<void> {
+  if (!doc.value) return
+  try {
+    await navigator.clipboard.writeText(doc.value.text)
+    toast.success(t('ocr.copied'))
+  } catch (err) {
+    toast.error(err)
+  }
+}
 </script>
 
 <template>
@@ -49,5 +74,24 @@ defineProps<{
         </dd>
       </template>
     </dl>
+    <section v-if="ocrEnabled && doc" class="lb-ocr">
+      <h3>{{ t('ocr.recognizedText') }}</h3>
+      <small>{{ doc.profile.split('/')[0] }} · {{ formatDate(doc.recognizedAt) }}</small>
+      <p>{{ doc.text }}</p>
+      <el-button size="small" @click="copyText">{{ t('ocr.copy') }}</el-button>
+    </section>
   </aside>
 </template>
+
+<style scoped>
+.lb-ocr {
+  margin-top: var(--s5);
+  overflow-wrap: anywhere;
+}
+
+.lb-ocr p {
+  white-space: pre-wrap;
+  user-select: text;
+  line-height: 1.6;
+}
+</style>

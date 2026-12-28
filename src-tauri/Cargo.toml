@@ -20,7 +20,7 @@ tauri-plugin-dialog = "2"
 tauri-plugin-process = "2"
 tauri-plugin-single-instance = "2"
 tauri-plugin-updater = "2"
-# 仅用于检测 GitHub Release 更新（不下载 / 安装）；复用系统 TLS（Windows schannel / macOS Security / Linux OpenSSL）
+# GitHub 更新检查、用户主动下载 OCR 模型，复用系统 TLS 和代理
 reqwest = { version = "0.13", default-features = false, features = [
     "json",
     "native-tls",
@@ -54,6 +54,9 @@ dunce = "1"
 anyhow = "1"
 kamadak-exif = "0.6"
 sys-locale = "0.3"
+pure-onnx-ocr = "=0.3.2"
+unicode-normalization = "0.1"
+sha2 = "0.11"
 
 [dev-dependencies]
 tempfile = "3"

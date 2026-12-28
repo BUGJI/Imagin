@@ -117,7 +117,7 @@ test('导航和搜索共用同一份有序目录，每个页面只出现一次',
   assert.deepEqual(nav.map((group) => group.children.map((item) => item.key)), [
     ['theme', 'interface'],
     ['grid', 'card', 'lightbox', 'shortcuts'],
-    ['folders', 'favorites', 'tags', 'cache'],
+    ['folders', 'favorites', 'tags', 'cache', 'ocr'],
     ['dev-options', 'about'],
   ])
   assert.deepEqual(nav.flatMap((group) => group.children.map((item) => item.key)).sort(),
@@ -130,6 +130,12 @@ test('导航和搜索共用同一份有序目录，每个页面只出现一次',
   assert.equal(searchSettings('卡片缩放')[0]?.groupLabel, '图片浏览')
   assert.equal(searchSettings('格式角标')[0]?.groupLabel, '图片浏览')
   assert.equal(searchSettings('缩略图质量')[0]?.groupLabel, '图库管理')
+})
+
+test('OCR 模型管理和识别参数均有设置入口', () => {
+  assert.equal(searchSettings('模型下载')[0]?.entry.key, 'ocrEnabled')
+  assert.equal(searchSettings('最低置信度')[0]?.entry.section, 'ocr')
+  assert.equal(searchSettings('OCR 并发')[0]?.entry.key, 'ocrThreads')
 })
 
 test('灯箱原图预载默认前后各两张，可按磁盘和预加载的关键词找到', () => {

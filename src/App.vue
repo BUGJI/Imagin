@@ -334,6 +334,9 @@ function onClosePromptClose(remember: boolean): void {
                     <template #star><code>*</code></template>
                     <template #question><code>?</code></template>
                   </i18n-t>
+                  <el-button v-if="!library.query.includes('*') && !library.query.includes('?')" @click="openSettings('ocr')">
+                    {{ t('ocr.setup') }}
+                  </el-button>
                   <el-button @click="clearSearch">
                     <X :size="15" />
                     <span>{{ t('common.clearSearch') }}</span>

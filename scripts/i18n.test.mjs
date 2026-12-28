@@ -157,6 +157,8 @@ test('界面源码除语言包外不残留中文文案', () => {
 
 test('动态拼接的文案键在中英文语言包中都存在', () => {
   const dynamicKeys = [
+    ...['ocr', 'ocr-rebuild', 'ocr-clear'].map((mode) => `jobs.modes.${mode}`),
+    ...['filename', 'ocr', 'both'].map((match) => `ocr.match.${match}`),
     ...['update', 'rebuild', 'scan-cache', 'clean'].flatMap((mode) => [
       `jobs.modes.${mode}`,
       `settings.cachePage.started.${mode}`,

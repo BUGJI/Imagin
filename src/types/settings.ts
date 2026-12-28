@@ -110,6 +110,11 @@ export const SETTINGS = {
   favoritesEnabled: { type: 'bool', default: true },
   tagsEnabled: { type: 'bool', default: true },
 
+  ocrEnabled: { type: 'bool', default: false },
+  ocrAutoAfterUpdate: { type: 'bool', default: false },
+  ocrMinConfidence: { type: 'number', default: 50, min: 0, max: 100, precision: 0 },
+  ocrThreads: { type: 'number', default: 2, min: 1, max: 4, precision: 0 },
+
   // ---------- 缓存（对应后端 CacheSettings 的 thumbWidth / thumbQuality / decodeMemoryBudgetMb） ----------
   thumbWidth: { type: 'number', default: 512, min: 64, max: 4096 },
   thumbQuality: { type: 'number', default: 80, min: 1, max: 100 },
@@ -201,6 +206,7 @@ export type SettingsSection =
   | 'lightbox'
   | 'shortcuts'
   | 'cache'
+  | 'ocr'
   | 'favorites'
   | 'tags'
   | 'dev-options'

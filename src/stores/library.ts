@@ -90,7 +90,7 @@ async function loadImages(silent = false): Promise<void> {
       return
     }
     if (library.query !== '') {
-      // 跨根目录按文件名搜索（支持 * / ? 通配符），忽略当前目录
+      // 跨根目录混合搜索，含 * 或 ? 时只匹配文件名。
       const items = await api.searchImages(library.query)
       if (seq !== loadSeq) return
       setItems(items)
