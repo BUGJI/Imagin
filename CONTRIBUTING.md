@@ -91,7 +91,9 @@ cargo run --manifest-path src-tauri/Cargo.toml --example gen_samples -- ./sample
 4. 确认 `npm run check`、`npm test` 与 `npm run build` 通过。
 5. 创建 Pull Request，说明改动内容、关联 Issue 以及验证方式。
 
-CI 会在 PR 上运行前端检查与构建、三平台 Rust 格式 / Clippy / 单元测试，并默认只做 Linux 单平台安装包冒烟构建（`src-tauri/tauri.ci.conf.json` 关闭更新包签名，fork PR 无需 Secrets）。维护者可为 PR 添加 `ci:full-package` 标签，触发 Windows / Linux / macOS 完整安装包构建。
+CI 会在 PR 上运行前端检查与构建、三平台 Rust 格式 / Clippy / 单元测试，并默认只做 Linux 单平台安装包冒烟构建（`src-tauri/tauri.ci.conf.json` 关闭更新包签名，fork PR 无需 Secrets）。推送到 `main` 时构建 Windows / Linux 安装包；macOS 安装包通过 `workflow_dispatch` 或为 PR 添加 `ci:full-package` 标签触发完整矩阵构建。
+
+> GitHub 托管 macOS runner 在高峰期可能出现容量不足：任务约 15 分钟未分配到机器就会被取消（日志提示 `The job was not acquired by Runner of type hosted`），这与 `timeout-minutes` 无关。如遇此情况，可只重跑失败的任务：`gh run rerun <run-id> --job <job-id>`。
 
 ## 发布流程（维护者）
 

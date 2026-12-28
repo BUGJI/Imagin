@@ -119,11 +119,11 @@ jobs:
             artifact: linux-x64
             args: ''
           - name: macOS Apple Silicon
-            platform: macos-latest
+            platform: macos-15
             artifact: macos-arm64
             args: '--target aarch64-apple-darwin'
           - name: macOS Intel
-            platform: macos-latest
+            platform: macos-15-intel
             artifact: macos-x64
             args: '--target x86_64-apple-darwin'
     steps:

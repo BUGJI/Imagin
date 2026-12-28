@@ -36,10 +36,15 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           PR_LABELS: ${{ toJson(github.event.pull_request.labels.*.name) }}
         run: |
-          full='{"include":[{"name":"Windows x64","platform":"windows-latest"},{"name":"Linux x64","platform":"ubuntu-22.04"},{"name":"macOS Apple Silicon","platform":"macos-latest"}]}'
+          full='{"include":[{"name":"Windows x64","platform":"windows-latest"},{"name":"Linux x64","platform":"ubuntu-22.04"},{"name":"macOS Apple Silicon","platform":"macos-15"}]}'
+          no_macos='{"include":[{"name":"Windows x64","platform":"windows-latest"},{"name":"Linux x64","platform":"ubuntu-22.04"}]}'
           smoke='{"include":[{"name":"Linux x64","platform":"ubuntu-22.04"}]}'
           if [ "$EVENT_NAME" = "pull_request" ] && [[ "$PR_LABELS" != *'"ci:full-package"'* ]]; then
             matrix="$smoke"
+          elif [ "$EVENT_NAME" = "push" ]; then
+            # GitHub 托管 macOS arm64 runner 容量紧张，普通 main 推送不阻塞在 macOS 打包上；
+            # macOS 安装包由 workflow_dispatch 或带 ci:full-package 标签的 PR 构建。
+            matrix="$no_macos"
           else
             matrix="$full"
           fi

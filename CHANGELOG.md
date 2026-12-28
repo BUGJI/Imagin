@@ -18,7 +18,7 @@
 ### Changed
 
 - 优化大图库查询与搜索性能：先匹配文件名再读取图片详情，流式统计目录，复用收藏查询快照，并补充十万张图片规模的查询基线文档
-- 重构 CI 与 Release 工作流：固定 Node.js 22.18.0 与 Rust 1.94.0 工具链，复用公共检查流程，PR 默认执行 Linux 单平台安装包冒烟构建，完整构建覆盖 Windows / Linux / macOS
+- 重构 CI 与 Release 工作流：固定 Node.js 22.18.0 与 Rust 1.94.0 工具链，复用公共检查流程，PR 默认执行 Linux 单平台安装包冒烟构建，完整构建覆盖 Windows / Linux / macOS；固定 macOS runner 镜像标签并拆分 Intel / Apple Silicon 构建，减少 GitHub 托管 macOS runner 容量不足导致的 15 分钟排队取消
 - 配置 Dependabot 定期更新 GitHub Actions、npm 与 Cargo 依赖
 - 升级 `vite`、`actions/setup-node` 等开发与 CI 依赖
 
