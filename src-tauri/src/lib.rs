@@ -66,6 +66,7 @@ pub fn run() {
             commands::list_tags,
             commands::create_tag,
             commands::rename_tag,
+            commands::merge_tags,
             commands::delete_tag,
             commands::get_image_tag_names,
             commands::set_image_tag_names,

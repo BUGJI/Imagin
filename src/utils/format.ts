@@ -24,7 +24,16 @@ export function formatDate(ms: number): string {
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`
   const seconds = ms / 1000
-  if (seconds < 60) return t('duration.seconds', { seconds: seconds.toFixed(1) })
-  const minutes = Math.floor(seconds / 60)
-  return t('duration.minutes', { minutes, seconds: Math.round(seconds % 60) })
+  if (seconds < 60) {
+    const rounded = Math.round(seconds * 10) / 10
+    if (rounded < 60) return t('duration.seconds', { seconds: rounded.toFixed(1) })
+    return t('duration.minutes', { minutes: 1, seconds: 0 })
+  }
+  let minutes = Math.floor(seconds / 60)
+  let rest = Math.round(seconds % 60)
+  if (rest === 60) {
+    minutes += 1
+    rest = 0
+  }
+  return t('duration.minutes', { minutes, seconds: rest })
 }

@@ -250,7 +250,31 @@ test('英文单复数按数量选择正确形式', () => {
     assert.equal(tp('toolbar.searchCount', 1), '1 search result')
     assert.equal(tp('toolbar.searchCount', 3), '3 search results')
     assert.equal(tp('common.imageCount', 2, { unused: true }), '2 images')
+    assert.equal(tp('settings.tagsPage.merged', 1, { name: 'X' }), 'Merged 1 tag into "X"')
+    assert.equal(tp('settings.tagsPage.merged', 2, { name: 'X' }), 'Merged 2 tags into "X"')
+    assert.equal(
+      tp('settings.tagsPage.mergeSummary', 1, { name: '风景' }),
+      'Merge 1 tag into "风景"',
+    )
+    assert.equal(
+      tp('settings.tagsPage.mergeSummary', 3, { name: 'X' }),
+      'Merge 3 tags into "X"',
+    )
+    assert.equal(tp('settings.tagsPage.selectedCount', 1), '1 selected')
+    assert.equal(tp('settings.tagsPage.selectedCount', 2), '2 selected')
     setI18nLocale('zh-CN')
+    assert.equal(
+      tp('settings.tagsPage.mergeSummary', 1, { name: '风景' }),
+      '将把 1 个标签合并为「风景」',
+    )
+    assert.equal(
+      tp('settings.tagsPage.mergeSummary', 2, { name: '风景' }),
+      '将把 2 个标签合并为「风景」',
+    )
+    assert.equal(tp('settings.tagsPage.merged', 1, { name: '风景' }), '已合并 1 个标签为「风景」')
+    assert.equal(tp('settings.tagsPage.merged', 2, { name: '风景' }), '已合并 2 个标签为「风景」')
+    assert.equal(tp('settings.tagsPage.selectedCount', 1), '1 个已选择')
+    assert.equal(tp('settings.tagsPage.selectedCount', 2), '2 个已选择')
     assert.equal(tp('common.imageCount', 1), '1 张')
     assert.equal(tp('common.imageCount', 2), '2 张')
   } finally {

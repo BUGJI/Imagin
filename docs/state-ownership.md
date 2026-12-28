@@ -9,7 +9,7 @@
 | --- | --- | --- |
 | `stores/library.ts` | `library`（根目录列表、当前根/视图/文件夹/查询、标签视图标题、加载状态）、`imageItems`、`searchText` | 根目录与当前视图切换、图片列表加载、文件夹/标签/收藏视图状态；提供 `reloadCurrentView`、`syncFavoritesItems`、`syncActiveTagName` 等公开 action |
 | `stores/favorites.ts` | `favorites`（各根收藏关系、收藏列表/加载状态） | 收藏关系读取/切换/清空；只处理收藏域，不感知当前视图 |
-| `stores/tags.ts` | `tagState`（当前根标签列表） | 标签列表加载、创建/重命名/删除、图片标签读取/保存；只处理标签域 |
+| `stores/tags.ts` | `tagState`（当前根标签列表） | 标签列表加载、创建/重命名/合并/删除、图片标签读取/保存；只处理标签域 |
 | `stores/job.ts` | `job`（当前任务、进度、本地队列、取消状态） | 任务入队/取消/进度事件处理；通过 `library` 的公开刷新 action 在任务完成后刷新图库 |
 | `stores/settings.ts` / `stores/preferences.ts` | 用户设置与派生偏好 | 设置持久化与读取；组件消费，不直接修改其他业务 store |
 | `stores/rootPrefs.ts` | 根目录别名/置顶/排序/最近访问等偏好 | 计算派生根目录展示数据；可只读引用 `library`/`job`，不写入它们 |
@@ -26,6 +26,7 @@
    - `toggleFavoriteAndSync`：切换收藏并在收藏视图同步列表（`ImageCard` / `ImageContextMenu` / `Lightbox`）
    - `saveImageTagsAndSync`：保存图片标签并在标签视图刷新当前列表（`Lightbox`）
    - `renameTagAndSync`：重命名标签并同步当前标签视图标题（`TagsPage`）
+   - `mergeTagsAndSync`：合并标签；当前查看源标签时切换到目标标签视图，查看目标标签时刷新图片列表（`TagsPage`）
    - `deleteTagAndSync`：删除标签并退出/刷新受影响的标签视图（`TagsPage`）
    - `clearFavoritesAndSync`：清空收藏并同步收藏视图（`FavoritesPage`）
    - `removeRootAndCleanup`：移除根目录后按最新根目录列表清理 `job` 队列（`App.vue`）

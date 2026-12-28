@@ -97,6 +97,15 @@ export function renameTag(tagId: number, name: string): Promise<TagInfo> {
   return invoke<TagInfo>('rename_tag', { tagId, name })
 }
 
+export function mergeTags(
+  rootId: number,
+  sourceIds: number[],
+  targetId: number | null,
+  targetName: string | null,
+): Promise<TagInfo> {
+  return invoke<TagInfo>('merge_tags', { rootId, sourceIds, targetId, targetName })
+}
+
 export function deleteTag(tagId: number): Promise<void> {
   return invoke<void>('delete_tag', { tagId })
 }

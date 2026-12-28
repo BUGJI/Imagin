@@ -3601,6 +3601,30 @@ code {
   flex-shrink: 0;
 }
 
+.tag-manage-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s3);
+}
+
+.tag-manage-toolbar .el-checkbox {
+  height: auto;
+  margin-right: 0;
+}
+
+.tag-selected-count {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.tag-manage-toolbar .el-button {
+  flex-shrink: 0;
+}
+
 .tag-manage-list {
   display: flex;
   flex-direction: column;
@@ -3609,6 +3633,20 @@ code {
   border-radius: var(--r-sm);
   background: var(--panel);
   overflow: hidden;
+}
+
+.tag-manage-toolbar + .tag-manage-list {
+  margin-top: var(--s2);
+}
+
+.tag-manage-check {
+  flex-shrink: 0;
+  height: auto;
+  margin-right: 0;
+}
+
+.tag-manage-check .el-checkbox__label {
+  display: none;
 }
 
 .tag-manage-item {
@@ -3656,6 +3694,42 @@ code {
 .tag-delete-btn.el-button:hover:not(.is-disabled) {
   color: var(--danger);
   background: var(--danger-soft);
+}
+
+.tag-merge-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s1);
+  margin-bottom: var(--s3);
+}
+
+.tag-merge-label {
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--text);
+}
+
+.tag-merge-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s1);
+  max-height: 96px;
+  overflow-y: auto;
+}
+
+.tag-merge-select {
+  width: 100%;
+}
+
+.tag-merge-section .el-input {
+  margin-top: var(--s1);
+}
+
+.tag-merge-summary {
+  margin: 0 0 var(--s2);
+  font-size: 13px;
+  line-height: 1.6;
+  color: var(--text);
 }
 
 .root-setting-select {

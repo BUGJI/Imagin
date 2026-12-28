@@ -70,7 +70,8 @@ export function t(key: string, params?: Record<string, unknown>): string {
 /** 带复数形式的翻译：count 同时用于选择单复数与插值 */
 export function tp(key: string, count: number, params?: Record<string, unknown>): string {
   const all = { count, ...params }
-  return composer().t(key as never, count as never, all as never)
+  // vue-i18n 的调用顺序是 t(key, named, plural)，传反会丢掉具名参数
+  return composer().t(key as never, all as never, count as never)
 }
 
 /** 当前语言是否存在该消息键 */

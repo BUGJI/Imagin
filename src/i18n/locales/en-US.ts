@@ -497,6 +497,23 @@ const enUS: MessageSchema = {
       deleteMessage:
         'Delete tag "{name}"? It will be removed from all images; images will not be deleted.',
       deleted: 'Deleted tag "{name}"',
+      selectAll: 'Select all',
+      selectedCount: '{count} selected | {count} selected',
+      selectTag: 'Select tag "{name}"',
+      mergeSelected: 'Merge selected',
+      mergeTitle: 'Merge tags',
+      mergeSelectedTags: 'Selected tags',
+      mergeInto: 'Merge into',
+      mergeTargetPlaceholder: 'Choose or create a target tag',
+      mergeNewOption: 'New tag...',
+      mergeNewPlaceholder: 'Enter new tag name',
+      mergeSummary: 'Merge {count} tag into "{name}" | Merge {count} tags into "{name}"',
+      mergeNote:
+        'Source tags and their associations will be removed; images and other tags are kept.',
+      mergeConfirm: 'Merge',
+      merged: 'Merged {count} tag into "{name}" | Merged {count} tags into "{name}"',
+      mergeRenameMessage:
+        'Tag "{target}" already exists. Merge "{source}" into "{target}"? The source tag will be removed; images are kept.',
     },
     dev: {
       loadCard: 'Image loading & preloading',
@@ -997,6 +1014,8 @@ const enUS: MessageSchema = {
     tagNotFoundOrDeleted: 'The tag does not exist or has been deleted',
     tagNotFound: 'Tag does not exist',
     tagAlreadyExists: 'A tag with the same name already exists',
+    tagMergeTargetMissing: 'Choose a target tag to merge into',
+    tagMergeNoSource: 'Choose at least one tag to merge',
     invalidSettingKey: 'Invalid setting key',
     unknownCacheMode: 'Unknown cache maintenance mode: {detail}',
     folderRemoving: 'This folder is being removed',

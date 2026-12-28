@@ -19,6 +19,9 @@ fn db_error(err: impl std::fmt::Display) -> AppError {
     match message.as_str() {
         "tagNotFound" => AppError::new("tagNotFound"),
         "tagAlreadyExists" => AppError::new("tagAlreadyExists"),
+        "tagNameEmpty" => AppError::new("tagNameEmpty"),
+        "tagMergeTargetMissing" => AppError::new("tagMergeTargetMissing"),
+        "tagMergeNoSource" => AppError::new("tagMergeNoSource"),
         "folderNotFound" => AppError::new("folderNotFound"),
         _ => AppError::with_detail("operationFailed", message),
     }
@@ -519,6 +522,31 @@ pub fn rename_tag(
     state.db.rename_tag(tag_id, &name).map_err(db_error)
 }
 
+fn normalize_merge_target_name(
+    target_id: Option<i64>,
+    target_name: Option<String>,
+) -> Result<Option<String>, AppError> {
+    match (target_id, target_name) {
+        (None, Some(raw)) => Ok(Some(normalize_tag_name(&raw)?)),
+        _ => Ok(None),
+    }
+}
+
+#[tauri::command]
+pub fn merge_tags(
+    state: State<'_, AppState>,
+    root_id: i64,
+    source_ids: Vec<i64>,
+    target_id: Option<i64>,
+    target_name: Option<String>,
+) -> Result<TagInfo, AppError> {
+    let target_name = normalize_merge_target_name(target_id, target_name)?;
+    state
+        .db
+        .merge_tags(root_id, &source_ids, target_id, target_name.as_deref())
+        .map_err(db_error)
+}
+
 #[tauri::command]
 pub fn delete_tag(state: State<'_, AppState>, tag_id: i64) -> Result<(), AppError> {
     state.db.delete_tag(tag_id).map_err(db_error)
@@ -647,6 +675,80 @@ pub fn cancel_cache_job(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub fn get_job_status(state: State<'_, AppState>) -> Option<RunningJob> {
     state.jobs.status()
+}
+
+#[cfg(test)]
+mod tag_tests {
+    use super::*;
+
+    #[test]
+    fn normalize_tag_name_trims_and_validates() {
+        assert_eq!(normalize_tag_name("  风景  ").unwrap(), "风景");
+        assert_eq!(
+            normalize_tag_name(&"字".repeat(48))
+                .unwrap()
+                .chars()
+                .count(),
+            48
+        );
+        assert_eq!(normalize_tag_name("   ").unwrap_err().code, "tagNameEmpty");
+        assert_eq!(
+            normalize_tag_name(&"字".repeat(49)).unwrap_err().code,
+            "tagNameTooLong"
+        );
+        assert_eq!(
+            normalize_tag_name("a\nb").unwrap_err().code,
+            "tagNameNewline"
+        );
+        assert_eq!(
+            normalize_tag_name("a\rb").unwrap_err().code,
+            "tagNameNewline"
+        );
+    }
+
+    #[test]
+    fn merge_target_name_is_only_normalized_when_creating_by_name() {
+        assert_eq!(
+            normalize_merge_target_name(None, Some("  新标签  ".to_string())).unwrap(),
+            Some("新标签".to_string())
+        );
+        assert_eq!(
+            normalize_merge_target_name(Some(7), Some("ignored".to_string())).unwrap(),
+            None
+        );
+        assert_eq!(normalize_merge_target_name(None, None).unwrap(), None);
+        assert_eq!(normalize_merge_target_name(Some(7), None).unwrap(), None);
+        assert_eq!(
+            normalize_merge_target_name(None, Some("   ".to_string()))
+                .unwrap_err()
+                .code,
+            "tagNameEmpty"
+        );
+        assert_eq!(
+            normalize_merge_target_name(None, Some("x".repeat(49)))
+                .unwrap_err()
+                .code,
+            "tagNameTooLong"
+        );
+        assert_eq!(
+            normalize_merge_target_name(None, Some("a\nb".to_string()))
+                .unwrap_err()
+                .code,
+            "tagNameNewline"
+        );
+    }
+
+    #[test]
+    fn db_error_maps_tag_merge_errors() {
+        for code in ["tagNameEmpty", "tagMergeTargetMissing", "tagMergeNoSource"] {
+            let err = db_error(code);
+            assert_eq!(err.code, code);
+            assert_eq!(err.detail, None);
+        }
+        let err = db_error("unknown failure");
+        assert_eq!(err.code, "operationFailed");
+        assert_eq!(err.detail.as_deref(), Some("unknown failure"));
+    }
 }
 
 #[cfg(all(test, target_os = "windows"))]

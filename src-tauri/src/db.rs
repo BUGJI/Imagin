@@ -279,6 +279,111 @@ impl AppDb {
         Self::tag_info_by_id(&conn, tag_id)
     }
 
+    /// 把 `source_ids` 关联的图片并入目标标签并删除源标签。
+    /// 目标可以是已有 `target_id`，或按 `target_name` 查找 / 新建；
+    /// 目标本身出现在 `source_ids` 中时忽略它（视为保留目标）。
+    pub fn merge_tags(
+        &self,
+        root_id: i64,
+        source_ids: &[i64],
+        target_id: Option<i64>,
+        target_name: Option<&str>,
+    ) -> Result<TagInfo> {
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+
+        let root_exists: Option<i64> = tx
+            .query_row(
+                "SELECT id FROM roots WHERE id = ?1",
+                params![root_id],
+                |r| r.get(0),
+            )
+            .optional()?;
+        if root_exists.is_none() {
+            bail!("folderNotFound");
+        }
+
+        let target_id = if let Some(id) = target_id {
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM tags WHERE id = ?1 AND root_id = ?2",
+                    params![id, root_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                bail!("tagNotFound");
+            }
+            id
+        } else {
+            let Some(name) = target_name else {
+                bail!("tagMergeTargetMissing");
+            };
+            if name.trim().is_empty() {
+                bail!("tagNameEmpty");
+            }
+            let existing: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM tags WHERE root_id = ?1 AND name = ?2",
+                    params![root_id, name],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if let Some(id) = existing {
+                id
+            } else {
+                tx.execute(
+                    "INSERT INTO tags (root_id, name, created_at) VALUES (?1, ?2, ?3)",
+                    params![root_id, name, now_ms()],
+                )?;
+                tx.last_insert_rowid()
+            }
+        };
+
+        let mut sources: Vec<i64> = Vec::with_capacity(source_ids.len());
+        for &id in source_ids {
+            if id == target_id || sources.contains(&id) {
+                continue;
+            }
+            let exists: Option<i64> = tx
+                .query_row(
+                    "SELECT id FROM tags WHERE id = ?1 AND root_id = ?2",
+                    params![id, root_id],
+                    |r| r.get(0),
+                )
+                .optional()?;
+            if exists.is_none() {
+                bail!("tagNotFound");
+            }
+            sources.push(id);
+        }
+        if sources.is_empty() {
+            bail!("tagMergeNoSource");
+        }
+
+        for &source_id in &sources {
+            tx.execute(
+                "INSERT OR IGNORE INTO image_tags (tag_id, rel)
+                 SELECT ?1, rel FROM image_tags WHERE tag_id = ?2",
+                params![target_id, source_id],
+            )?;
+        }
+        for &source_id in &sources {
+            tx.execute(
+                "DELETE FROM image_tags WHERE tag_id = ?1",
+                params![source_id],
+            )?;
+            tx.execute(
+                "DELETE FROM tags WHERE id = ?1 AND root_id = ?2",
+                params![source_id, root_id],
+            )?;
+        }
+
+        let tag = Self::tag_info_by_id(&tx, target_id)?;
+        tx.commit()?;
+        Ok(tag)
+    }
+
     pub fn delete_tag(&self, tag_id: i64) -> Result<()> {
         let conn = self.lock();
         conn.execute("DELETE FROM image_tags WHERE tag_id = ?1", params![tag_id])?;
@@ -597,6 +702,252 @@ mod tests {
         let tags = db.list_tags(root_id).unwrap();
         assert_eq!(tags.len(), 1);
         assert_eq!(tags[0].name, "风景");
+    }
+
+    #[test]
+    fn tag_merge_unions_images_dedupes_and_removes_sources() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        let other_root = db.insert_root("/tmp/b", "b", 2).unwrap();
+
+        db.set_image_tag_names(
+            root_id,
+            "a/1.png",
+            &["风景".to_string(), "夜景".to_string()],
+        )
+        .unwrap();
+        db.set_image_tag_names(
+            root_id,
+            "a/2.png",
+            &["夜景".to_string(), "旅行".to_string()],
+        )
+        .unwrap();
+        db.set_image_tag_names(root_id, "a/3.png", &["风景".to_string()])
+            .unwrap();
+        db.set_image_tag_names(other_root, "b/1.png", &["风景".to_string()])
+            .unwrap();
+
+        let tags = db.list_tags(root_id).unwrap();
+        let scenic = tags.iter().find(|t| t.name == "风景").unwrap();
+        let night = tags.iter().find(|t| t.name == "夜景").unwrap();
+        let travel = tags.iter().find(|t| t.name == "旅行").unwrap();
+
+        let merged = db
+            .merge_tags(root_id, &[night.id, travel.id], Some(scenic.id), None)
+            .unwrap();
+        assert_eq!(merged.id, scenic.id);
+        assert_eq!(merged.name, "风景");
+        assert_eq!(merged.count, 3);
+
+        let remaining = db.list_tags(root_id).unwrap();
+        assert_eq!(remaining.len(), 1);
+        assert_eq!(remaining[0].name, "风景");
+        assert_eq!(
+            db.list_tag_rels(merged.id).unwrap(),
+            vec!["a/1.png", "a/2.png", "a/3.png"]
+        );
+        for rel in ["a/1.png", "a/2.png", "a/3.png"] {
+            assert_eq!(
+                db.get_image_tag_names(root_id, rel).unwrap(),
+                vec!["风景".to_string()]
+            );
+        }
+        // 其他根目录的同名标签不受影响
+        assert_eq!(db.list_tags(other_root).unwrap().len(), 1);
+        assert_eq!(
+            db.get_image_tag_names(other_root, "b/1.png").unwrap(),
+            vec!["风景".to_string()]
+        );
+    }
+
+    #[test]
+    fn tag_merge_resolves_or_creates_target_by_name() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        db.set_image_tag_names(root_id, "a/1.png", &["旧名".to_string()])
+            .unwrap();
+        db.set_image_tag_names(root_id, "a/2.png", &["目标".to_string()])
+            .unwrap();
+        let tags = db.list_tags(root_id).unwrap();
+        let old = tags.iter().find(|t| t.name == "旧名").unwrap().clone();
+        let target = tags.iter().find(|t| t.name == "目标").unwrap().clone();
+
+        // 指定不存在的名称：新建目标标签并并入源标签
+        let created = db
+            .merge_tags(root_id, &[old.id], None, Some("新目标"))
+            .unwrap();
+        assert_eq!(created.name, "新目标");
+        assert_eq!(created.count, 1);
+        assert!(db
+            .list_tags(root_id)
+            .unwrap()
+            .iter()
+            .all(|t| t.name != "旧名"));
+
+        // 指定已存在的名称：直接并入该标签，不产生重复标签
+        let merged = db
+            .merge_tags(root_id, &[created.id], None, Some("目标"))
+            .unwrap();
+        assert_eq!(merged.id, target.id);
+        assert_eq!(merged.count, 2);
+        let names: Vec<String> = db
+            .list_tags(root_id)
+            .unwrap()
+            .into_iter()
+            .map(|t| t.name)
+            .collect();
+        assert_eq!(names, vec!["目标".to_string()]);
+
+        // 源列表包含目标或重复 id：忽略目标与重复项，保留目标
+        db.set_image_tag_names(root_id, "a/3.png", &["另一个".to_string()])
+            .unwrap();
+        let other = db
+            .list_tags(root_id)
+            .unwrap()
+            .into_iter()
+            .find(|t| t.name == "另一个")
+            .unwrap();
+        let merged = db
+            .merge_tags(
+                root_id,
+                &[target.id, other.id, other.id],
+                Some(target.id),
+                None,
+            )
+            .unwrap();
+        assert_eq!(merged.id, target.id);
+        assert_eq!(merged.count, 3);
+        assert_eq!(db.list_tags(root_id).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn tag_merge_rejects_invalid_targets_and_sources() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        let other_root = db.insert_root("/tmp/b", "b", 2).unwrap();
+        db.set_image_tag_names(root_id, "a/1.png", &["甲".to_string()])
+            .unwrap();
+        db.set_image_tag_names(root_id, "a/2.png", &["乙".to_string()])
+            .unwrap();
+        db.set_image_tag_names(other_root, "b/1.png", &["丙".to_string()])
+            .unwrap();
+        let tags = db.list_tags(root_id).unwrap();
+        let first = tags.iter().find(|t| t.name == "甲").unwrap().clone();
+        let second = tags.iter().find(|t| t.name == "乙").unwrap().clone();
+        let foreign = db.list_tags(other_root).unwrap().remove(0);
+
+        assert_eq!(
+            db.merge_tags(9999, &[second.id], Some(first.id), None)
+                .unwrap_err()
+                .to_string(),
+            "folderNotFound"
+        );
+        assert_eq!(
+            db.merge_tags(root_id, &[second.id], Some(foreign.id), None)
+                .unwrap_err()
+                .to_string(),
+            "tagNotFound"
+        );
+        assert_eq!(
+            db.merge_tags(root_id, &[foreign.id], Some(first.id), None)
+                .unwrap_err()
+                .to_string(),
+            "tagNotFound"
+        );
+        assert_eq!(
+            db.merge_tags(root_id, &[second.id], None, None)
+                .unwrap_err()
+                .to_string(),
+            "tagMergeTargetMissing"
+        );
+        assert_eq!(
+            db.merge_tags(root_id, &[], Some(first.id), None)
+                .unwrap_err()
+                .to_string(),
+            "tagMergeNoSource"
+        );
+        assert_eq!(
+            db.merge_tags(root_id, &[first.id], Some(first.id), None)
+                .unwrap_err()
+                .to_string(),
+            "tagMergeNoSource"
+        );
+        assert_eq!(
+            db.merge_tags(root_id, &[second.id], None, Some("   "))
+                .unwrap_err()
+                .to_string(),
+            "tagNameEmpty"
+        );
+        // 失败后数据保持不变
+        assert_eq!(db.list_tags(root_id).unwrap().len(), 2);
+        assert_eq!(db.list_tags(other_root).unwrap().len(), 1);
+        assert_eq!(db.list_tag_rels(second.id).unwrap(), vec!["a/2.png"]);
+    }
+
+    #[test]
+    fn tag_merge_is_atomic() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        db.set_image_tag_names(root_id, "a/1.png", &["甲".to_string()])
+            .unwrap();
+        db.set_image_tag_names(root_id, "a/2.png", &["乙".to_string()])
+            .unwrap();
+        let tags = db.list_tags(root_id).unwrap();
+        let first = tags.iter().find(|t| t.name == "甲").unwrap().clone();
+        let second = tags.iter().find(|t| t.name == "乙").unwrap().clone();
+
+        // 复制源标签关联到目标标签时失败：新建目标被回滚，源标签与关联保持不变
+        let trigger_sql = format!(
+            "CREATE TRIGGER fail_merge BEFORE INSERT ON image_tags
+             WHEN NEW.rel = 'a/2.png' AND NEW.tag_id != {}
+             BEGIN SELECT RAISE(ABORT, 'boom'); END;",
+            second.id
+        );
+        db.lock().execute(&trigger_sql, []).unwrap();
+        assert!(db
+            .merge_tags(root_id, &[second.id], None, Some("新标签"))
+            .is_err());
+
+        let remaining = db.list_tags(root_id).unwrap();
+        assert_eq!(remaining.len(), 2);
+        assert!(remaining.iter().any(|t| t.name == "甲" && t.count == 1));
+        assert!(remaining.iter().any(|t| t.name == "乙" && t.count == 1));
+        assert_eq!(db.list_tag_rels(first.id).unwrap(), vec!["a/1.png"]);
+        assert_eq!(db.list_tag_rels(second.id).unwrap(), vec!["a/2.png"]);
+    }
+
+    #[test]
+    fn tag_merge_rejects_mixed_valid_and_invalid_sources_without_changes() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        let other_root = db.insert_root("/tmp/b", "b", 2).unwrap();
+        db.set_image_tag_names(root_id, "a/1.png", &["甲".to_string()])
+            .unwrap();
+        db.set_image_tag_names(root_id, "a/2.png", &["乙".to_string()])
+            .unwrap();
+        db.set_image_tag_names(other_root, "b/1.png", &["丙".to_string()])
+            .unwrap();
+        let tags = db.list_tags(root_id).unwrap();
+        let first = tags.iter().find(|t| t.name == "甲").unwrap().clone();
+        let second = tags.iter().find(|t| t.name == "乙").unwrap().clone();
+        let foreign = db.list_tags(other_root).unwrap().remove(0);
+
+        // 合法源与其他根/不存在的源混合时整体失败，合法源不被删除或合并
+        for invalid in [foreign.id, 999_999] {
+            assert_eq!(
+                db.merge_tags(root_id, &[second.id, invalid], Some(first.id), None)
+                    .unwrap_err()
+                    .to_string(),
+                "tagNotFound"
+            );
+            let remaining = db.list_tags(root_id).unwrap();
+            assert_eq!(remaining.len(), 2);
+            assert!(remaining.iter().any(|t| t.name == "甲" && t.count == 1));
+            assert!(remaining.iter().any(|t| t.name == "乙" && t.count == 1));
+            assert_eq!(db.list_tag_rels(first.id).unwrap(), vec!["a/1.png"]);
+            assert_eq!(db.list_tag_rels(second.id).unwrap(), vec!["a/2.png"]);
+            assert_eq!(db.list_tags(other_root).unwrap()[0].id, foreign.id);
+        }
     }
 
     #[test]

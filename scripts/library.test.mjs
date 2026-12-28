@@ -261,6 +261,252 @@ test('跨根快速切换图片，旧标签请求迟到不会覆盖当前标签',
   assert.deepEqual(editor.tagNames.value, ['B'])
 })
 
+test('合并当前查看的标签后切换到目标标签视图', async () => {
+  const { mergeTagsAndSync } = await import('../src/stores/coordinator.ts')
+  const { tagState, loadTags } = await import('../src/stores/tags.ts')
+  const source = { id: 10, name: '旧标签', count: 1, createdAt: 1 }
+  const target = { id: 20, name: '新标签', count: 2, createdAt: 1 }
+  let tags = [source, target]
+  let mergedArgs = null
+  setup({
+    list_tags: () => tags,
+    merge_tags(args) {
+      mergedArgs = args
+      tags = [target]
+      return target
+    },
+    list_tag_images: ({ tagId }) => (tagId === 20 ? [a, b] : [a]),
+  })
+  await loadTags(1)
+  await lib.enterTag(10, '旧标签')
+  const merged = await mergeTagsAndSync(1, [10], { id: 20 })
+  assert.deepEqual(merged, target)
+  assert.deepEqual(mergedArgs, {
+    rootId: 1,
+    sourceIds: [10],
+    targetId: 20,
+    targetName: null,
+  })
+  assert.equal(library.view, 'tag')
+  assert.equal(library.activeTagId, 20)
+  assert.equal(library.activeTagName, '新标签')
+  assert.deepEqual(imageItems.value, [a, b])
+  assert.deepEqual(
+    tagState.tags.map((tag) => tag.id),
+    [20],
+  )
+})
+
+test('合并到当前查看的目标标签后刷新其图片列表', async () => {
+  const { mergeTagsAndSync } = await import('../src/stores/coordinator.ts')
+  const target = { id: 20, name: '目标', count: 1, createdAt: 1 }
+  let images = [a]
+  let mergedArgs = null
+  const readTags = []
+  setup({
+    list_tags: () => [target],
+    merge_tags(args) {
+      mergedArgs = args
+      images = [a, b]
+      return { ...target, count: 2 }
+    },
+    list_tag_images: ({ tagId }) => {
+      readTags.push(tagId)
+      return images
+    },
+  })
+  await lib.enterTag(20, '目标')
+  const merged = await mergeTagsAndSync(1, [10], { name: '目标' })
+  assert.deepEqual(merged, { ...target, count: 2 })
+  assert.deepEqual(mergedArgs, {
+    rootId: 1,
+    sourceIds: [10],
+    targetId: null,
+    targetName: '目标',
+  })
+  assert.equal(library.activeTagId, 20)
+  assert.deepEqual(readTags, [20, 20])
+  assert.deepEqual(imageItems.value, [a, b])
+})
+
+test('合并失败时保持当前标签视图与图片列表不变', async () => {
+  const { mergeTagsAndSync } = await import('../src/stores/coordinator.ts')
+  const { tagState, loadTags } = await import('../src/stores/tags.ts')
+  const source = { id: 10, name: '旧标签', count: 1, createdAt: 1 }
+  const target = { id: 20, name: '目标', count: 1, createdAt: 1 }
+  let tagReads = 0
+  let imageReads = 0
+  setup({
+    list_tags: () => {
+      tagReads++
+      return [source, target]
+    },
+    merge_tags() {
+      throw new Error('合并失败')
+    },
+    list_tag_images: () => {
+      imageReads++
+      return [a]
+    },
+  })
+  await loadTags(1)
+  await lib.enterTag(10, '旧标签')
+  const before = imageItems.value
+  tagReads = 0
+  imageReads = 0
+
+  const merged = await mergeTagsAndSync(1, [10], { id: 20 })
+  assert.equal(merged, null)
+  assert.equal(library.view, 'tag')
+  assert.equal(library.activeTagId, 10)
+  assert.equal(library.activeTagName, '旧标签')
+  assert.strictEqual(imageItems.value, before)
+  assert.equal(tagReads, 0)
+  assert.equal(imageReads, 0)
+  assert.deepEqual(
+    tagState.tags.map((tag) => tag.id),
+    [10, 20],
+  )
+})
+
+test('合并非当前根标签不覆盖当前根标签列表与视图', async () => {
+  const { mergeTagsAndSync } = await import('../src/stores/coordinator.ts')
+  const { tagState, loadTags } = await import('../src/stores/tags.ts')
+  const source = { id: 10, name: '旧标签', count: 1, createdAt: 1 }
+  const target = { id: 20, name: '目标', count: 1, createdAt: 1 }
+  let tagReads = 0
+  let imageReads = 0
+  setup({
+    list_tags: () => {
+      tagReads++
+      return [source, target]
+    },
+    merge_tags() {
+      return { id: 21, name: '其他根目标', count: 2, createdAt: 1 }
+    },
+    list_tag_images: () => {
+      imageReads++
+      return [a]
+    },
+  })
+  await loadTags(1)
+  await lib.enterTag(10, '旧标签')
+  const readsBefore = tagReads
+  const imageReadsBefore = imageReads
+  const before = imageItems.value
+
+  const merged = await mergeTagsAndSync(2, [11], { id: 21 })
+  assert.deepEqual(merged, { id: 21, name: '其他根目标', count: 2, createdAt: 1 })
+  assert.equal(library.view, 'tag')
+  assert.equal(library.activeTagId, 10)
+  assert.equal(library.activeTagName, '旧标签')
+  assert.strictEqual(imageItems.value, before)
+  assert.equal(tagReads, readsBefore)
+  assert.equal(imageReads, imageReadsBefore)
+  assert.deepEqual(
+    tagState.tags.map((tag) => tag.id),
+    [10, 20],
+  )
+})
+
+test('查看源标签并合并到新建名称时切换到新建的目标标签', async () => {
+  const { mergeTagsAndSync } = await import('../src/stores/coordinator.ts')
+  const { tagState, loadTags } = await import('../src/stores/tags.ts')
+  const source = { id: 10, name: '旧标签', count: 1, createdAt: 1 }
+  const created = { id: 30, name: '新目标', count: 2, createdAt: 1 }
+  let tags = [source]
+  let mergedArgs = null
+  setup({
+    list_tags: () => tags,
+    merge_tags(args) {
+      mergedArgs = args
+      tags = [created]
+      return created
+    },
+    list_tag_images: ({ tagId }) => (tagId === 30 ? [a, b] : [a]),
+  })
+  await loadTags(1)
+  await lib.enterTag(10, '旧标签')
+
+  const merged = await mergeTagsAndSync(1, [10], { name: '新目标' })
+  assert.deepEqual(merged, created)
+  assert.deepEqual(mergedArgs, {
+    rootId: 1,
+    sourceIds: [10],
+    targetId: null,
+    targetName: '新目标',
+  })
+  assert.equal(library.view, 'tag')
+  assert.equal(library.activeTagId, 30)
+  assert.equal(library.activeTagName, '新目标')
+  assert.deepEqual(imageItems.value, [a, b])
+  assert.deepEqual(
+    tagState.tags.map((tag) => tag.id),
+    [30],
+  )
+})
+
+test('合并标签不影响无关标签视图的图片列表', async () => {
+  const { mergeTagsAndSync } = await import('../src/stores/coordinator.ts')
+  const { tagState, loadTags } = await import('../src/stores/tags.ts')
+  const source = { id: 10, name: '旧标签', count: 1, createdAt: 1 }
+  const target = { id: 20, name: '目标', count: 1, createdAt: 1 }
+  const other = { id: 30, name: '其他', count: 1, createdAt: 1 }
+  let tags = [source, target, other]
+  let imageReads = 0
+  setup({
+    list_tags: () => tags,
+    merge_tags() {
+      tags = [target]
+      return target
+    },
+    list_tag_images: ({ tagId }) => {
+      imageReads++
+      return tagId === 30 ? [b] : [a]
+    },
+  })
+  await loadTags(1)
+  await lib.enterTag(30, '其他')
+  imageReads = 0
+
+  const merged = await mergeTagsAndSync(1, [10], { id: 20 })
+  assert.deepEqual(merged, target)
+  assert.equal(library.view, 'tag')
+  assert.equal(library.activeTagId, 30)
+  assert.equal(library.activeTagName, '其他')
+  assert.deepEqual(imageItems.value, [b])
+  assert.equal(imageReads, 0)
+  assert.deepEqual(
+    tagState.tags.map((tag) => tag.id),
+    [20],
+  )
+})
+
+test('普通目录视图下合并标签不切换视图也不重新加载图片', async () => {
+  const { mergeTagsAndSync } = await import('../src/stores/coordinator.ts')
+  const { loadTags } = await import('../src/stores/tags.ts')
+  const source = { id: 10, name: '旧标签', count: 1, createdAt: 1 }
+  const target = { id: 20, name: '目标', count: 1, createdAt: 1 }
+  let getImagesCalls = 0
+  setup({
+    list_tags: () => [target],
+    merge_tags: () => target,
+    get_images: () => {
+      getImagesCalls++
+      return [a]
+    },
+  })
+  await loadTags(1)
+  await lib.reloadCurrentView()
+  assert.equal(getImagesCalls, 1)
+
+  const merged = await mergeTagsAndSync(1, [source.id], { id: target.id })
+  assert.deepEqual(merged, target)
+  assert.equal(library.view, 'folder')
+  assert.equal(getImagesCalls, 1)
+  assert.deepEqual(imageItems.value, [a])
+})
+
 test('更新正在启动时接受的重建请求不会被启动回执丢弃', async () => {
   const { enqueue, job } = await import('../src/stores/job.ts')
   const start = Promise.withResolvers()

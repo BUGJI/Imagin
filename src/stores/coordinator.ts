@@ -2,6 +2,7 @@ import type { TagInfo } from '../api/types'
 import { clearAllFavorites, toggleFavorite } from './favorites'
 import { dropQueuedJob } from './job'
 import {
+  enterTag,
   exitSpecialView,
   library,
   reloadCurrentView,
@@ -9,7 +10,7 @@ import {
   syncActiveTagName,
   syncFavoritesItems,
 } from './library'
-import { deleteTag, renameTag, saveImageTagNames } from './tags'
+import { deleteTag, mergeTags, renameTag, saveImageTagNames } from './tags'
 
 /**
  * 跨 store 协调层：只调用各 store 的公开 action，不直接写其他 store 的内部状态。
@@ -56,6 +57,26 @@ export async function renameTagAndSync(
   if (!updated) return null
   syncActiveTagName(tagId, updated.name)
   return updated
+}
+
+/** 合并标签；若当前查看的源标签被合并则切换到目标标签，否则刷新受影响的标签视图。 */
+export async function mergeTagsAndSync(
+  rootId: number,
+  sourceIds: number[],
+  target: { id: number } | { name: string },
+): Promise<TagInfo | null> {
+  const merged = await mergeTags(rootId, sourceIds, target)
+  if (!merged) return null
+  if (library.activeRootId === rootId && library.view === 'tag') {
+    const activeTagId = library.activeTagId
+    if (activeTagId === null) return merged
+    if (activeTagId === merged.id) {
+      await reloadCurrentView()
+    } else if (sourceIds.includes(activeTagId)) {
+      await enterTag(merged.id, merged.name)
+    }
+  }
+  return merged
 }
 
 /** 删除标签，并退出/刷新当前受影响的标签视图。 */

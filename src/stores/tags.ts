@@ -56,6 +56,27 @@ export async function renameTag(tagId: number, name: string): Promise<TagInfo | 
   }
 }
 
+/** 合并标签到已有目标（{ id }）或按名称查找/新建目标（{ name }）。 */
+export async function mergeTags(
+  rootId: number,
+  sourceIds: number[],
+  target: { id: number } | { name: string },
+): Promise<TagInfo | null> {
+  try {
+    const tag = await api.mergeTags(
+      rootId,
+      sourceIds,
+      'id' in target ? target.id : null,
+      'name' in target ? target.name : null,
+    )
+    if (tagState.rootId === rootId) await loadTags(rootId)
+    return tag
+  } catch (err) {
+    toast.error(err)
+    return null
+  }
+}
+
 export async function deleteTag(tagId: number): Promise<boolean> {
   try {
     await api.deleteTag(tagId)
