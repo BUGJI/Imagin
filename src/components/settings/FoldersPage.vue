@@ -39,16 +39,6 @@ import SettingRow from './SettingRow.vue'
           :aria-label="t('settings.folders.showFolders')"
         />
       </SettingRow>
-      <SettingRow
-        :label="t('settings.folders.excludeHidden')"
-        :desc="t('settings.folders.excludeHiddenDesc')"
-        setting-key="scanExcludeHidden"
-      >
-        <el-switch
-          v-model="scanExcludeHidden"
-          :aria-label="t('settings.folders.excludeHidden')"
-        />
-      </SettingRow>
       <SettingRow :label="t('settings.folders.mode')" setting-key="folderSectionMode">
         <el-select
           v-model="folderSectionMode"
@@ -87,6 +77,19 @@ import SettingRow from './SettingRow.vue'
           <el-option value="imageCount" :label="t('rootManager.sort.imageCount')" />
           <el-option value="recent" :label="t('rootManager.sort.recent')" />
         </el-select>
+      </SettingRow>
+    </SettingCard>
+
+    <SettingCard :title="t('settings.folders.scanCard')">
+      <SettingRow
+        :label="t('settings.folders.excludeHidden')"
+        :desc="t('settings.folders.excludeHiddenDesc')"
+        setting-key="scanExcludeHidden"
+      >
+        <el-switch
+          v-model="scanExcludeHidden"
+          :aria-label="t('settings.folders.excludeHidden')"
+        />
       </SettingRow>
       <SettingRow :label="t('settings.folders.manageRow')">
         <el-button @click="rootManagerOpen = true">

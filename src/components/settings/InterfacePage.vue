@@ -73,16 +73,6 @@ import SettingRow from './SettingRow.vue'
         />
       </SettingRow>
       <SettingRow
-        :label="t('settings.interface.nativeTitlebar')"
-        :desc="t('settings.interface.nativeTitlebarDesc')"
-        setting-key="nativeTitlebar"
-      >
-        <el-switch
-          v-model="nativeTitlebar"
-          :aria-label="t('settings.interface.nativeTitlebar')"
-        />
-      </SettingRow>
-      <SettingRow
         :label="t('settings.interface.collapseSidebar')"
         setting-key="sidebarCollapsed"
       >
@@ -94,6 +84,16 @@ import SettingRow from './SettingRow.vue'
     </SettingCard>
 
     <SettingCard :title="t('settings.interface.windowCard')">
+      <SettingRow
+        :label="t('settings.interface.nativeTitlebar')"
+        :desc="t('settings.interface.nativeTitlebarDesc')"
+        setting-key="nativeTitlebar"
+      >
+        <el-switch
+          v-model="nativeTitlebar"
+          :aria-label="t('settings.interface.nativeTitlebar')"
+        />
+      </SettingRow>
       <SettingRow
         :label="t('settings.interface.rememberWindowState')"
         :desc="t('settings.interface.rememberWindowStateDesc')"

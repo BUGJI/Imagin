@@ -126,6 +126,9 @@ export const SETTINGS = {
   imageBufferLazy: { type: 'bool', default: true },
   imagePreload: { type: 'number', default: 900, min: 0, max: 3000 },
   imageTallCap: { type: 'bool', default: true },
+  // 灯箱在当前图片前、后各预载的原图数，0 关闭预载。
+  lightboxPreloadRadius: { type: 'number', default: 2, min: 0, max: 2, precision: 0 },
+  lightboxDeferPreload: { type: 'bool', default: false },
   // 图片压缩（缩略图 WebP 生成）策略
   thumbFilter: {
     type: 'enum',

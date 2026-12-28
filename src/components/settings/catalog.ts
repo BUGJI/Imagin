@@ -1,3 +1,5 @@
+import { computed } from 'vue'
+
 import { t, te, tList } from '../../i18n'
 import type { SettingKey, SettingsSection } from '../../types/settings'
 import {
@@ -9,7 +11,7 @@ import {
 } from './shortcuts'
 
 /** 设置页一级分组（名称随当前语言变化） */
-export const SETTINGS_GROUP_IDS = ['appearance', 'browse', 'extensions'] as const
+export const SETTINGS_GROUP_IDS = ['appearance', 'browse', 'library'] as const
 
 export type SettingsGroupId = (typeof SETTINGS_GROUP_IDS)[number]
 
@@ -17,18 +19,18 @@ export interface SettingsPageInfo {
   group: SettingsGroupId | null
 }
 
-/** 设置页面所属分组（导航与搜索结果共用） */
+/** 分组内的声明顺序即导航顺序，搜索路径共用这份目录。 */
 export const SETTINGS_PAGES: Record<SettingsSection, SettingsPageInfo> = {
   theme: { group: 'appearance' },
   interface: { group: 'appearance' },
-  folders: { group: 'appearance' },
-  grid: { group: 'appearance' },
-  card: { group: 'appearance' },
+  grid: { group: 'browse' },
+  card: { group: 'browse' },
   lightbox: { group: 'browse' },
   shortcuts: { group: 'browse' },
-  cache: { group: 'browse' },
-  favorites: { group: 'extensions' },
-  tags: { group: 'extensions' },
+  folders: { group: 'library' },
+  favorites: { group: 'library' },
+  tags: { group: 'library' },
+  cache: { group: 'library' },
   'dev-options': { group: null },
   about: { group: null },
 }
@@ -67,20 +69,20 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'accentColor', section: 'theme' },
 
   // ---------- 界面 ----------
+  { key: 'language', section: 'interface' },
   { key: 'animationsEnabled', section: 'interface' },
   { key: 'disableBlur', section: 'interface' },
-  { key: 'language', section: 'interface' },
+  { key: 'sidebarCollapsed', section: 'interface' },
   { key: 'nativeTitlebar', section: 'interface' },
   { key: 'rememberWindowState', section: 'interface' },
   { key: 'closeBehavior', section: 'interface' },
-  { key: 'sidebarCollapsed', section: 'interface' },
 
   // ---------- 文件夹与侧栏 ----------
   { key: 'folderSectionVisible', section: 'folders' },
-  { key: 'scanExcludeHidden', section: 'folders' },
   { key: 'folderSectionMode', section: 'folders' },
   { key: 'folderAutoCollapseCount', section: 'folders' },
   { key: 'rootSortMode', section: 'folders' },
+  { key: 'scanExcludeHidden', section: 'folders' },
 
   // ---------- 网格 ----------
   { key: 'viewMode', section: 'grid' },
@@ -113,6 +115,8 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
 
   // ---------- 开发者选项 ----------
   { key: 'devOptions', section: 'dev-options' },
+  { key: 'lightboxPreloadRadius', section: 'dev-options' },
+  { key: 'lightboxDeferPreload', section: 'dev-options' },
   { key: 'imageBufferLazy', section: 'dev-options' },
   { key: 'imagePreload', section: 'dev-options' },
   { key: 'imageTallCap', section: 'dev-options' },
@@ -157,17 +161,9 @@ export interface SettingSearchResult {
   score: number
 }
 
-/**
- * 搜索设置：按空白分词，所有词都需命中（名称 / 描述 / 关键词 / 页面 / 分组 / 键名）。
- * 结果按匹配权重降序排列：名称完全匹配 > 前缀 > 包含，其次关键词与描述。
- */
-export function searchSettings(rawQuery: string, limit = 30): SettingSearchResult[] {
-  const query = rawQuery.trim().toLowerCase()
-  if (!query) return []
-  const tokens = Array.from(new Set(query.split(/\s+/).filter(Boolean)))
-  const results: SettingSearchResult[] = []
-
-  for (const entry of getSettingsSearchIndex()) {
+// 翻译和分词字段随语言变化重新生成，输入每个字符时只做匹配和排序。
+const searchableSettings = computed(() =>
+  getSettingsSearchIndex().map((entry) => {
     const page = SETTINGS_PAGES[entry.section]
     const pageLabel = settingsPageLabel(entry.section)
     const groupLabel = page.group ? settingsGroupLabel(page.group) : ''
@@ -178,6 +174,19 @@ export function searchSettings(rawQuery: string, limit = 30): SettingSearchResul
     const key = entry.key.toLowerCase()
     const keywords = (entry.keywords ?? []).map((keyword) => keyword.toLowerCase())
     const haystack = [label, desc, keywords.join(' '), pageKey, group, key].join('\n')
+    return { entry, pageLabel, groupLabel, label, desc, pageKey, group, key, keywords, haystack }
+  }),
+)
+
+/** 搜索设置。空白分隔的关键词均需命中，按名称、关键词和描述等字段评分。 */
+export function searchSettings(rawQuery: string, limit = 30): SettingSearchResult[] {
+  const query = rawQuery.trim().toLowerCase()
+  if (!query) return []
+  const tokens = Array.from(new Set(query.split(/\s+/).filter(Boolean)))
+  const results: SettingSearchResult[] = []
+
+  for (const row of searchableSettings.value) {
+    const { entry, pageLabel, groupLabel, label, desc, pageKey, group, key, keywords, haystack } = row
     if (!tokens.every((token) => haystack.includes(token))) continue
 
     let score = 0

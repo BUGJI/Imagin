@@ -74,7 +74,7 @@ test('快捷键速查条目可被设置搜索找到', () => {
   const focus = searchSettings('Ctrl+F')[0]
   assert.equal(focus?.entry.key, 'shortcut-gallery-focus-search')
   assert.equal(focus?.pageLabel, '快捷键')
-  assert.equal(focus?.groupLabel, '浏览与缓存')
+  assert.equal(focus?.groupLabel, '图片浏览')
 
   const copyPath = searchSettings('复制完整路径').map((result) => result.entry.key)
   assert.ok(copyPath.includes('shortcut-lightbox-copy-path'))
@@ -108,29 +108,38 @@ test('排除隐藏文件夹已归入文件夹与侧栏页并可被搜索到', ()
   const results = searchSettings('隐藏文件夹')
   assert.equal(results[0]?.entry.key, 'scanExcludeHidden')
   assert.equal(results[0]?.pageLabel, '文件夹与侧栏')
-  assert.equal(results[0]?.groupLabel, '外观')
+  assert.equal(results[0]?.groupLabel, '图库管理')
 })
 
-test('外观分组包含主题、界面、文件夹与侧栏、网格和卡片', () => {
-  const appearance = Object.entries(SETTINGS_PAGES)
-    .filter(([, page]) => page.group === 'appearance')
-    .map(([section]) => section)
-    .sort()
-  assert.deepEqual(appearance, ['card', 'folders', 'grid', 'interface', 'theme'])
+test('导航和搜索共用同一份有序目录，每个页面只出现一次', async () => {
+  const { createSettingsNav } = await import('../src/components/settings/nav.ts')
+  const nav = createSettingsNav()
+  assert.deepEqual(nav.map((group) => group.children.map((item) => item.key)), [
+    ['theme', 'interface'],
+    ['grid', 'card', 'lightbox', 'shortcuts'],
+    ['folders', 'favorites', 'tags', 'cache'],
+    ['dev-options', 'about'],
+  ])
+  assert.deepEqual(nav.flatMap((group) => group.children.map((item) => item.key)).sort(),
+    Object.keys(SETTINGS_PAGES).sort())
+  for (const group of nav) {
+    for (const item of group.children) {
+      assert.equal(SETTINGS_PAGES[item.key].group, group.label ? group.id : null)
+    }
+  }
+  assert.equal(searchSettings('卡片缩放')[0]?.groupLabel, '图片浏览')
+  assert.equal(searchSettings('格式角标')[0]?.groupLabel, '图片浏览')
+  assert.equal(searchSettings('缩略图质量')[0]?.groupLabel, '图库管理')
+})
 
-  const browse = Object.entries(SETTINGS_PAGES)
-    .filter(([, page]) => page.group === 'browse')
-    .map(([section]) => section)
-    .sort()
-  assert.deepEqual(browse, ['cache', 'lightbox', 'shortcuts'])
-
-  const gridResult = searchSettings('卡片缩放')[0]
-  assert.equal(gridResult?.groupLabel, '外观')
-  assert.equal(gridResult?.pageLabel, '网格')
-
-  const cardResult = searchSettings('格式角标')[0]
-  assert.equal(cardResult?.groupLabel, '外观')
-  assert.equal(cardResult?.pageLabel, '卡片')
+test('灯箱原图预载默认前后各两张，可按磁盘和预加载的关键词找到', () => {
+  assert.deepEqual(SETTINGS.lightboxPreloadRadius, {
+    type: 'number', default: 2, min: 0, max: 2, precision: 0,
+  })
+  const result = searchSettings('灯箱 预加载')[0]
+  assert.equal(result?.entry.key, 'lightboxPreloadRadius')
+  assert.equal(result?.entry.section, 'dev-options')
+  assert.equal(searchSettings('NAS')[0]?.entry.key, 'lightboxPreloadRadius')
 })
 
 test('快捷键页可搜到灯箱 Ctrl+C 复制行为设置', () => {
@@ -143,7 +152,7 @@ test('快捷键页可搜到灯箱 Ctrl+C 复制行为设置', () => {
   const copy = searchSettings('复制图片内容')
   assert.equal(copy[0]?.entry.key, 'lightboxCopyAction')
   assert.equal(copy[0]?.pageLabel, '快捷键')
-  assert.equal(copy[0]?.groupLabel, '浏览与缓存')
+  assert.equal(copy[0]?.groupLabel, '图片浏览')
 })
 
 test('支持页面名、多词组合与空查询', () => {

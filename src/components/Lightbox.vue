@@ -27,6 +27,8 @@ import {
   favoritesEnabled,
   lightboxCopyAction,
   lightboxZoomMax,
+  lightboxDeferPreload,
+  lightboxPreloadRadius,
   lightboxZoomMin,
   lightboxZoomStep,
   tagsEnabled,
@@ -94,6 +96,7 @@ const { isFailed, markFailed, preloadNeighbors, cancelPreload } = useLightboxPre
   () => props.items,
   () => props.index,
   () => props.rootId,
+  () => ({ radius: lightboxPreloadRadius.value, defer: lightboxDeferPreload.value }),
 )
 
 const { tagNames, tagReadState, tagSaving, tagOptions, refreshCurrentMeta, onTagNamesChange } =
@@ -399,7 +402,10 @@ watch(origSrc, () => {
   void refreshCurrentMeta()
 })
 
-watch([() => props.items, () => props.index], preloadNeighbors)
+watch(
+  [() => props.items, () => props.index, lightboxPreloadRadius, lightboxDeferPreload],
+  preloadNeighbors,
+)
 
 // 信息面板展开 / 收起会改变舞台宽度，重新校正放大后的平移边界
 watch(infoOpen, () => {

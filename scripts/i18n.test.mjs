@@ -170,7 +170,7 @@ test('动态拼接的文案键在中英文语言包中都存在', () => {
     'settings.dev.filterTriangle',
     'settings.dev.filterCatmullrom',
     'settings.dev.filterLanczos3',
-    ...['appearance', 'browse', 'extensions'].map((group) => `settings.groups.${group}`),
+    ...['appearance', 'browse', 'library'].map((group) => `settings.groups.${group}`),
     ...[
       'theme',
       'interface',
@@ -207,6 +207,8 @@ test('设置搜索索引在中英文下都有完整且可用的条目', () => {
 
     setI18nLocale('en-US')
     const dark = searchSettings('dark').map((result) => result.entry.key)
+    assert.equal(searchSettings('NAS')[0]?.entry.label, 'Preload nearby originals')
+    assert.equal(searchSettings('lightbox prefetch')[0]?.entry.section, 'dev-options')
     assert.ok(dark.includes('theme'))
     assert.ok(dark.includes('darkDefaultBlack'))
     assert.equal(searchSettings('dark')[0]?.pageLabel, 'Theme')
@@ -223,6 +225,8 @@ test('设置搜索索引在中英文下都有完整且可用的条目', () => {
     assert.ok(shortcuts.includes('shortcut-gallery-focus-search'))
 
     setI18nLocale('zh-CN')
+    assert.equal(searchSettings('NAS')[0]?.entry.label, '预载相邻原图')
+    assert.deepEqual(searchSettings('lightbox prefetch'), [])
     const zhDark = searchSettings('深色').map((result) => result.entry.key)
     assert.ok(zhDark.includes('theme'))
     assert.ok(t('settings.title') === '设置')
