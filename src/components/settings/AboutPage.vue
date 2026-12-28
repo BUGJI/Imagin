@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { Download, ExternalLink, RefreshCw, RotateCw } from 'lucide-vue-next'
 
+import { t } from '../../i18n'
 import { appVersion } from '../../stores/library'
 import {
   autoCheckUpdates,
@@ -53,46 +54,58 @@ function formatBytes(bytes: number): string {
 const statusText = computed(() => {
   switch (updateState.status) {
     case 'checking':
-      return '正在检查更新…'
+      return t('settings.about.status.checking')
     case 'update':
       return updateState.latestVersion
-        ? `发现新版本 v${updateState.latestVersion}（当前 v${currentVersion.value}）`
-        : '发现新版本'
+        ? t('settings.about.status.updateFoundVersion', {
+            version: updateState.latestVersion,
+            current: currentVersion.value,
+          })
+        : t('settings.about.status.updateFound')
     case 'downloading': {
       const percent = downloadPercent.value
       if (percent === null) {
         const downloaded =
           updateState.downloadedBytes > 0 ? ` ${formatBytes(updateState.downloadedBytes)}` : ''
-        return `正在下载更新${downloaded}…`
+        return t('settings.about.status.downloading', { size: downloaded })
       }
       const size = updateState.totalBytes
-        ? `（${formatBytes(updateState.downloadedBytes)} / ${formatBytes(updateState.totalBytes)}）`
+        ? t('settings.about.status.downloadingSize', {
+            downloaded: formatBytes(updateState.downloadedBytes),
+            total: formatBytes(updateState.totalBytes),
+          })
         : ''
-      return `正在下载更新 ${percent}%${size}`
+      return t('settings.about.status.downloadingPercent', { percent, size })
     }
     case 'installing':
-      return '下载完成，正在安装更新…'
+      return t('settings.about.status.installing')
     case 'installed':
-      return '更新已安装，重启应用后生效'
+      return t('settings.about.status.installed')
     case 'latest':
-      return '当前已是最新版本'
+      return t('settings.about.status.latest')
     case 'no-release':
-      return '远端暂未发布 Release'
+      return t('settings.about.status.noRelease')
     case 'error':
-      return `检查失败：${updateState.error ?? '未知错误'}`
+      return t('settings.about.status.checkFailed', {
+        error: updateState.error ?? t('settings.about.status.unknownError'),
+      })
     default:
       return autoCheckUpdates.value
-        ? '启动时及按设定时机自动检测 GitHub Release 是否有新版本'
-        : '自动检查已关闭，可手动检查更新'
+        ? t('settings.about.status.autoCheckOn')
+        : t('settings.about.status.autoCheckOff')
   }
 })
 
 const installButtonText = computed(() => {
   if (updateState.status === 'downloading') {
-    return downloadPercent.value !== null ? `下载中 ${downloadPercent.value}%` : '下载中…'
+    return downloadPercent.value !== null
+      ? t('settings.about.downloadButton', { percent: downloadPercent.value })
+      : t('settings.about.downloadingButton')
   }
-  if (updateState.status === 'installing') return '正在安装…'
-  return updateState.installError ? '重试下载并安装' : '下载并安装更新'
+  if (updateState.status === 'installing') return t('settings.about.installingButton')
+  return updateState.installError
+    ? t('settings.about.retryInstall')
+    : t('settings.about.installUpdate')
 })
 
 const statusClass = computed(() => ({
@@ -139,10 +152,10 @@ function onRestart(): void {
         </div>
         <div>
           <div class="about-name">Imagin</div>
-          <div class="about-version">版本 v{{ currentVersion }}</div>
+          <div class="about-version">{{ t('settings.about.version', { version: currentVersion }) }}</div>
         </div>
       </div>
-      <p class="about-desc">本地图片浏览器</p>
+      <p class="about-desc">{{ t('settings.about.desc') }}</p>
       <div class="about-tags">
         <el-tag effect="plain">Tauri 2</el-tag>
         <el-tag effect="plain">Rust</el-tag>
@@ -153,49 +166,53 @@ function onRestart(): void {
       </div>
     </div>
 
-    <SettingCard title="更新">
+    <SettingCard :title="t('settings.about.updatesCard')">
       <SettingRow
-        label="自动检查更新"
-        desc="按检测时机自动检测 GitHub Release 是否有新版本"
+        :label="t('settings.about.autoCheck')"
+        :desc="t('settings.about.autoCheckDesc')"
         setting-key="autoCheckUpdates"
       >
-        <el-switch v-model="autoCheckUpdates" aria-label="自动检查更新" />
+        <el-switch v-model="autoCheckUpdates" :aria-label="t('settings.about.autoCheck')" />
       </SettingRow>
       <SettingRow
-        label="检测时机"
-        desc="自动检查的时间间隔；仅启动时只在本应用启动后检查一次"
+        :label="t('settings.about.interval')"
+        :desc="t('settings.about.intervalDesc')"
         setting-key="updateCheckInterval"
       >
         <el-select
           v-model="updateCheckInterval"
           class="root-setting-select"
           :disabled="!autoCheckUpdates"
-          aria-label="检测时机"
+          :aria-label="t('settings.about.interval')"
         >
           <el-option
             v-for="option in UPDATE_CHECK_INTERVAL_OPTIONS"
             :key="option.value"
             :value="option.value"
-            :label="option.label"
+            :label="t(`update.intervals.${option.value}`)"
           />
         </el-select>
       </SettingRow>
       <SettingRow
-        label="更新方式"
-        desc="应用内更新会下载并安装签名更新包；不可用时自动回退到发布页"
+        :label="t('settings.about.updateMode')"
+        :desc="t('settings.about.updateModeDesc')"
         setting-key="updateMode"
       >
-        <el-radio-group v-model="updateMode" :disabled="updateBusy" aria-label="更新方式">
+        <el-radio-group
+          v-model="updateMode"
+          :disabled="updateBusy"
+          :aria-label="t('settings.about.updateMode')"
+        >
           <el-radio-button
             v-for="option in UPDATE_MODE_OPTIONS"
             :key="option.value"
             :value="option.value"
           >
-            {{ option.label }}
+            {{ t(`update.modes.${option.value}`) }}
           </el-radio-button>
         </el-radio-group>
       </SettingRow>
-      <SettingRow label="检查更新">
+      <SettingRow :label="t('settings.about.checkUpdates')">
         <template #desc>
           <span :class="statusClass">{{ statusText }}</span>
           <div v-if="showProgress && downloadPercent !== null" class="update-progress">
@@ -203,28 +220,28 @@ function onRestart(): void {
               :percentage="downloadPercent"
               :show-text="false"
               :stroke-width="4"
-              aria-label="更新下载进度"
+              :aria-label="t('settings.about.progressAria')"
             />
           </div>
           <div
             v-if="updateState.installError"
             class="update-note update-note-error"
           >
-            上次安装失败：{{ updateState.installError }}，可重试或打开发布页
+            {{ t('settings.about.installFailed', { error: updateState.installError }) }}
           </div>
           <div
             v-else-if="hasUpdate && updateState.source === 'release' && updateState.fallbackReason"
             class="update-note"
             :title="updateState.fallbackReason"
           >
-            应用内更新暂不可用，已回退到发布页
+            {{ t('settings.about.fallbackNote') }}
           </div>
         </template>
         <div class="update-actions">
           <template v-if="inAppUpdate">
             <el-button v-if="updateState.installError" @click="onOpenReleasePage">
               <ExternalLink :size="14" />
-              <span>打开发布页</span>
+              <span>{{ t('settings.about.openRelease') }}</span>
             </el-button>
             <el-button
               type="primary"
@@ -238,15 +255,15 @@ function onRestart(): void {
           </template>
           <el-button v-else-if="hasUpdate" type="primary" @click="onOpenReleasePage">
             <ExternalLink :size="14" />
-            <span>查看发布页</span>
+            <span>{{ t('settings.about.viewRelease') }}</span>
           </el-button>
           <el-button v-if="updateState.status === 'installed'" type="primary" @click="onRestart">
             <RotateCw :size="14" />
-            <span>重启并完成更新</span>
+            <span>{{ t('settings.about.restart') }}</span>
           </el-button>
           <el-button :loading="checking" :disabled="updateBusy" @click="onCheck">
             <RefreshCw v-if="!checking" :size="14" />
-            <span>检查更新</span>
+            <span>{{ t('settings.about.checkUpdates') }}</span>
           </el-button>
         </div>
       </SettingRow>

@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 
+import { t } from '../i18n'
+
 const props = withDefaults(
   defineProps<{
     busy?: boolean
@@ -26,7 +28,7 @@ function onVisible(visible: boolean): void {
 <template>
   <el-dialog
     :model-value="true"
-    title="关闭 Imagin"
+    :title="t('closeDialog.title')"
     width="440px"
     align-center
     append-to-body
@@ -35,15 +37,17 @@ function onVisible(visible: boolean): void {
     :show-close="!props.busy"
     @update:model-value="onVisible"
   >
-    <p class="dialog-text">关闭主窗口后要怎么做？</p>
+    <p class="dialog-text">{{ t('closeDialog.message') }}</p>
     <el-checkbox v-model="remember" :disabled="props.busy">
-      记住我的选择，不再询问
+      {{ t('closeDialog.remember') }}
     </el-checkbox>
     <template #footer>
-      <el-button :disabled="props.busy" @click="emit('cancel')">取消</el-button>
-      <el-button :disabled="props.busy" @click="emit('close', remember)">退出软件</el-button>
+      <el-button :disabled="props.busy" @click="emit('cancel')">{{ t('common.cancel') }}</el-button>
+      <el-button :disabled="props.busy" @click="emit('close', remember)">
+        {{ t('common.closeApp') }}
+      </el-button>
       <el-button type="primary" :disabled="props.busy" @click="emit('minimize', remember)">
-        最小化到托盘
+        {{ t('common.minimizeToTray') }}
       </el-button>
     </template>
   </el-dialog>

@@ -13,22 +13,21 @@ const DAY_MS = 24 * HOUR_MS
 export const MAX_UPDATE_CHECK_TIMER_MS = 12 * HOUR_MS
 
 export const UPDATE_MODE_OPTIONS = [
-  { value: 'release', label: '跳转发布页' },
-  { value: 'inApp', label: '应用内更新' },
-] as const satisfies readonly { value: UpdateMode; label: string }[]
+  { value: 'release' },
+  { value: 'inApp' },
+] as const satisfies readonly { value: UpdateMode }[]
 
 export const UPDATE_CHECK_INTERVAL_OPTIONS = [
-  { value: 'startup', label: '仅启动时', ms: null },
-  { value: 'hourly', label: '每小时', ms: HOUR_MS },
-  { value: 'every3h', label: '每 3 小时', ms: 3 * HOUR_MS },
-  { value: 'every6h', label: '每 6 小时', ms: 6 * HOUR_MS },
-  { value: 'every12h', label: '每 12 小时', ms: 12 * HOUR_MS },
-  { value: 'daily', label: '每天', ms: DAY_MS },
-  { value: 'weekly', label: '每周', ms: 7 * DAY_MS },
-  { value: 'monthly', label: '每月', ms: 30 * DAY_MS },
+  { value: 'startup', ms: null },
+  { value: 'hourly', ms: HOUR_MS },
+  { value: 'every3h', ms: 3 * HOUR_MS },
+  { value: 'every6h', ms: 6 * HOUR_MS },
+  { value: 'every12h', ms: 12 * HOUR_MS },
+  { value: 'daily', ms: DAY_MS },
+  { value: 'weekly', ms: 7 * DAY_MS },
+  { value: 'monthly', ms: 30 * DAY_MS },
 ] as const satisfies readonly {
   value: UpdateCheckInterval
-  label: string
   ms: number | null
 }[]
 

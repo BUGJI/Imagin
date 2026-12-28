@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
+import { language } from '../../stores/locale'
 import {
   animationsEnabled,
   closeBehavior,
@@ -15,8 +17,9 @@ import SettingRow from './SettingRow.vue'
 <template>
   <div class="settings-section">
     <SettingPageHeader
-      title="界面"
+      :title="t('settings.pages.interface')"
       :keys="[
+        'language',
         'animationsEnabled',
         'disableBlur',
         'nativeTitlebar',
@@ -26,42 +29,99 @@ import SettingRow from './SettingRow.vue'
       ]"
     />
 
-    <SettingCard title="界面行为">
-      <SettingRow label="界面动画" setting-key="animationsEnabled">
-        <el-switch v-model="animationsEnabled" aria-label="界面动画" />
-      </SettingRow>
+    <SettingCard :title="t('settings.interface.languageCard')">
       <SettingRow
-        label="关闭所有模糊"
-        desc="关闭灯箱占位图与面板背景的模糊效果"
-        setting-key="disableBlur"
+        :label="t('settings.interface.language')"
+        :desc="t('settings.interface.languageDesc')"
+        setting-key="language"
       >
-        <el-switch v-model="disableBlur" aria-label="关闭所有模糊" />
-      </SettingRow>
-      <SettingRow label="使用原生标题栏" desc="关闭时使用自绘标题栏" setting-key="nativeTitlebar">
-        <el-switch v-model="nativeTitlebar" aria-label="使用原生标题栏" />
-      </SettingRow>
-      <SettingRow label="折叠侧栏" setting-key="sidebarCollapsed">
-        <el-switch v-model="sidebarCollapsed" aria-label="折叠侧栏" />
+        <el-radio-group
+          v-model="language"
+          :aria-label="t('settings.interface.languageAria')"
+        >
+          <el-radio-button value="system">
+            {{ t('settings.interface.languageSystem') }}
+          </el-radio-button>
+          <el-radio-button value="zh-CN">
+            {{ t('settings.interface.languageZhCN') }}
+          </el-radio-button>
+          <el-radio-button value="en-US">
+            {{ t('settings.interface.languageEnUS') }}
+          </el-radio-button>
+        </el-radio-group>
       </SettingRow>
     </SettingCard>
 
-    <SettingCard title="窗口与托盘">
+    <SettingCard :title="t('settings.interface.behaviorCard')">
       <SettingRow
-        label="记住窗口状态"
-        desc="退出时保存窗口大小、位置与最大化状态，下次启动时恢复"
-        setting-key="rememberWindowState"
+        :label="t('settings.interface.animations')"
+        setting-key="animationsEnabled"
       >
-        <el-switch v-model="rememberWindowState" aria-label="记住窗口状态" />
+        <el-switch
+          v-model="animationsEnabled"
+          :aria-label="t('settings.interface.animations')"
+        />
       </SettingRow>
       <SettingRow
-        label="关闭主窗口时"
-        desc="询问：每次关闭时确认；直接关闭：退出软件；最小化到托盘：隐藏窗口并继续在后台运行"
+        :label="t('settings.interface.disableBlur')"
+        :desc="t('settings.interface.disableBlurDesc')"
+        setting-key="disableBlur"
+      >
+        <el-switch
+          v-model="disableBlur"
+          :aria-label="t('settings.interface.disableBlur')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.interface.nativeTitlebar')"
+        :desc="t('settings.interface.nativeTitlebarDesc')"
+        setting-key="nativeTitlebar"
+      >
+        <el-switch
+          v-model="nativeTitlebar"
+          :aria-label="t('settings.interface.nativeTitlebar')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.interface.collapseSidebar')"
+        setting-key="sidebarCollapsed"
+      >
+        <el-switch
+          v-model="sidebarCollapsed"
+          :aria-label="t('settings.interface.collapseSidebar')"
+        />
+      </SettingRow>
+    </SettingCard>
+
+    <SettingCard :title="t('settings.interface.windowCard')">
+      <SettingRow
+        :label="t('settings.interface.rememberWindowState')"
+        :desc="t('settings.interface.rememberWindowStateDesc')"
+        setting-key="rememberWindowState"
+      >
+        <el-switch
+          v-model="rememberWindowState"
+          :aria-label="t('settings.interface.rememberWindowState')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.interface.closeBehavior')"
+        :desc="t('settings.interface.closeBehaviorDesc')"
         setting-key="closeBehavior"
       >
-        <el-radio-group v-model="closeBehavior" aria-label="关闭主窗口时">
-          <el-radio-button value="ask">询问</el-radio-button>
-          <el-radio-button value="close">直接关闭</el-radio-button>
-          <el-radio-button value="minimizeToTray">最小化到托盘</el-radio-button>
+        <el-radio-group
+          v-model="closeBehavior"
+          :aria-label="t('settings.interface.closeBehavior')"
+        >
+          <el-radio-button value="ask">
+            {{ t('settings.interface.closeAsk') }}
+          </el-radio-button>
+          <el-radio-button value="close">
+            {{ t('settings.interface.closeDirect') }}
+          </el-radio-button>
+          <el-radio-button value="minimizeToTray">
+            {{ t('settings.interface.closeToTray') }}
+          </el-radio-button>
         </el-radio-group>
       </SettingRow>
     </SettingCard>

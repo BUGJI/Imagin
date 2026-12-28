@@ -1,3 +1,5 @@
+import { t } from '../i18n'
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '-'
   if (bytes < 1024) return `${Math.round(bytes)} B`
@@ -22,7 +24,7 @@ export function formatDate(ms: number): string {
 export function formatDuration(ms: number): string {
   if (ms < 1000) return `${Math.max(0, Math.round(ms))} ms`
   const seconds = ms / 1000
-  if (seconds < 60) return `${seconds.toFixed(1)} 秒`
+  if (seconds < 60) return t('duration.seconds', { seconds: seconds.toFixed(1) })
   const minutes = Math.floor(seconds / 60)
-  return `${minutes} 分 ${Math.round(seconds % 60)} 秒`
+  return t('duration.minutes', { minutes, seconds: Math.round(seconds % 60) })
 }

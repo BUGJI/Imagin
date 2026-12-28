@@ -11,6 +11,7 @@ import {
 } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
+import { t, tp } from '../i18n'
 import { addingFolder } from '../stores/actions'
 import { job } from '../stores/job'
 import { library } from '../stores/library'
@@ -48,11 +49,12 @@ const filteredRoots = computed(() => {
 })
 
 function rootCountText(root: RootInfo): string {
-  if (root.available === false) return '不可用'
+  if (root.available === false) return t('common.unavailable')
+  const count = tp('common.imageCount', root.imageCount)
   if (job.running?.rootId === root.id && root.imageCount > 0) {
-    return `${root.imageCount} 张 · 缓存中 ${cachePercentForRoot(root)}%`
+    return `${count} · ${t('common.cachingPercent', { percent: cachePercentForRoot(root) })}`
   }
-  return `${root.imageCount} 张`
+  return count
 }
 
 function onSearchEnter(): void {
@@ -69,7 +71,7 @@ function onSearchEnter(): void {
       @click="emit('add')"
     >
       <FolderPlus :size="15" />
-      <span>{{ addingFolder ? '正在添加…' : '添加文件夹' }}</span>
+      <span>{{ addingFolder ? t('rootList.adding') : t('common.addFolder') }}</span>
     </button>
 
     <el-input
@@ -77,9 +79,9 @@ function onSearchEnter(): void {
       v-model="keyword"
       class="root-panel-search"
       size="small"
-      placeholder="筛选文件夹"
+      :placeholder="t('rootList.filterPlaceholder')"
       clearable
-      aria-label="筛选文件夹"
+      :aria-label="t('rootList.filterPlaceholder')"
       @keyup.enter="onSearchEnter"
     >
       <template #prefix>
@@ -88,7 +90,7 @@ function onSearchEnter(): void {
     </el-input>
 
     <el-scrollbar max-height="280px">
-      <div class="root-panel-list" role="listbox" aria-label="文件夹">
+      <div class="root-panel-list" role="listbox" :aria-label="t('rootList.foldersAria')">
         <button
           v-for="root in filteredRoots"
           :key="root.id"
@@ -129,7 +131,7 @@ function onSearchEnter(): void {
         </button>
 
         <div v-if="filteredRoots.length === 0" class="root-panel-empty">
-          {{ sortedRoots.length === 0 ? '还没有添加文件夹' : '没有匹配的文件夹' }}
+          {{ sortedRoots.length === 0 ? t('rootList.empty') : t('rootList.emptyFiltered') }}
         </div>
       </div>
     </el-scrollbar>
@@ -137,7 +139,7 @@ function onSearchEnter(): void {
     <div class="root-panel-foot">
       <button type="button" class="root-panel-manage" @click="emit('manage')">
         <Settings2 :size="14" />
-        <span>管理文件夹…</span>
+        <span>{{ t('rootList.manage') }}</span>
       </button>
     </div>
   </div>

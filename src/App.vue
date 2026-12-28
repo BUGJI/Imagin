@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import { getCurrentWebview } from '@tauri-apps/api/webview'
 import {
   FolderOpen,
@@ -12,8 +13,12 @@ import {
   X,
 } from 'lucide-vue-next'
 
+import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import en from 'element-plus/es/locale/lang/en'
+
 import type { RootInfo } from './api/types'
 import type { SettingsSection } from './types/settings'
+import { t, tp } from './i18n'
 import CloseConfirmDialog from './components/CloseConfirmDialog.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import ImageGrid from './components/ImageGrid.vue'
@@ -50,6 +55,9 @@ import {
 } from './stores/window'
 
 const SettingsDialog = defineAsyncComponent(() => import('./components/SettingsDialog.vue'))
+
+const { locale } = useI18n()
+const elementLocale = computed(() => (locale.value === 'zh-CN' ? zhCn : en))
 
 const booting = ref(true)
 const bootError = ref('')
@@ -104,7 +112,7 @@ function setupDragDrop(): void {
       unlistenDrag = unlisten
     })
     .catch((err) => {
-      console.error('注册拖放监听失败', err)
+      console.error('Failed to register drag-and-drop listener', err)
     })
 }
 
@@ -185,7 +193,7 @@ function confirmRebuild(): void {
   if (!target) return
   rebuildTarget.value = null
   if (enqueue(target.id, 'rebuild')) {
-    toast.info(`开始重建「${rootDisplayName(target)}」缩略图缓存`)
+    toast.info(t('app.rebuildStarted', { name: rootDisplayName(target) }))
   }
 }
 
@@ -199,7 +207,7 @@ async function confirmRemove(deleteCache: boolean): Promise<void> {
   removing.value = true
   try {
     await removeRootAndCleanup(root.id, deleteCache && root.available)
-    toast.success(`已移除「${rootDisplayName(root)}」`)
+    toast.success(t('app.rootRemoved', { name: rootDisplayName(root) }))
     rootToRemove.value = null
   } catch (err) {
     toast.error(err)
@@ -227,6 +235,7 @@ function onClosePromptClose(remember: boolean): void {
 </script>
 
 <template>
+  <el-config-provider :locale="elementLocale">
   <div class="app-shell">
     <TitleBar v-if="customTitlebarVisible" />
 
@@ -249,32 +258,32 @@ function onClosePromptClose(remember: boolean): void {
         <section class="content">
           <div v-if="booting" class="state-screen">
             <span class="spinner"></span>
-            <p>正在载入图库</p>
+            <p>{{ t('app.loadingLibrary') }}</p>
           </div>
 
           <div v-else-if="bootError" class="state-screen error">
             <ImageOff :size="36" />
-            <h3>启动失败</h3>
+            <h3>{{ t('app.bootFailed') }}</h3>
             <p>{{ bootError }}</p>
-            <el-button type="primary" @click="boot">重试</el-button>
+            <el-button type="primary" @click="boot">{{ t('common.retry') }}</el-button>
           </div>
 
           <div v-else-if="!activeRoot" class="state-screen welcome">
             <div class="welcome-art">
               <FolderPlus :size="28" />
             </div>
-            <h2>添加本地文件夹</h2>
-            <p>选择文件夹，或直接拖入窗口。</p>
+            <h2>{{ t('app.welcomeTitle') }}</h2>
+            <p>{{ t('app.welcomeDesc') }}</p>
             <el-button type="primary" size="large" :loading="addingFolder" @click="addFolderFlow()">
               <FolderPlus v-if="!addingFolder" :size="18" />
-              <span>添加文件夹</span>
+              <span>{{ t('common.addFolder') }}</span>
             </el-button>
           </div>
 
           <template v-else>
             <div v-if="library.loadingImages && imageItems.length === 0" class="state-screen">
               <span class="spinner"></span>
-              <p>正在载入图片</p>
+              <p>{{ t('app.loadingImages') }}</p>
             </div>
 
             <div v-else-if="imageItems.length === 0" class="state-screen">
@@ -282,33 +291,35 @@ function onClosePromptClose(remember: boolean): void {
                 <div class="state-icon">
                   <FolderOpen :size="34" />
                 </div>
-                <h3>「{{ rootDisplayName(activeRoot) }}」路径不可用</h3>
-                <p>请确认文件夹仍在原位置，或重新连接存储设备。</p>
+                <h3>{{ t('app.pathUnavailableTitle', { name: rootDisplayName(activeRoot) }) }}</h3>
+                <p>{{ t('app.pathUnavailableDesc') }}</p>
                 <el-button type="primary" @click="activeRoot && recheckRootPath(activeRoot)">
                   <RefreshCw :size="15" />
-                  <span>重新检测路径</span>
+                  <span>{{ t('common.recheckPath') }}</span>
                 </el-button>
               </template>
               <template v-else-if="library.view === 'favorites'">
                 <div class="state-icon fav">
                   <Star :size="34" />
                 </div>
-                <h3>暂无收藏</h3>
-                <p>按 <kbd>S</kbd> 收藏，或点击卡片星标。</p>
+                <h3>{{ t('app.favoritesEmptyTitle') }}</h3>
+                <i18n-t keypath="app.favoritesEmptyDesc" tag="p">
+                  <template #key><kbd>S</kbd></template>
+                </i18n-t>
                 <el-button @click="exitSpecialView">
                   <FolderOpen :size="15" />
-                  <span>浏览全部图片</span>
+                  <span>{{ t('app.browseAll') }}</span>
                 </el-button>
               </template>
               <template v-else-if="library.view === 'tag'">
                 <div class="state-icon">
                   <Tag :size="34" />
                 </div>
-                <h3>标签「{{ library.activeTagName }}」暂无图片</h3>
-                <p>在灯箱中为图片添加标签。</p>
+                <h3>{{ t('app.tagEmptyTitle', { tag: library.activeTagName }) }}</h3>
+                <p>{{ t('app.tagEmptyDesc') }}</p>
                 <el-button @click="exitSpecialView">
                   <FolderOpen :size="15" />
-                  <span>浏览全部图片</span>
+                  <span>{{ t('app.browseAll') }}</span>
                 </el-button>
               </template>
               <template v-else>
@@ -317,31 +328,35 @@ function onClosePromptClose(remember: boolean): void {
                   <FolderOpen v-else :size="34" />
                 </div>
                 <template v-if="library.query">
-                  <h3>无匹配图片</h3>
-                  <p>没有匹配「{{ library.query }}」的文件（支持 <code>*</code> / <code>?</code> 通配符）。</p>
+                  <h3>{{ t('app.noMatchTitle') }}</h3>
+                  <i18n-t keypath="app.noMatchDesc" tag="p">
+                    <template #query>{{ library.query }}</template>
+                    <template #star><code>*</code></template>
+                    <template #question><code>?</code></template>
+                  </i18n-t>
                   <el-button @click="clearSearch">
                     <X :size="15" />
-                    <span>清除搜索</span>
+                    <span>{{ t('common.clearSearch') }}</span>
                   </el-button>
                 </template>
                 <template v-else-if="library.folder">
-                  <h3>「{{ library.folder }}」暂无图片</h3>
+                  <h3>{{ t('app.folderEmptyTitle', { folder: library.folder }) }}</h3>
                   <div class="state-actions">
                     <el-button @click="selectFolder('')">
                       <FolderOpen :size="15" />
-                      <span>查看全部图片</span>
+                      <span>{{ t('common.viewAllImages') }}</span>
                     </el-button>
                     <el-button type="primary" :disabled="!!job.running" @click="startActiveScan">
                       <RefreshCw :size="15" />
-                      <span>扫描并建立缓存</span>
+                      <span>{{ t('common.scanAndCache') }}</span>
                     </el-button>
                   </div>
                 </template>
                 <template v-else>
-                  <h3>暂无图片</h3>
+                  <h3>{{ t('app.emptyTitle') }}</h3>
                   <el-button type="primary" :loading="!!job.running" @click="startActiveScan">
                     <RefreshCw v-if="!job.running" :size="15" />
-                    <span>扫描并建立缓存</span>
+                    <span>{{ t('common.scanAndCache') }}</span>
                   </el-button>
                 </template>
               </template>
@@ -356,7 +371,7 @@ function onClosePromptClose(remember: boolean): void {
                 role="status"
               >
                 <span class="spinner small"></span>
-                <span>正在刷新列表</span>
+                <span>{{ t('app.refreshingList') }}</span>
               </div>
             </Transition>
           </template>
@@ -365,7 +380,7 @@ function onClosePromptClose(remember: boolean): void {
             <div v-if="dragActive" class="drop-overlay" aria-hidden="true">
               <div class="drop-card">
                 <Upload :size="34" />
-                <span>松开以添加文件夹</span>
+                <span>{{ t('app.dropToAdd') }}</span>
               </div>
             </div>
           </Transition>
@@ -399,9 +414,13 @@ function onClosePromptClose(remember: boolean): void {
 
     <ConfirmDialog
       v-if="rebuildTarget"
-      title="重建缩略图缓存"
-      :message="`重建「${rootDisplayName(rebuildTarget)}」的 ${rebuildTarget.imageCount} 张缩略图并覆盖已有缓存？`"
-      confirm-text="开始重建"
+      :title="t('app.rebuildDialog.title')"
+      :message="
+        tp('app.rebuildDialog.message', rebuildTarget.imageCount, {
+          name: rootDisplayName(rebuildTarget),
+        })
+      "
+      :confirm-text="t('app.rebuildDialog.confirm')"
       @confirm="confirmRebuild"
       @cancel="rebuildTarget = null"
     />
@@ -423,4 +442,5 @@ function onClosePromptClose(remember: boolean): void {
 
     <JobOverlay />
   </div>
+  </el-config-provider>
 </template>

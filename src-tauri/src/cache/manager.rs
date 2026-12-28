@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::job::{
     emit_library_changed, job_changed_library, resolve_job_outcome, run_job, EVENT_JOB_DONE,
 };
+use crate::error::AppError;
 use crate::models::{CacheSettings, RunningJob};
 use crate::state::AppState;
 
@@ -26,13 +27,13 @@ pub enum CacheJobMode {
 }
 
 impl CacheJobMode {
-    pub fn parse(raw: &str) -> Result<Self, String> {
+    pub fn parse(raw: &str) -> Result<Self, AppError> {
         match raw {
             "update" => Ok(Self::Update),
             "rebuild" => Ok(Self::Rebuild),
             "scan-cache" => Ok(Self::ScanCache),
             "clean" => Ok(Self::Clean),
-            other => Err(format!("未知的缓存维护模式: {other}")),
+            other => Err(AppError::with_detail("unknownCacheMode", other)),
         }
     }
 
@@ -134,22 +135,22 @@ impl JobManager {
         root_id: i64,
         mode: CacheJobMode,
         resolve_root: impl FnOnce() -> Option<PathBuf>,
-    ) -> Result<StartPlan, String> {
+    ) -> Result<StartPlan, AppError> {
         let cancel = Arc::new(AtomicBool::new(false));
         let mut guard = self.lock();
         if guard.removing.contains(&root_id) {
-            return Err("该文件夹正在移除".to_string());
+            return Err(AppError::new("folderRemoving"));
         }
         if let Some(active) = guard.active.as_ref() {
-            let msg = if active.info.root_id == root_id {
-                "该文件夹正在执行缓存任务"
+            let code = if active.info.root_id == root_id {
+                "folderJobRunning"
             } else {
-                "已有缓存任务正在运行，请等待完成或先取消"
+                "anotherJobRunning"
             };
-            return Err(msg.to_string());
+            return Err(AppError::new(code));
         }
         let Some(root) = resolve_root() else {
-            return Err("文件夹不存在或已被移除".to_string());
+            return Err(AppError::new("folderNotFound"));
         };
         guard.active = Some(ActiveJob {
             info: RunningJob {
@@ -167,18 +168,18 @@ impl JobManager {
     pub fn remove_root_atomic<T>(
         &self,
         root_id: i64,
-        f: impl FnOnce() -> Result<T, String>,
-    ) -> Result<T, String> {
+        f: impl FnOnce() -> Result<T, AppError>,
+    ) -> Result<T, AppError> {
         let mut guard = self.lock();
         if guard.removing.contains(&root_id) {
-            return Err("该文件夹正在移除".to_string());
+            return Err(AppError::new("folderRemoving"));
         }
         if guard
             .active
             .as_ref()
             .is_some_and(|a| a.info.root_id == root_id)
         {
-            return Err("该文件夹正在执行缓存任务，请先取消任务".to_string());
+            return Err(AppError::new("folderJobRunningCancel"));
         }
         guard.removing.insert(root_id);
         let result = f();
@@ -193,7 +194,7 @@ impl JobManager {
         resolve_root: impl FnOnce() -> Option<PathBuf>,
         settings: CacheSettings,
         mode: CacheJobMode,
-    ) -> Result<(), String> {
+    ) -> Result<(), AppError> {
         let StartPlan { root, cancel } = self.reserve_job(root_id, mode, resolve_root)?;
 
         let app_handle = app.clone();
@@ -227,7 +228,7 @@ impl JobManager {
 
         if let Err(err) = spawned {
             self.finish(root_id);
-            return Err(format!("启动缓存任务失败: {err}"));
+            return Err(AppError::with_detail("startJobFailed", err));
         }
         Ok(())
     }
@@ -265,14 +266,15 @@ mod tests {
         let err = jobs
             .remove_root_atomic(1, || {
                 called_clone.store(true, Ordering::SeqCst);
-                Ok::<(), String>(())
+                Ok::<(), AppError>(())
             })
             .unwrap_err();
-        assert!(err.contains("正在执行缓存任务"));
+        assert_eq!(err.code, "folderJobRunningCancel");
         assert!(!called.load(Ordering::SeqCst));
 
         // 其他根目录不受影响
-        jobs.remove_root_atomic(2, || Ok::<(), String>(())).unwrap();
+        jobs.remove_root_atomic(2, || Ok::<(), AppError>(()))
+            .unwrap();
         jobs.finish(1);
     }
 
@@ -290,7 +292,7 @@ mod tests {
                 entered_tx.send(()).unwrap();
                 release_rx.recv().unwrap();
                 removed_remove.store(true, Ordering::SeqCst);
-                Ok::<(), String>(())
+                Ok::<(), AppError>(())
             })
         });
         entered_rx.recv().unwrap();

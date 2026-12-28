@@ -2,10 +2,12 @@
 import { computed, watch } from 'vue'
 import { Check } from 'lucide-vue-next'
 
+import { t } from '../../i18n'
 import {
   ACCENT_PRESETS,
   accentColor,
   accentDisplayName,
+  accentPresetLabel,
   currentAccentHex,
   darkDefaultBlack,
   isDark,
@@ -47,29 +49,41 @@ function onPickerChange(value: string | null): void {
 
 <template>
   <div class="settings-section">
-    <SettingPageHeader title="主题" :keys="['theme', 'darkDefaultBlack', 'accentColor']" />
+    <SettingPageHeader
+      :title="t('settings.pages.theme')"
+      :keys="['theme', 'darkDefaultBlack', 'accentColor']"
+    />
 
-    <SettingCard title="主题模式">
-      <SettingRow label="界面明暗" setting-key="theme">
-        <el-radio-group v-model="themeChoice" aria-label="主题模式">
-          <el-radio-button value="light">亮色</el-radio-button>
-          <el-radio-button value="dark">暗色</el-radio-button>
+    <SettingCard :title="t('settings.theme.modeCard')">
+      <SettingRow :label="t('settings.theme.appearance')" setting-key="theme">
+        <el-radio-group v-model="themeChoice" :aria-label="t('settings.theme.modeCard')">
+          <el-radio-button value="light">{{ t('settings.theme.light') }}</el-radio-button>
+          <el-radio-button value="dark">{{ t('settings.theme.dark') }}</el-radio-button>
         </el-radio-group>
       </SettingRow>
       <SettingRow
-        label="暗色默认使用纯黑"
-        desc="开启后，在主界面切换亮暗色时进入纯黑（AMOLED）；关闭时进入暗色"
+        :label="t('settings.theme.darkDefaultBlack')"
+        :desc="t('settings.theme.darkDefaultBlackDesc')"
         setting-key="darkDefaultBlack"
       >
-        <el-switch v-model="darkDefaultBlack" aria-label="暗色默认使用纯黑" />
+        <el-switch
+          v-model="darkDefaultBlack"
+          :aria-label="t('settings.theme.darkDefaultBlack')"
+        />
       </SettingRow>
     </SettingCard>
 
-    <SettingCard title="强调色">
-      <SettingRow label="界面强调色" setting-key="accentColor">
-        <template #desc>当前：{{ accentDisplayName }}</template>
+    <SettingCard :title="t('settings.theme.accentCard')">
+      <SettingRow :label="t('settings.theme.accentLabel')" setting-key="accentColor">
+        <template #desc>
+          {{ t('settings.theme.accentDesc', { name: accentDisplayName }) }}
+        </template>
         <div class="accent-picker">
-          <div class="accent-swatches" role="radiogroup" aria-label="预设强调色">
+          <div
+            class="accent-swatches"
+            role="radiogroup"
+            :aria-label="t('settings.theme.presetsAria')"
+          >
             <button
               v-for="preset in ACCENT_PRESETS"
               :key="preset.id"
@@ -81,15 +95,15 @@ function onPickerChange(value: string | null): void {
                 '--swatch': isDark ? preset.dark : preset.light,
                 '--swatch-ink': isDark ? preset.darkInk : preset.lightInk,
               }"
-              :title="preset.label"
-              :aria-label="preset.label"
+              :title="accentPresetLabel(preset.id)"
+              :aria-label="accentPresetLabel(preset.id)"
               :aria-checked="accentColor === preset.id"
               @click="setAccentColor(preset.id)"
             >
               <Check v-if="accentColor === preset.id" :size="14" />
             </button>
           </div>
-          <el-tooltip content="自定义强调色" placement="top" :show-after="300">
+          <el-tooltip :content="t('settings.theme.customTooltip')" placement="top" :show-after="300">
             <span class="accent-custom">
               <el-color-picker
                 :model-value="currentAccentHex"

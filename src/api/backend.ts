@@ -2,6 +2,7 @@ import { invoke } from '@tauri-apps/api/core'
 import { listen, type UnlistenFn } from '@tauri-apps/api/event'
 import { open } from '@tauri-apps/plugin-dialog'
 
+import { t } from '../i18n'
 import type {
   AppInfo,
   CacheJobMode,
@@ -162,11 +163,16 @@ export function getJobStatus(): Promise<RunningJob | null> {
   return invoke<RunningJob | null>('get_job_status')
 }
 
+/** 同步托盘菜单语言（Rust 侧重建菜单文案） */
+export function setTrayLanguage(locale: string): Promise<void> {
+  return invoke<void>('set_tray_language', { locale })
+}
+
 export async function pickFolder(): Promise<string | null> {
   const picked = await open({
     directory: true,
     multiple: false,
-    title: '选择图片文件夹',
+    title: t('api.pickFolderTitle'),
   })
   return typeof picked === 'string' && picked.length > 0 ? picked : null
 }

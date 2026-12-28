@@ -224,7 +224,7 @@ where
             Err(err) => {
                 errors.push(ScanError {
                     path: Some(path.to_path_buf()),
-                    message: format!("读取元数据失败: {err}"),
+                    message: format!("failed to read metadata: {err}"),
                 });
                 report_progress(
                     files.len() as u64,

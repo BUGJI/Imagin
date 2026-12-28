@@ -9,6 +9,7 @@ use image::{DynamicImage, ImageFormat, ImageReader, Limits};
 use webp::Encoder;
 
 use crate::cache::budget::DecodeBudget;
+use crate::error::AppError;
 use crate::models::ThumbFilter;
 
 /// 无法读取图片头时的保守估算占位（损坏文件或特殊格式）。
@@ -300,38 +301,72 @@ pub fn encode_thumbnail(
 pub fn decode_full_image_rgba(
     src: &Path,
     budget: &DecodeBudget,
-) -> Result<(u32, u32, Vec<u8>), String> {
+) -> Result<(u32, u32, Vec<u8>), AppError> {
     let file_size = fs::metadata(src)
-        .map_err(|e| format!("读取图片失败: {e}"))?
+        .map_err(|e| AppError::with_detail("imageReadFailed", e))?
         .len();
     if file_size > MAX_CLIPBOARD_SOURCE_BYTES {
-        return Err(format!(
-            "图片文件过大（{:.1} MB），无法复制图片内容",
-            file_size as f64 / (1024.0 * 1024.0)
+        return Err(AppError::with_detail(
+            "imageTooLarge",
+            format!("{:.1}", file_size as f64 / (1024.0 * 1024.0)),
         ));
     }
     let dimensions = probe_source_dimensions(src);
     if let Some((width, height)) = dimensions {
-        check_image_dimensions(width, height)?;
+        check_copy_dimensions(width, height)?;
     }
     let estimate = estimate_file_decode_bytes(dimensions, file_size);
     let Some(_permit) = budget.reserve(estimate, None) else {
-        return Err("解码内存预算不足，无法复制图片内容".to_string());
+        return Err(AppError::new("decodeBudgetInsufficient"));
     };
-    let bytes = fs::read(src).map_err(|e| format!("读取图片失败: {e}"))?;
+    let bytes = fs::read(src).map_err(|e| AppError::with_detail("imageReadFailed", e))?;
     let ext = src
         .extension()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_ascii_lowercase();
     let format = image_format_of(&ext);
-    let mut img = decode(&bytes, format).map_err(|err| err.message)?;
+    let mut img = decode(&bytes, format).map_err(copy_decode_error)?;
     apply_exif_orientation(&bytes, &mut img);
-    check_image_dimensions(img.width(), img.height())?;
+    check_copy_dimensions(img.width(), img.height())?;
     let (width, height) = (img.width(), img.height());
     let rgba = img.to_rgba8();
     drop(img);
     Ok((width, height, rgba.into_raw()))
+}
+
+/// 复制图片内容时的尺寸校验：返回可本地化的错误码（与缩略图诊断消息分离）。
+fn check_copy_dimensions(width: u32, height: u32) -> Result<(), AppError> {
+    if width == 0 || height == 0 {
+        return Err(AppError::with_detail(
+            "imageDimensionsInvalid",
+            format!("{width}×{height}"),
+        ));
+    }
+    if width > MAX_IMAGE_EDGE || height > MAX_IMAGE_EDGE {
+        return Err(AppError::with_detail(
+            "imageDimensionsTooLarge",
+            format!("{width}×{height}"),
+        ));
+    }
+    let pixels = u64::from(width).saturating_mul(u64::from(height));
+    if pixels > MAX_IMAGE_PIXELS {
+        return Err(AppError::with_detail("imagePixelsTooLarge", pixels));
+    }
+    Ok(())
+}
+
+fn copy_decode_error(err: ThumbErr) -> AppError {
+    if err.kind == "limit" {
+        if err.message.contains("内存") {
+            return AppError::new("decodeMemoryLimitExceeded");
+        }
+        if err.message.contains("尺寸") || err.message.contains("像素数") {
+            return AppError::new("imageDimensionsExceeded");
+        }
+        return AppError::with_detail("imageDecodeLimitOther", err.message);
+    }
+    AppError::with_detail("imageDecodeFailed", err.message)
 }
 
 fn decode(bytes: &[u8], format: Option<ImageFormat>) -> Result<DynamicImage, ThumbErr> {
@@ -541,7 +576,7 @@ mod tests {
         drop(file);
         let budget = DecodeBudget::new(64 * 1024 * 1024);
         let err = decode_full_image_rgba(&big, &budget).unwrap_err();
-        assert!(err.contains("过大"), "unexpected error: {err}");
+        assert_eq!(err.code, "imageTooLarge", "unexpected error: {err}");
     }
 
     #[test]

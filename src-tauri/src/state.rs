@@ -8,6 +8,7 @@ use crate::cache::budget::DecodeBudget;
 use crate::cache::db::{self as cache_db, image_is_indexed_with};
 use crate::cache::job::JobManager;
 use crate::db::AppDb;
+use crate::error::AppError;
 use crate::models::CacheSettings;
 
 pub(crate) fn same_path(a: &Path, b: &Path) -> bool {
@@ -156,16 +157,16 @@ impl AppState {
 
     /// 移除已注册根目录：基于持久化记录执行，因此存储离线时也能移除。
     /// 缓存目录清理是尽力而为的后续步骤，不会影响数据库中的移除结果。
-    pub fn remove_root(&self, root_id: i64, delete_cache: bool) -> Result<(), String> {
+    pub fn remove_root(&self, root_id: i64, delete_cache: bool) -> Result<(), AppError> {
         let root_path = self.jobs.remove_root_atomic(root_id, || {
             let row = self
                 .db
                 .get_root_row(root_id)
-                .map_err(|e| e.to_string())?
-                .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
-            let removed = self.db.delete_root(root_id).map_err(|e| e.to_string())?;
+                .map_err(AppError::internal)?
+                .ok_or_else(|| AppError::new("folderNotFound"))?;
+            let removed = self.db.delete_root(root_id).map_err(AppError::internal)?;
             if !removed {
-                return Err("文件夹不存在或已被移除".to_string());
+                return Err(AppError::new("folderNotFound"));
             }
             self.unregister_root(root_id);
             Ok(PathBuf::from(row.path))
@@ -175,12 +176,10 @@ impl AppState {
             let dir = crate::cache::db::cache_dir(&root_path);
             if dir.is_dir() {
                 if let Err(err) = std::fs::remove_dir_all(&dir) {
-                    return Err(format!(
-                        "文件夹已移除，但删除缓存目录失败（可能被占用）: {err}"
-                    ));
+                    return Err(AppError::with_detail("cacheCleanupFailed", err));
                 }
             } else if !root_path.is_dir() {
-                return Err("文件夹已移除，但存储当前不可用，未清理缓存目录".to_string());
+                return Err(AppError::new("storageUnavailable"));
             }
         }
         Ok(())
@@ -293,7 +292,7 @@ mod tests {
             .insert_root(&offline.to_string_lossy(), "library2", 2)
             .unwrap();
         let err = state.remove_root(root_id2, true).unwrap_err();
-        assert!(err.contains("存储当前不可用"));
+        assert_eq!(err.code, "storageUnavailable");
         assert!(state.db.get_root_row(root_id2).unwrap().is_none());
     }
 }

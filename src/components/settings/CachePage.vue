@@ -3,7 +3,8 @@ import { computed, ref, watch } from 'vue'
 import { CircleCheck } from 'lucide-vue-next'
 
 import type { CacheJobMode, RootInfo } from '../../api/types'
-import { enqueue, job, MODE_LABELS } from '../../stores/job'
+import { t } from '../../i18n'
+import { enqueue, job } from '../../stores/job'
 import { activeRoot, library } from '../../stores/library'
 import { rootDisplayName } from '../../stores/rootPrefs'
 import { useSetting } from '../../stores/settings'
@@ -63,7 +64,9 @@ function runMaintenance(mode: Exclude<CacheJobMode, 'rebuild'>): void {
   const root = maintainRoot.value
   if (!root || !canMaintain.value) return
   if (enqueue(root.id, mode)) {
-    toast.info(`开始${MODE_LABELS[mode]}「${rootDisplayName(root)}」`)
+    toast.info(
+      t(`settings.cachePage.started.${mode}`, { name: rootDisplayName(root) }),
+    )
   }
 }
 
@@ -77,12 +80,19 @@ function requestRebuild(): void {
 <template>
   <div class="settings-section">
     <SettingPageHeader
-      title="缓存"
+      :title="t('settings.pages.cache')"
       :keys="['thumbWidth', 'thumbQuality', 'decodeMemoryBudgetMb']"
     />
 
-    <SettingCard title="缩略图缓存" desc="调整缩略图生成参数，修改后需重建缓存生效">
-      <SettingRow label="缩略图最大宽度" desc="原图超过该宽度时等比缩小" setting-key="thumbWidth">
+    <SettingCard
+      :title="t('settings.cachePage.thumbCard')"
+      :desc="t('settings.cachePage.thumbCardDesc')"
+    >
+      <SettingRow
+        :label="t('settings.cachePage.thumbWidth')"
+        :desc="t('settings.cachePage.thumbWidthDesc')"
+        setting-key="thumbWidth"
+      >
         <SettingSlider
           v-model="thumbWidth"
           :min="64"
@@ -90,22 +100,26 @@ function requestRebuild(): void {
           :step="32"
           :precision="0"
           suffix="px"
-          aria-label="缩略图最大宽度"
+          :aria-label="t('settings.cachePage.thumbWidth')"
         />
       </SettingRow>
-      <SettingRow label="WebP 编码质量" desc="数值越低体积越小" setting-key="thumbQuality">
+      <SettingRow
+        :label="t('settings.cachePage.thumbQuality')"
+        :desc="t('settings.cachePage.thumbQualityDesc')"
+        setting-key="thumbQuality"
+      >
         <SettingSlider
           v-model="thumbQuality"
           :min="1"
           :max="100"
           :step="1"
           :precision="0"
-          aria-label="WebP 编码质量"
+          :aria-label="t('settings.cachePage.thumbQuality')"
         />
       </SettingRow>
       <SettingRow
-        label="解码内存预算"
-        desc="并行解码缩略图时估算的峰值内存上限，超出后排队等待"
+        :label="t('settings.cachePage.memory')"
+        :desc="t('settings.cachePage.memoryDesc')"
         setting-key="decodeMemoryBudgetMb"
       >
         <div class="setting-inline">
@@ -117,7 +131,7 @@ function requestRebuild(): void {
             :precision="0"
             controls-position="right"
             class="num-input"
-            aria-label="解码内存预算"
+            :aria-label="t('settings.cachePage.memory')"
           />
           <span class="setting-inline-note">MB</span>
         </div>
@@ -127,25 +141,35 @@ function requestRebuild(): void {
     <Transition name="fade">
       <p v-if="saved" class="cache-status" role="status" aria-live="polite">
         <CircleCheck :size="14" />
-        <span>已保存 · 重建缓存后生效</span>
+        <span>{{ t('settings.cachePage.saved') }}</span>
       </p>
     </Transition>
 
-    <SettingCard title="维护工具" desc="仅更新索引与缓存文件，不会修改或删除原始图片">
+    <SettingCard
+      :title="t('settings.cachePage.toolsCard')"
+      :desc="t('settings.cachePage.toolsCardDesc')"
+    >
       <div class="field maintain-root-field">
         <div class="field-head">
-          <label>维护文件夹</label>
-          <span v-if="maintainRoot && !maintainRoot.available" class="field-value">路径不可用</span>
+          <label>{{ t('settings.cachePage.maintainFolder') }}</label>
+          <span v-if="maintainRoot && !maintainRoot.available" class="field-value">
+            {{ t('common.pathUnavailable') }}
+          </span>
           <span v-else-if="maintainRoot" class="field-value">
-            {{ maintainRoot.thumbCount }} / {{ maintainRoot.imageCount }} 张已缓存
+            {{
+              t('settings.cachePage.cachedProgress', {
+                cached: maintainRoot.thumbCount,
+                total: maintainRoot.imageCount,
+              })
+            }}
           </span>
         </div>
         <el-select
           v-model="maintainRootId"
           class="maintain-select"
-          placeholder="选择要维护的文件夹"
+          :placeholder="t('settings.cachePage.placeholder')"
           :disabled="library.roots.length === 0 || maintainBusy"
-          aria-label="维护文件夹"
+          :aria-label="t('settings.cachePage.maintainFolder')"
         >
           <el-option
             v-for="root in library.roots"
@@ -161,22 +185,26 @@ function requestRebuild(): void {
         </el-select>
       </div>
 
-      <div class="maintain-actions" role="group" aria-label="缓存维护工具">
+      <div
+        class="maintain-actions"
+        role="group"
+        :aria-label="t('settings.cachePage.toolsAria')"
+      >
         <el-button
           type="primary"
           :disabled="!canMaintain"
           @click="runMaintenance('update')"
         >
-          更新索引
+          {{ t('common.updateIndex') }}
         </el-button>
         <el-button :disabled="!canMaintain" @click="requestRebuild">
-          重建缓存
+          {{ t('common.rebuildCache') }}
         </el-button>
         <el-button
           :disabled="!canMaintain"
           @click="runMaintenance('scan-cache')"
         >
-          扫描缓存
+          {{ t('common.scanCache') }}
         </el-button>
         <el-button
           type="danger"
@@ -184,10 +212,14 @@ function requestRebuild(): void {
           :disabled="!canMaintain"
           @click="runMaintenance('clean')"
         >
-          清理缓存
+          {{ t('common.cleanCache') }}
         </el-button>
         <span v-if="maintainBusy" class="maintain-busy" role="status">
-          {{ runningRootName ? `任务运行中 · ${runningRootName}` : '任务运行中' }}
+          {{
+            runningRootName
+              ? t('settings.cachePage.runningRoot', { name: runningRootName })
+              : t('settings.cachePage.running')
+          }}
         </span>
       </div>
     </SettingCard>

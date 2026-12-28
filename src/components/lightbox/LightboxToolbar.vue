@@ -3,6 +3,7 @@ import { Copy, Files, FolderOpen, Info, Link2, Star, Tags, X } from 'lucide-vue-
 
 import type { TagInfo } from '../../api/types'
 import type { TagReadState } from '../../composables/useLightboxTags'
+import { t } from '../../i18n'
 
 defineProps<{
   favorite: boolean
@@ -37,14 +38,18 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true })
   <div class="lb-top-actions">
     <el-tooltip
       v-if="favoritesEnabled"
-      :content="favorite ? '取消收藏 (S)' : '收藏 (S)'"
+      :content="
+        favorite
+          ? t('lightboxToolbar.favoriteRemoveTooltip')
+          : t('lightboxToolbar.favoriteAddTooltip')
+      "
       placement="bottom"
       :show-after="250"
     >
       <button
         class="lb-icon-btn fav-btn"
         :class="{ active: favorite }"
-        :aria-label="favorite ? '取消收藏' : '收藏'"
+        :aria-label="favorite ? t('common.favoriteRemove') : t('common.favoriteAdd')"
         :aria-pressed="favorite"
         @click="emit('toggle-favorite')"
       >
@@ -63,14 +68,14 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true })
         <button
           class="lb-icon-btn"
           :class="{ active: tagNames.length > 0 }"
-          aria-label="图片标签"
-          title="图片标签"
+          :aria-label="t('lightboxToolbar.tagsAria')"
+          :title="t('lightboxToolbar.tagsAria')"
         >
           <Tags :size="18" />
         </button>
       </template>
       <div class="lb-tag-editor">
-        <div class="lb-tag-title">图片标签</div>
+        <div class="lb-tag-title">{{ t('lightboxToolbar.tagsAria') }}</div>
         <el-select
           v-model="tagNames"
           multiple
@@ -79,7 +84,7 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true })
           default-first-option
           :reserve-keyword="false"
           :disabled="tagSaving || tagReadState !== 'ready'"
-          placeholder="选择或输入标签"
+          :placeholder="t('lightboxToolbar.tagsPlaceholder')"
           class="lb-tag-select"
           @change="emit('save-tags')"
         >
@@ -91,18 +96,22 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true })
           />
         </el-select>
         <p v-if="tagReadState === 'error'" class="lb-tag-tip" role="alert">
-          标签读取失败
-          <el-button link type="primary" @click="emit('retry-tags')">重试</el-button>
+          {{ t('lightboxToolbar.tagsLoadFailed') }}
+          <el-button link type="primary" @click="emit('retry-tags')">
+            {{ t('common.retry') }}
+          </el-button>
         </p>
-        <p v-else-if="tagReadState === 'loading'" class="lb-tag-tip" role="status">正在读取标签…</p>
-        <p v-else class="lb-tag-tip">输入新名称后回车创建</p>
+        <p v-else-if="tagReadState === 'loading'" class="lb-tag-tip" role="status">
+          {{ t('lightboxToolbar.tagsLoading') }}
+        </p>
+        <p v-else class="lb-tag-tip">{{ t('lightboxToolbar.tagsHint') }}</p>
       </div>
     </el-popover>
-    <el-tooltip content="图片信息 (I)" placement="bottom" :show-after="250">
+    <el-tooltip :content="t('lightboxToolbar.infoTooltip')" placement="bottom" :show-after="250">
       <button
         class="lb-icon-btn"
         :class="{ active: infoOpen }"
-        aria-label="图片信息"
+        :aria-label="t('lightboxToolbar.infoAria')"
         @click="infoOpen = !infoOpen"
       >
         <Info :size="19" />
@@ -121,30 +130,34 @@ const infoOpen = defineModel<boolean>('infoOpen', { required: true })
       </button>
     </el-tooltip>
     <el-tooltip
-      :content="copied === 'path' ? '已复制路径' : '复制完整路径 (Ctrl+Shift+C)'"
+      :content="
+        copied === 'path'
+          ? t('lightboxToolbar.pathCopied')
+          : t('lightboxToolbar.copyPathTooltip')
+      "
       placement="bottom"
       :show-after="250"
     >
       <button
         class="lb-icon-btn"
         :class="{ copied: copied === 'path' }"
-        aria-label="复制完整路径"
+        :aria-label="t('common.copyFullPath')"
         @click="emit('copy-path')"
       >
         <Link2 :size="18" />
       </button>
     </el-tooltip>
-    <el-tooltip content="在资源管理器中显示" placement="bottom" :show-after="250">
+    <el-tooltip :content="t('common.revealInExplorer')" placement="bottom" :show-after="250">
       <button
         class="lb-icon-btn"
-        aria-label="在资源管理器中显示"
+        :aria-label="t('common.revealInExplorer')"
         @click="emit('reveal')"
       >
         <FolderOpen :size="18" />
       </button>
     </el-tooltip>
-    <el-tooltip content="关闭 (Esc)" placement="bottom" :show-after="250">
-      <button class="lb-icon-btn" aria-label="关闭" @click="emit('close')">
+    <el-tooltip :content="t('lightboxToolbar.closeTooltip')" placement="bottom" :show-after="250">
+      <button class="lb-icon-btn" :aria-label="t('common.close')" @click="emit('close')">
         <X :size="20" />
       </button>
     </el-tooltip>

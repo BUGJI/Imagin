@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, ref, watch, type Component } from 
 import { Search, Settings as SettingsIcon } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
+import { t, tp } from '../i18n'
 import type { SettingsSection } from '../types/settings'
 import AboutPage from './settings/AboutPage.vue'
 import CachePage from './settings/CachePage.vue'
@@ -161,7 +162,7 @@ onBeforeUnmount(clearHighlight)
     <template #header>
       <div class="settings-header">
         <SettingsIcon :size="20" />
-        <span>设置</span>
+        <span>{{ t('settings.title') }}</span>
       </div>
     </template>
 
@@ -170,8 +171,8 @@ onBeforeUnmount(clearHighlight)
         <div class="settings-search">
           <el-input
             v-model="searchQuery"
-            placeholder="搜索设置"
-            aria-label="搜索设置"
+            :placeholder="t('settings.searchPlaceholder')"
+            :aria-label="t('settings.searchPlaceholder')"
             clearable
             @keydown.enter="onSearchEnter"
             @keydown.esc="onSearchEsc"
@@ -187,7 +188,7 @@ onBeforeUnmount(clearHighlight)
           v-else
           class="settings-search-results"
           role="listbox"
-          aria-label="设置搜索结果"
+          :aria-label="t('settings.searchResultsAria')"
         >
           <button
             v-for="result in searchResults"
@@ -209,10 +210,10 @@ onBeforeUnmount(clearHighlight)
             </span>
           </button>
           <p v-if="searchResults.length === 0" class="settings-search-empty">
-            没有找到相关设置
+            {{ t('settings.searchEmpty') }}
           </p>
           <p v-else class="settings-search-hint">
-            {{ searchResults.length }} 项结果 · 按 Enter 打开第一项
+            {{ tp('settings.searchHint', searchResults.length) }}
           </p>
         </div>
       </aside>

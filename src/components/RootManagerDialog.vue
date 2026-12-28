@@ -17,6 +17,7 @@ import {
 } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
+import { t, tp } from '../i18n'
 import { addFolderFlow, addingFolder } from '../stores/actions'
 import { job } from '../stores/job'
 import { library } from '../stores/library'
@@ -46,12 +47,8 @@ const emit = defineEmits<{
   (e: 'rebuild', root: RootInfo): void
 }>()
 
-const SORT_LABELS: Record<RootSortMode, string> = {
-  manual: '手动排序',
-  name: '按名称',
-  addedAt: '按添加时间',
-  imageCount: '按图片数量',
-  recent: '按最近访问',
+function sortLabel(mode: RootSortMode): string {
+  return t(`rootManager.sort.${mode}`)
 }
 
 const manualMode = computed(() => rootSortMode.value === 'manual')
@@ -119,7 +116,11 @@ function moveStep(root: RootInfo, direction: -1 | 1): void {
 
 function onTogglePin(root: RootInfo): void {
   const next = toggleRootPinned(root.path)
-  toast.info(next ? `已置顶「${rootDisplayName(root)}」` : `已取消置顶「${rootDisplayName(root)}」`)
+  toast.info(
+    next
+      ? t('rootMenu.pinned', { name: rootDisplayName(root) })
+      : t('rootMenu.unpinned', { name: rootDisplayName(root) }),
+  )
 }
 
 function onUpdate(root: RootInfo): void {
@@ -136,7 +137,7 @@ function onRemove(root: RootInfo): void {
 <template>
   <el-dialog
     :model-value="true"
-    title="管理文件夹"
+    :title="t('rootManager.title')"
     width="min(820px, calc(100vw - 48px))"
     top="8vh"
     append-to-body
@@ -145,24 +146,24 @@ function onRemove(root: RootInfo): void {
   >
     <div class="root-manage-intro">
       <p v-if="!manualMode" class="root-manage-hint">
-        当前按「{{ SORT_LABELS[rootSortMode] }}」排序。
+        {{ t('rootManager.currentSort', { sort: sortLabel(rootSortMode) }) }}
         <button type="button" class="root-manage-link" @click="rootSortMode = 'manual'">
-          切换为手动排序
+          {{ t('rootManager.switchManual') }}
         </button>
       </p>
       <div class="root-manage-tools">
         <el-button size="small" :loading="addingFolder" @click="addFolderFlow()">
           <FolderPlus v-if="!addingFolder" :size="14" />
-          <span>添加文件夹</span>
+          <span>{{ t('common.addFolder') }}</span>
         </el-button>
         <el-tooltip
-          content="重新检测文件夹路径"
+          :content="t('rootManager.recheckTooltip')"
           placement="top"
           :show-after="300"
         >
           <el-button size="small" @click="recheckRootPaths()">
             <RefreshCcw :size="14" />
-            <span>重新检测路径</span>
+            <span>{{ t('common.recheckPath') }}</span>
           </el-button>
         </el-tooltip>
       </div>
@@ -188,7 +189,7 @@ function onRemove(root: RootInfo): void {
         @dragend="onDragEnd"
       >
         <el-tooltip
-          :content="manualMode ? '拖动调整顺序' : '切换为手动排序后可拖动'"
+          :content="manualMode ? t('rootManager.dragManual') : t('rootManager.dragDisabled')"
           placement="top"
           :show-after="400"
         >
@@ -198,25 +199,25 @@ function onRemove(root: RootInfo): void {
         </el-tooltip>
 
         <div class="root-manage-nav">
-          <el-tooltip content="上移" placement="top" :show-after="300">
+          <el-tooltip :content="t('rootManager.tools.moveUp')" placement="top" :show-after="300">
             <el-button
               text
               circle
               size="small"
               :disabled="!manualMode || !canMoveRoot(root, -1, library.roots)"
-              :aria-label="`上移 ${rootDisplayName(root)}`"
+              :aria-label="t('rootManager.aria.moveUp', { name: rootDisplayName(root) })"
               @click="moveStep(root, -1)"
             >
               <ArrowUp :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="下移" placement="top" :show-after="300">
+          <el-tooltip :content="t('rootManager.tools.moveDown')" placement="top" :show-after="300">
             <el-button
               text
               circle
               size="small"
               :disabled="!manualMode || !canMoveRoot(root, 1, library.roots)"
-              :aria-label="`下移 ${rootDisplayName(root)}`"
+              :aria-label="t('rootManager.aria.moveDown', { name: rootDisplayName(root) })"
               @click="moveStep(root, 1)"
             >
               <ArrowDown :size="14" />
@@ -241,20 +242,22 @@ function onRemove(root: RootInfo): void {
             <span class="root-manage-name" :title="rootDisplayName(root)">
               {{ rootDisplayName(root) }}
             </span>
-            <span v-if="root.id === library.activeRootId" class="root-manage-badge">当前</span>
+            <span v-if="root.id === library.activeRootId" class="root-manage-badge">
+              {{ t('rootManager.current') }}
+            </span>
             <span v-if="root.available === false" class="root-manage-badge danger">
-              路径不可用
+              {{ t('common.pathUnavailable') }}
             </span>
           </div>
           <div class="root-manage-sub" :title="root.path">
             <span class="root-manage-path">{{ root.path }}</span>
-            <span class="root-manage-count">{{ root.imageCount }} 张</span>
+            <span class="root-manage-count">{{ tp('common.imageCount', root.imageCount) }}</span>
           </div>
         </div>
 
         <div class="root-manage-actions">
           <el-tooltip
-            :content="isRootPinned(root.path) ? '取消置顶' : '置顶'"
+            :content="isRootPinned(root.path) ? t('common.unpin') : t('common.pin')"
             placement="top"
             :show-after="300"
           >
@@ -264,66 +267,66 @@ function onRemove(root: RootInfo): void {
               size="small"
               class="root-manage-pin-btn"
               :class="{ active: isRootPinned(root.path) }"
-              :aria-label="`${isRootPinned(root.path) ? '取消置顶' : '置顶'} ${rootDisplayName(root)}`"
+              :aria-label="`${isRootPinned(root.path) ? t('common.unpin') : t('common.pin')} ${rootDisplayName(root)}`"
               @click="onTogglePin(root)"
             >
               <Pin :size="14" :fill="isRootPinned(root.path) ? 'currentColor' : 'none'" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="重命名显示名" placement="top" :show-after="300">
+          <el-tooltip :content="t('rootManager.tools.rename')" placement="top" :show-after="300">
             <el-button
               text
               circle
               size="small"
-              :aria-label="`重命名 ${rootDisplayName(root)}`"
+              :aria-label="t('rootManager.aria.rename', { name: rootDisplayName(root) })"
               @click="promptRenameRoot(root)"
             >
               <Pencil :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="在资源管理器中打开" placement="top" :show-after="300">
+          <el-tooltip :content="t('common.openInExplorer')" placement="top" :show-after="300">
             <el-button
               text
               circle
               size="small"
-              :aria-label="`打开 ${rootDisplayName(root)}`"
+              :aria-label="t('rootManager.aria.open', { name: rootDisplayName(root) })"
               @click="openRootFolder(root)"
             >
               <FolderOpen :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="更新索引" placement="top" :show-after="300">
+          <el-tooltip :content="t('common.updateIndex')" placement="top" :show-after="300">
             <el-button
               text
               circle
               size="small"
               :disabled="root.available === false || job.running?.rootId === root.id"
-              :aria-label="`更新索引 ${rootDisplayName(root)}`"
+              :aria-label="t('rootManager.aria.updateIndex', { name: rootDisplayName(root) })"
               @click="onUpdate(root)"
             >
               <RefreshCw :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="重建缓存" placement="top" :show-after="300">
+          <el-tooltip :content="t('common.rebuildCache')" placement="top" :show-after="300">
             <el-button
               text
               circle
               size="small"
               :disabled="root.available === false || jobBusy"
-              :aria-label="`重建缓存 ${rootDisplayName(root)}`"
+              :aria-label="t('rootManager.aria.rebuildCache', { name: rootDisplayName(root) })"
               @click="emit('rebuild', root)"
             >
               <RotateCcw :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="移除文件夹" placement="top" :show-after="300">
+          <el-tooltip :content="t('common.removeFolder')" placement="top" :show-after="300">
             <el-button
               text
               circle
               size="small"
               class="root-manage-remove-btn"
               :disabled="job.running?.rootId === root.id"
-              :aria-label="`移除 ${rootDisplayName(root)}`"
+              :aria-label="t('rootManager.aria.remove', { name: rootDisplayName(root) })"
               @click="onRemove(root)"
             >
               <Trash2 :size="14" />
@@ -334,15 +337,15 @@ function onRemove(root: RootInfo): void {
     </div>
 
     <div v-else class="root-manage-empty">
-      <p>暂无文件夹</p>
+      <p>{{ t('rootManager.empty') }}</p>
       <el-button type="primary" :loading="addingFolder" @click="addFolderFlow()">
         <FolderPlus v-if="!addingFolder" :size="14" />
-        <span>添加文件夹</span>
+        <span>{{ t('common.addFolder') }}</span>
       </el-button>
     </div>
 
     <template #footer>
-      <el-button @click="emit('close')">完成</el-button>
+      <el-button @click="emit('close')">{{ t('common.done') }}</el-button>
     </template>
   </el-dialog>
 </template>

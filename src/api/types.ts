@@ -3,6 +3,12 @@ export interface AppInfo {
   protocolBase: string
 }
 
+/** 后端返回的结构化错误：前端按 code 映射本地化文案，detail 为可选原始细节 */
+export interface BackendError {
+  code: string
+  detail?: string
+}
+
 export interface RootInfo {
   id: number
   path: string
@@ -77,7 +83,7 @@ export interface JobDone {
   rootId: number
   mode: CacheJobMode
   cancelled: boolean
-  error: string | null
+  error: BackendError | null
   total: number
   processed: number
   succeeded: number

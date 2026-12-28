@@ -1,17 +1,32 @@
 import assert from 'node:assert/strict'
 import { readdirSync, readFileSync } from 'node:fs'
-import path from 'node:path'
+import { registerHooks } from 'node:module'
+import path, { extname } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
-import {
-  SETTINGS_GROUPS,
+// 与 Vite 一致，允许 src 内的相对导入省略 .ts，并解析目录 index.ts
+const source = new URL('../src/', import.meta.url).href
+registerHooks({
+  resolve(specifier, context, next) {
+    if (context.parentURL?.startsWith(source) && specifier.startsWith('.') && !extname(specifier)) {
+      return next(specifier.endsWith('/i18n') ? specifier + '/index.ts' : specifier + '.ts', context)
+    }
+    return next(specifier, context)
+  },
+})
+
+const {
+  SETTINGS_GROUP_IDS,
   SETTINGS_PAGES,
-  SETTINGS_SEARCH_INDEX,
+  getSettingsSearchIndex,
   searchSettings,
-} from '../src/components/settings/catalog.ts'
-import { SHORTCUTS } from '../src/components/settings/shortcuts.ts'
-import { SETTINGS } from '../src/types/settings.ts'
+} = await import('../src/components/settings/catalog.ts')
+const { SHORTCUTS } = await import('../src/components/settings/shortcuts.ts')
+const { SETTINGS } = await import('../src/types/settings.ts')
+
+const SETTINGS_SEARCH_INDEX = getSettingsSearchIndex()
+const SETTINGS_GROUPS = Object.fromEntries(SETTINGS_GROUP_IDS.map((id) => [id, id]))
 
 /** 仅内部使用、不出现在设置面板里的键 */
 const INTERNAL_KEYS = new Set(['rootOrder', 'rootPinned', 'rootAliases', 'rootRecent'])

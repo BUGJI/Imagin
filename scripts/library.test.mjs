@@ -9,7 +9,7 @@ const source = new URL('../src/', import.meta.url).href
 registerHooks({
   resolve(specifier, context, next) {
     if (context.parentURL?.startsWith(source) && specifier.startsWith('.') && !extname(specifier)) {
-      return next(specifier + '.ts', context)
+      return next(specifier.endsWith('/i18n') ? specifier + '/index.ts' : specifier + '.ts', context)
     }
     return next(specifier, context)
   },

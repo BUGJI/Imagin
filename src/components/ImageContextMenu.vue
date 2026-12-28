@@ -9,6 +9,7 @@ import {
 } from 'lucide-vue-next'
 
 import type { ImageItem } from '../api/types'
+import { t } from '../i18n'
 import { toggleFavoriteAndSync } from '../stores/coordinator'
 import { isFavorite } from '../stores/favorites'
 import {
@@ -137,7 +138,7 @@ onBeforeUnmount(() => {
       ref="menuRef"
       class="ctx-menu"
       role="menu"
-      aria-label="图片操作"
+      :aria-label="t('imageMenu.aria')"
       :style="{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -147,7 +148,7 @@ onBeforeUnmount(() => {
     >
       <button type="button" role="menuitem" class="ctx-item" @click="onOpen">
         <Eye :size="15" />
-        <span>预览</span>
+        <span>{{ t('imageMenu.preview') }}</span>
         <kbd class="ctx-key">Enter</kbd>
       </button>
 
@@ -160,7 +161,7 @@ onBeforeUnmount(() => {
             :class="{ active: fav }"
             :fill="fav ? 'currentColor' : 'none'"
           />
-          <span>{{ fav ? '取消收藏' : '收藏' }}</span>
+          <span>{{ fav ? t('common.favoriteRemove') : t('common.favoriteAdd') }}</span>
           <kbd class="ctx-key">S</kbd>
         </button>
       </template>
@@ -168,17 +169,17 @@ onBeforeUnmount(() => {
       <div class="ctx-sep" role="separator"></div>
       <button type="button" role="menuitem" class="ctx-item" @click="onCopyFile">
         <Files :size="15" />
-        <span>复制原文件</span>
+        <span>{{ t('common.copyFile') }}</span>
         <kbd class="ctx-key">Ctrl+C</kbd>
       </button>
       <button type="button" role="menuitem" class="ctx-item" @click="onCopyPath">
         <Link2 :size="15" />
-        <span>复制完整路径</span>
+        <span>{{ t('common.copyFullPath') }}</span>
         <kbd class="ctx-key">Ctrl+Shift+C</kbd>
       </button>
       <button type="button" role="menuitem" class="ctx-item" @click="onReveal">
         <FolderOpen :size="15" />
-        <span>在资源管理器中显示</span>
+        <span>{{ t('common.revealInExplorer') }}</span>
       </button>
     </div>
   </Teleport>

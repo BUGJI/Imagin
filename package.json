@@ -31,7 +31,8 @@
     "@tauri-apps/plugin-updater": "^2.14.1",
     "element-plus": "^2.14.10",
     "lucide-vue-next": "^1.0.0",
-    "vue": "^3.5.48"
+    "vue": "^3.5.48",
+    "vue-i18n": "^11.7.1"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

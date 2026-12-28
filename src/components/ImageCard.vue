@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ImageOff, Star } from 'lucide-vue-next'
 
 import type { ImageItem } from '../api/types'
+import { t } from '../i18n'
 import { toggleFavoriteAndSync } from '../stores/coordinator'
 import { isFavorite } from '../stores/favorites'
 import { copyImageFile, copyImagePath } from '../stores/imageActions'
@@ -146,7 +147,7 @@ async function onToggleFav(): Promise<void> {
       class="card-fav"
       tabindex="-1"
       :class="{ 'is-fav': fav }"
-      :aria-label="fav ? '取消收藏' : '收藏'"
+      :aria-label="fav ? t('common.favoriteRemove') : t('common.favoriteAdd')"
       :aria-pressed="fav"
       @click.stop="onToggleFav"
     >
@@ -168,11 +169,11 @@ async function onToggleFav(): Promise<void> {
       />
       <div v-else class="card-failed">
         <ImageOff :size="26" />
-        <span>无法预览</span>
+        <span>{{ t('imageCard.cannotPreview') }}</span>
       </div>
     </template>
 
-    <div v-if="usingOrig && loaded" class="card-badge orig">原图</div>
+    <div v-if="usingOrig && loaded" class="card-badge orig">{{ t('imageCard.original') }}</div>
     <div class="card-badge right card-ext">{{ item.ext.toUpperCase() }}</div>
     <div class="card-name">{{ item.name }}</div>
   </div>

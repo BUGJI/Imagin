@@ -6,14 +6,22 @@ use tauri::{AppHandle, State};
 use crate::cache::db as cache_db;
 use crate::cache::db::rel_to_os_path;
 use crate::db::now_ms;
+use crate::error::AppError;
 use crate::models::{
     AppInfo, FolderInfo, ImageItem, RootInfo, RunningJob, TagInfo, UpdateCheckResult,
 };
 use crate::state::{same_path, AppState};
 use crate::update;
 
-fn err_str(err: impl std::fmt::Display) -> String {
-    err.to_string()
+/// 把数据库层错误映射为前端错误码；未识别的数据库错误保留原始细节。
+fn db_error(err: impl std::fmt::Display) -> AppError {
+    let message = err.to_string();
+    match message.as_str() {
+        "tagNotFound" => AppError::new("tagNotFound"),
+        "tagAlreadyExists" => AppError::new("tagAlreadyExists"),
+        "folderNotFound" => AppError::new("folderNotFound"),
+        _ => AppError::with_detail("operationFailed", message),
+    }
 }
 
 #[tauri::command]
@@ -30,8 +38,8 @@ pub fn get_app_info() -> AppInfo {
 }
 
 #[tauri::command]
-pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<RootInfo>, String> {
-    let rows = state.db.list_root_rows().map_err(err_str)?;
+pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<RootInfo>, AppError> {
+    let rows = state.db.list_root_rows().map_err(db_error)?;
     let mut roots = Vec::with_capacity(rows.len());
     for row in rows {
         let root_path = Path::new(&row.path);
@@ -55,22 +63,23 @@ pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<RootInfo>, String> {
 }
 
 #[tauri::command]
-pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo, String> {
+pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo, AppError> {
     let chosen = PathBuf::from(&path);
     if !chosen.is_dir() {
-        return Err("所选路径不是有效文件夹".into());
+        return Err(AppError::new("notValidFolder"));
     }
-    let canonical = dunce::canonicalize(&chosen).map_err(|e| format!("无法访问文件夹: {e}"))?;
+    let canonical =
+        dunce::canonicalize(&chosen).map_err(|e| AppError::with_detail("cannotAccessFolder", e))?;
     if !canonical.is_dir() {
-        return Err("所选路径不是文件夹".into());
+        return Err(AppError::new("notFolder"));
     }
 
-    let existing = state.db.list_root_rows().map_err(err_str)?;
+    let existing = state.db.list_root_rows().map_err(db_error)?;
     if existing
         .iter()
         .any(|r| same_path(Path::new(&r.path), &canonical))
     {
-        return Err("该文件夹已经添加过了".into());
+        return Err(AppError::new("folderAlreadyAdded"));
     }
 
     let path_text = canonical.to_string_lossy().into_owned();
@@ -83,7 +92,7 @@ pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo, St
     let id = state
         .db
         .insert_root(&path_text, &name, added_at)
-        .map_err(|e| format!("保存文件夹失败: {e}"))?;
+        .map_err(|e| AppError::with_detail("saveFolderFailed", e))?;
     state.register_root(id, canonical.clone());
 
     let (image_count, thumb_count) = cache_db::root_stats(&canonical);
@@ -100,12 +109,12 @@ pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo, St
 
 /// 在系统资源管理器 / 访达中打开根目录。
 #[tauri::command]
-pub fn open_root(state: State<'_, AppState>, root_id: i64) -> Result<(), String> {
+pub fn open_root(state: State<'_, AppState>, root_id: i64) -> Result<(), AppError> {
     let root = state
         .root_path(root_id)
-        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
+        .ok_or_else(|| AppError::new("folderNotFound"))?;
     if !root.is_dir() {
-        return Err("文件夹路径不存在或不可用".into());
+        return Err(AppError::new("folderPathUnavailable"));
     }
     open_directory(&root)
 }
@@ -149,21 +158,21 @@ fn explorer_reveal_command(path: &Path) -> std::process::Command {
 }
 
 #[tauri::command]
-pub async fn check_for_update() -> Result<UpdateCheckResult, String> {
+pub async fn check_for_update() -> Result<UpdateCheckResult, AppError> {
     update::check_for_update(env!("CARGO_PKG_VERSION")).await
 }
 
 /// 在系统默认浏览器中打开 Imagin 仓库的 Release 页面
 #[tauri::command]
-pub fn open_release_url(url: String) -> Result<(), String> {
+pub fn open_release_url(url: String) -> Result<(), AppError> {
     if !update::is_release_url(&url) {
-        return Err("不支持打开该链接".into());
+        return Err(AppError::new("unsupportedLink"));
     }
     open_external_url(&url)
 }
 
 #[cfg(target_os = "windows")]
-fn open_external_url(url: &str) -> Result<(), String> {
+fn open_external_url(url: &str) -> Result<(), AppError> {
     use std::os::windows::process::CommandExt;
     use std::process::Command;
     // 不使用 cmd /C start，避免 shell 解析 URL 中的特殊字符
@@ -171,36 +180,36 @@ fn open_external_url(url: &str) -> Result<(), String> {
         .args(["url.dll,FileProtocolHandler", url])
         .creation_flags(0x0800_0000)
         .spawn()
-        .map_err(|e| format!("无法打开浏览器: {e}"))?;
+        .map_err(|e| AppError::with_detail("openBrowserFailed", e))?;
     Ok(())
 }
 
 #[cfg(target_os = "macos")]
-fn open_external_url(url: &str) -> Result<(), String> {
+fn open_external_url(url: &str) -> Result<(), AppError> {
     use std::process::Command;
     Command::new("open")
         .arg(url)
         .spawn()
-        .map_err(|e| format!("无法打开浏览器: {e}"))?;
+        .map_err(|e| AppError::with_detail("openBrowserFailed", e))?;
     Ok(())
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn open_external_url(url: &str) -> Result<(), String> {
+fn open_external_url(url: &str) -> Result<(), AppError> {
     use std::process::Command;
     Command::new("xdg-open")
         .arg(url)
         .spawn()
-        .map_err(|e| format!("无法打开浏览器: {e}"))?;
+        .map_err(|e| AppError::with_detail("openBrowserFailed", e))?;
     Ok(())
 }
 
-fn open_directory(path: &Path) -> Result<(), String> {
+fn open_directory(path: &Path) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
         explorer_open_command(path)
             .spawn()
-            .map_err(|e| format!("无法打开资源管理器: {e}"))?;
+            .map_err(|e| AppError::with_detail("openExplorerFailed", e))?;
         Ok(())
     }
     #[cfg(target_os = "macos")]
@@ -209,7 +218,7 @@ fn open_directory(path: &Path) -> Result<(), String> {
         Command::new("open")
             .arg(path)
             .spawn()
-            .map_err(|e| format!("无法打开访达: {e}"))?;
+            .map_err(|e| AppError::with_detail("openFinderFailed", e))?;
         Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -218,7 +227,7 @@ fn open_directory(path: &Path) -> Result<(), String> {
         Command::new("xdg-open")
             .arg(path)
             .spawn()
-            .map_err(|e| format!("无法打开文件管理器: {e}"))?;
+            .map_err(|e| AppError::with_detail("openFileManagerFailed", e))?;
         Ok(())
     }
 }
@@ -228,7 +237,7 @@ pub fn remove_root(
     state: State<'_, AppState>,
     root_id: i64,
     delete_cache: bool,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     state.remove_root(root_id, delete_cache)
 }
 
@@ -238,38 +247,41 @@ pub fn get_images(
     state: State<'_, AppState>,
     root_id: i64,
     folder: String,
-) -> Result<Vec<ImageItem>, String> {
+) -> Result<Vec<ImageItem>, AppError> {
     let root = state
         .root_path(root_id)
-        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
-    cache_db::list_images(&root, root_id, &folder).map_err(err_str)
+        .ok_or_else(|| AppError::new("folderNotFound"))?;
+    cache_db::list_images(&root, root_id, &folder).map_err(db_error)
 }
 
 /// 跨根目录按文件名搜索（回车触发，支持 `*` / `?` 通配符）。
 #[tauri::command]
-pub fn search_images(state: State<'_, AppState>, query: String) -> Result<Vec<ImageItem>, String> {
-    let rows = state.db.list_root_rows().map_err(err_str)?;
+pub fn search_images(
+    state: State<'_, AppState>,
+    query: String,
+) -> Result<Vec<ImageItem>, AppError> {
+    let rows = state.db.list_root_rows().map_err(db_error)?;
     let mut roots: Vec<(i64, PathBuf)> = Vec::with_capacity(rows.len());
     for row in rows {
         if let Some(path) = state.root_path(row.id) {
             roots.push((row.id, path));
         }
     }
-    cache_db::search_images(&roots, &query).map_err(err_str)
+    cache_db::search_images(&roots, &query).map_err(db_error)
 }
 
 #[tauri::command]
-pub fn list_folders(state: State<'_, AppState>, root_id: i64) -> Result<Vec<FolderInfo>, String> {
+pub fn list_folders(state: State<'_, AppState>, root_id: i64) -> Result<Vec<FolderInfo>, AppError> {
     let root = state
         .root_path(root_id)
-        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
-    cache_db::list_folders(&root).map_err(err_str)
+        .ok_or_else(|| AppError::new("folderNotFound"))?;
+    cache_db::list_folders(&root).map_err(db_error)
 }
 
 /// 校验相对路径（'/' 分隔，拒绝空段、`.`/`..`、反斜杠、空字节与 Windows 冒号）。
-fn validate_rel(rel: &str) -> Result<(), String> {
+fn validate_rel(rel: &str) -> Result<(), AppError> {
     if rel.is_empty() {
-        return Err("无效的图片路径".into());
+        return Err(AppError::new("invalidImagePath"));
     }
     let mut segments = 0usize;
     for seg in rel.split('/') {
@@ -280,50 +292,51 @@ fn validate_rel(rel: &str) -> Result<(), String> {
             || seg.contains('\0')
             || (cfg!(windows) && seg.contains(':'))
         {
-            return Err("无效的图片路径".into());
+            return Err(AppError::new("invalidImagePath"));
         }
         segments += 1;
         if segments > 64 {
-            return Err("无效的图片路径".into());
+            return Err(AppError::new("invalidImagePath"));
         }
     }
     Ok(())
 }
 
-fn normalize_tag_name(raw: &str) -> Result<String, String> {
+fn normalize_tag_name(raw: &str) -> Result<String, AppError> {
     let name = raw.trim();
     if name.is_empty() {
-        return Err("标签名称不能为空".into());
+        return Err(AppError::new("tagNameEmpty"));
     }
     if name.chars().count() > 48 {
-        return Err("标签名称不能超过 48 个字符".into());
+        return Err(AppError::new("tagNameTooLong"));
     }
     if name.contains('\n') || name.contains('\r') {
-        return Err("标签名称不能包含换行".into());
+        return Err(AppError::new("tagNameNewline"));
     }
     Ok(name.to_string())
 }
 
 /// 校验相对路径并解析为根目录内的真实文件路径（拒绝路径穿越与符号链接逃逸）。
-fn resolve_image_path(state: &AppState, root_id: i64, rel: &str) -> Result<PathBuf, String> {
+fn resolve_image_path(state: &AppState, root_id: i64, rel: &str) -> Result<PathBuf, AppError> {
     let root = state
         .root_path(root_id)
-        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
+        .ok_or_else(|| AppError::new("folderNotFound"))?;
     validate_rel(rel)?;
     let target = root.join(rel_to_os_path(rel));
-    let canonical = dunce::canonicalize(&target).map_err(|e| format!("无法访问图片文件: {e}"))?;
+    let canonical =
+        dunce::canonicalize(&target).map_err(|e| AppError::with_detail("cannotAccessImage", e))?;
     if !canonical.starts_with(&root) {
-        return Err("无效的图片路径".into());
+        return Err(AppError::new("invalidImagePath"));
     }
     Ok(canonical)
 }
 
-fn reveal_path(path: &Path) -> Result<(), String> {
+fn reveal_path(path: &Path) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
         explorer_reveal_command(path)
             .spawn()
-            .map_err(|e| format!("无法打开资源管理器: {e}"))?;
+            .map_err(|e| AppError::with_detail("openExplorerFailed", e))?;
         Ok(())
     }
     #[cfg(target_os = "macos")]
@@ -333,7 +346,7 @@ fn reveal_path(path: &Path) -> Result<(), String> {
             .arg("-R")
             .arg(path)
             .spawn()
-            .map_err(|e| format!("无法打开访达: {e}"))?;
+            .map_err(|e| AppError::with_detail("openFinderFailed", e))?;
         Ok(())
     }
     #[cfg(all(unix, not(target_os = "macos")))]
@@ -343,12 +356,12 @@ fn reveal_path(path: &Path) -> Result<(), String> {
         Command::new("xdg-open")
             .arg(dir)
             .spawn()
-            .map_err(|e| format!("无法打开文件管理器: {e}"))?;
+            .map_err(|e| AppError::with_detail("openFileManagerFailed", e))?;
         Ok(())
     }
 }
 
-fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
+fn copy_file_to_clipboard(path: &Path) -> Result<(), AppError> {
     #[cfg(target_os = "windows")]
     {
         use std::os::windows::process::CommandExt;
@@ -365,11 +378,11 @@ fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
             .env("IMAGIN_CLIP_PATH", path)
             .creation_flags(0x0800_0000)
             .status()
-            .map_err(|e| format!("调用 PowerShell 失败: {e}"))?;
+            .map_err(|e| AppError::with_detail("powershellFailed", e))?;
         if status.success() {
             Ok(())
         } else {
-            Err("复制文件到剪贴板失败".into())
+            Err(AppError::new("copyFileFailed"))
         }
     }
     #[cfg(target_os = "macos")]
@@ -387,22 +400,22 @@ fn copy_file_to_clipboard(path: &Path) -> Result<(), String> {
                 &path_text,
             ])
             .status()
-            .map_err(|e| format!("调用 osascript 失败: {e}"))?;
+            .map_err(|e| AppError::with_detail("osascriptFailed", e))?;
         if status.success() {
             Ok(())
         } else {
-            Err("复制文件到剪贴板失败".into())
+            Err(AppError::new("copyFileFailed"))
         }
     }
     #[cfg(all(unix, not(target_os = "macos")))]
     {
         let _ = path;
-        Err("当前平台暂不支持复制文件到剪贴板".into())
+        Err(AppError::new("copyFileUnsupported"))
     }
 }
 
 #[tauri::command]
-pub fn reveal_image(state: State<'_, AppState>, root_id: i64, rel: String) -> Result<(), String> {
+pub fn reveal_image(state: State<'_, AppState>, root_id: i64, rel: String) -> Result<(), AppError> {
     let path = resolve_image_path(&state, root_id, &rel)?;
     reveal_path(&path)
 }
@@ -413,19 +426,19 @@ pub fn copy_image_content(
     state: State<'_, AppState>,
     root_id: i64,
     rel: String,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let path = resolve_image_path(&state, root_id, &rel)?;
     let (width, height, bytes) =
         crate::cache::thumb::decode_full_image_rgba(&path, &state.copy_budget)?;
     let mut clipboard =
-        arboard::Clipboard::new().map_err(|e| format!("无法访问系统剪贴板: {e}"))?;
+        arboard::Clipboard::new().map_err(|e| AppError::with_detail("clipboardAccessFailed", e))?;
     clipboard
         .set_image(arboard::ImageData {
             width: width as usize,
             height: height as usize,
             bytes: std::borrow::Cow::Owned(bytes),
         })
-        .map_err(|e| format!("复制图片内容到剪贴板失败: {e}"))
+        .map_err(|e| AppError::with_detail("copyImageFailed", e))
 }
 
 #[tauri::command]
@@ -433,7 +446,7 @@ pub fn copy_image_file(
     state: State<'_, AppState>,
     root_id: i64,
     rel: String,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let path = resolve_image_path(&state, root_id, &rel)?;
     copy_file_to_clipboard(&path)
 }
@@ -441,17 +454,23 @@ pub fn copy_image_file(
 // ---------------------------- 收藏 ----------------------------
 
 #[tauri::command]
-pub fn list_favorite_rels(state: State<'_, AppState>, root_id: i64) -> Result<Vec<String>, String> {
-    state.db.list_favorite_rels(root_id).map_err(err_str)
+pub fn list_favorite_rels(
+    state: State<'_, AppState>,
+    root_id: i64,
+) -> Result<Vec<String>, AppError> {
+    state.db.list_favorite_rels(root_id).map_err(db_error)
 }
 
 #[tauri::command]
-pub fn list_favorites(state: State<'_, AppState>, root_id: i64) -> Result<Vec<ImageItem>, String> {
+pub fn list_favorites(
+    state: State<'_, AppState>,
+    root_id: i64,
+) -> Result<Vec<ImageItem>, AppError> {
     let root = state
         .root_path(root_id)
-        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
-    let rels = state.db.list_favorite_rels(root_id).map_err(err_str)?;
-    cache_db::list_images_by_rels(&root, root_id, &rels).map_err(err_str)
+        .ok_or_else(|| AppError::new("folderNotFound"))?;
+    let rels = state.db.list_favorite_rels(root_id).map_err(db_error)?;
+    cache_db::list_images_by_rels(&root, root_id, &rels).map_err(db_error)
 }
 
 #[tauri::command]
@@ -460,24 +479,24 @@ pub fn set_favorite(
     root_id: i64,
     rel: String,
     favorite: bool,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     validate_rel(&rel)?;
     state
         .db
         .set_favorite(root_id, &rel, favorite)
-        .map_err(err_str)
+        .map_err(db_error)
 }
 
 #[tauri::command]
-pub fn clear_favorites(state: State<'_, AppState>, root_id: i64) -> Result<u64, String> {
-    state.db.clear_favorites(root_id).map_err(err_str)
+pub fn clear_favorites(state: State<'_, AppState>, root_id: i64) -> Result<u64, AppError> {
+    state.db.clear_favorites(root_id).map_err(db_error)
 }
 
 // ---------------------------- 标签 ----------------------------
 
 #[tauri::command]
-pub fn list_tags(state: State<'_, AppState>, root_id: i64) -> Result<Vec<TagInfo>, String> {
-    state.db.list_tags(root_id).map_err(err_str)
+pub fn list_tags(state: State<'_, AppState>, root_id: i64) -> Result<Vec<TagInfo>, AppError> {
+    state.db.list_tags(root_id).map_err(db_error)
 }
 
 #[tauri::command]
@@ -485,9 +504,9 @@ pub fn create_tag(
     state: State<'_, AppState>,
     root_id: i64,
     name: String,
-) -> Result<TagInfo, String> {
+) -> Result<TagInfo, AppError> {
     let name = normalize_tag_name(&name)?;
-    state.db.create_tag(root_id, &name).map_err(err_str)
+    state.db.create_tag(root_id, &name).map_err(db_error)
 }
 
 #[tauri::command]
@@ -495,14 +514,14 @@ pub fn rename_tag(
     state: State<'_, AppState>,
     tag_id: i64,
     name: String,
-) -> Result<TagInfo, String> {
+) -> Result<TagInfo, AppError> {
     let name = normalize_tag_name(&name)?;
-    state.db.rename_tag(tag_id, &name).map_err(err_str)
+    state.db.rename_tag(tag_id, &name).map_err(db_error)
 }
 
 #[tauri::command]
-pub fn delete_tag(state: State<'_, AppState>, tag_id: i64) -> Result<(), String> {
-    state.db.delete_tag(tag_id).map_err(err_str)
+pub fn delete_tag(state: State<'_, AppState>, tag_id: i64) -> Result<(), AppError> {
+    state.db.delete_tag(tag_id).map_err(db_error)
 }
 
 #[tauri::command]
@@ -510,9 +529,12 @@ pub fn get_image_tag_names(
     state: State<'_, AppState>,
     root_id: i64,
     rel: String,
-) -> Result<Vec<String>, String> {
+) -> Result<Vec<String>, AppError> {
     validate_rel(&rel)?;
-    state.db.get_image_tag_names(root_id, &rel).map_err(err_str)
+    state
+        .db
+        .get_image_tag_names(root_id, &rel)
+        .map_err(db_error)
 }
 
 #[tauri::command]
@@ -521,7 +543,7 @@ pub fn set_image_tag_names(
     root_id: i64,
     rel: String,
     names: Vec<String>,
-) -> Result<Vec<TagInfo>, String> {
+) -> Result<Vec<TagInfo>, AppError> {
     validate_rel(&rel)?;
     // 确认目标图片确实属于该根目录且仍然可访问，再修改标签关联。
     resolve_image_path(&state, root_id, &rel)?;
@@ -535,8 +557,8 @@ pub fn set_image_tag_names(
     state
         .db
         .set_image_tag_names(root_id, &rel, &cleaned)
-        .map_err(err_str)?;
-    state.db.list_tags(root_id).map_err(err_str)
+        .map_err(db_error)?;
+    state.db.list_tags(root_id).map_err(db_error)
 }
 
 #[tauri::command]
@@ -544,41 +566,41 @@ pub fn list_tag_images(
     state: State<'_, AppState>,
     root_id: i64,
     tag_id: i64,
-) -> Result<Vec<ImageItem>, String> {
+) -> Result<Vec<ImageItem>, AppError> {
     let root = state
         .root_path(root_id)
-        .ok_or_else(|| "文件夹不存在或已被移除".to_string())?;
+        .ok_or_else(|| AppError::new("folderNotFound"))?;
     if !state
         .db
         .tag_belongs_to_root(tag_id, root_id)
-        .map_err(err_str)?
+        .map_err(db_error)?
     {
-        return Err("标签不存在或已被删除".into());
+        return Err(AppError::new("tagNotFoundOrDeleted"));
     }
-    let rels = state.db.list_tag_rels(tag_id).map_err(err_str)?;
-    cache_db::list_images_by_rels(&root, root_id, &rels).map_err(err_str)
+    let rels = state.db.list_tag_rels(tag_id).map_err(db_error)?;
+    cache_db::list_images_by_rels(&root, root_id, &rels).map_err(db_error)
 }
 
 // ---------------------------- 设置 ----------------------------
 
-fn validate_setting_key(key: &str) -> Result<(), String> {
+fn validate_setting_key(key: &str) -> Result<(), AppError> {
     if key.is_empty() || key.len() > 128 || key.chars().any(|c| c.is_control()) {
-        return Err("无效的设置项名称".into());
+        return Err(AppError::new("invalidSettingKey"));
     }
     Ok(())
 }
 
 #[tauri::command]
-pub fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, String>, String> {
-    state.db.list_settings().map_err(err_str)
+pub fn get_settings(state: State<'_, AppState>) -> Result<HashMap<String, String>, AppError> {
+    state.db.list_settings().map_err(db_error)
 }
 
 #[tauri::command]
-pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), String> {
+pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Result<(), AppError> {
     validate_setting_key(&key)?;
     let clears_window_state =
         key == crate::window_state::REMEMBER_WINDOW_STATE_KEY && value == "false";
-    state.db.set_setting(&key, &value).map_err(err_str)?;
+    state.db.set_setting(&key, &value).map_err(db_error)?;
     if clears_window_state {
         crate::window_state::clear_saved_state(&state.db);
     }
@@ -589,14 +611,14 @@ pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Re
 pub fn set_settings(
     state: State<'_, AppState>,
     settings: HashMap<String, String>,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     for key in settings.keys() {
         validate_setting_key(key)?;
     }
     let clears_window_state = settings
         .get(crate::window_state::REMEMBER_WINDOW_STATE_KEY)
         .is_some_and(|value| value == "false");
-    state.db.set_settings(&settings).map_err(err_str)?;
+    state.db.set_settings(&settings).map_err(db_error)?;
     if clears_window_state {
         crate::window_state::clear_saved_state(&state.db);
     }
@@ -609,9 +631,9 @@ pub fn start_cache_job(
     state: State<'_, AppState>,
     root_id: i64,
     mode: String,
-) -> Result<(), String> {
+) -> Result<(), AppError> {
     let mode = crate::cache::job::CacheJobMode::parse(&mode)?;
-    let settings = state.cache_settings().map_err(err_str)?;
+    let settings = state.cache_settings().map_err(db_error)?;
     state
         .jobs
         .start(&app, root_id, || state.root_path(root_id), settings, mode)

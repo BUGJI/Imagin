@@ -1,5 +1,7 @@
 use serde::{Deserialize, Serialize};
 
+use crate::error::AppError;
+
 /// 旧版把缓存设置整体存成一个 JSON 字符串；启动时会迁移为下面三个独立键。
 pub const LEGACY_CACHE_SETTINGS_KEY: &str = "cache_settings";
 pub const CACHE_THUMB_WIDTH_KEY: &str = "thumbWidth";
@@ -169,7 +171,7 @@ pub struct JobDone {
     pub root_id: i64,
     pub mode: String,
     pub cancelled: bool,
-    pub error: Option<String>,
+    pub error: Option<AppError>,
     pub total: u64,
     pub processed: u64,
     pub succeeded: u64,

@@ -1,6 +1,7 @@
 pub mod cache;
 mod commands;
 mod db;
+pub mod error;
 pub mod models;
 mod protocol;
 mod state;
@@ -78,6 +79,7 @@ pub fn run() {
             commands::check_for_update,
             commands::open_release_url,
             tray::resolve_close_request,
+            tray::set_tray_language,
         ])
         .build(tauri::generate_context!())
         .expect("error while building Imagin")

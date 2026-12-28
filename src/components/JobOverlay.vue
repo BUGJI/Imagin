@@ -2,7 +2,8 @@
 import { computed, nextTick, ref, watch } from 'vue'
 import { LoaderCircle, Square } from 'lucide-vue-next'
 
-import { MODE_LABELS, cancelJob, job } from '../stores/job'
+import { t, tp } from '../i18n'
+import { cancelJob, job } from '../stores/job'
 import { library } from '../stores/library'
 import { rootDisplayName } from '../stores/rootPrefs'
 
@@ -22,7 +23,7 @@ const percent = computed(() => {
 const modeLabel = computed(() => {
   const mode = job.running?.mode
   if (!mode) return ''
-  return MODE_LABELS[mode as keyof typeof MODE_LABELS] ?? '缓存任务'
+  return t(`jobs.modes.${mode}`)
 })
 
 const rootName = computed(() => {
@@ -38,27 +39,34 @@ const statusText = computed(() => {
   if (!job.running) return ''
   const p = job.progress
   if (phase.value === 'refresh') {
-    return '正在刷新图库列表…'
+    return t('jobOverlay.refreshing')
   }
   if (phase.value === 'scan') {
-    const errors = p?.scanErrors ? ` · ${p.scanErrors} 个路径无法访问` : ''
-    return `正在扫描目录 · 已发现 ${p?.processed ?? 0} 张图片${errors}`
+    const errors = p?.scanErrors ? tp('jobOverlay.scanErrors', p.scanErrors) : ''
+    return `${t('jobOverlay.scanning', { found: p?.processed ?? 0 })}${errors}`
   }
   if (phase.value === 'scan-cache' || phase.value === 'clean') {
-    const label = phase.value === 'scan-cache' ? '正在扫描已有缓存' : '正在清理失效缓存'
-    const errors = p?.scanErrors ? ` · ${p.scanErrors} 个路径异常` : ''
+    const label =
+      phase.value === 'scan-cache'
+        ? t('jobOverlay.scanningCache')
+        : t('jobOverlay.cleaningCache')
+    const errors = p?.scanErrors ? tp('jobOverlay.scanErrorsCache', p.scanErrors) : ''
     return `${label} · ${p?.processed ?? 0} / ${p?.total ?? 0}${errors}`
   }
-  return `正在生成缩略图 · ${p?.processed ?? 0} / ${p?.total ?? 0} · ${percent.value}%`
+  return t('jobOverlay.generating', {
+    processed: p?.processed ?? 0,
+    total: p?.total ?? 0,
+    percent: percent.value,
+  })
 })
 
 const detailText = computed(() => {
   const p = job.progress
   if (phase.value !== 'thumb' || !p) return ''
   const parts: string[] = []
-  if (p.succeeded > 0) parts.push(`成功 ${p.succeeded}`)
-  if (p.failed > 0) parts.push(`失败 ${p.failed}`)
-  if (p.thumbSkipped > 0) parts.push(`跳过压缩 ${p.thumbSkipped}`)
+  if (p.succeeded > 0) parts.push(t('jobOverlay.succeeded', { count: p.succeeded }))
+  if (p.failed > 0) parts.push(t('jobOverlay.failed', { count: p.failed }))
+  if (p.thumbSkipped > 0) parts.push(t('jobOverlay.skipped', { count: p.thumbSkipped }))
   return parts.join(' · ')
 })
 
@@ -126,7 +134,7 @@ function onDialogKeydown(event: KeyboardEvent): void {
           <div class="job-dialog-titles">
             <h2 id="job-overlay-title">{{ modeLabel }}</h2>
             <p id="job-overlay-desc">
-              {{ rootName ? `文件夹「${rootName}」` : '图库缓存' }}
+              {{ rootName ? t('jobOverlay.folderLabel', { name: rootName }) : t('jobOverlay.libraryCache') }}
             </p>
           </div>
         </div>
@@ -145,14 +153,16 @@ function onDialogKeydown(event: KeyboardEvent): void {
           </div>
           <div v-if="detailText || job.queue.length > 0" class="job-dialog-meta">
             <span v-if="detailText">{{ detailText }}</span>
-            <span v-if="job.queue.length > 0">队列中还有 {{ job.queue.length }} 个任务</span>
+            <span v-if="job.queue.length > 0">
+              {{ tp('jobOverlay.queued', job.queue.length) }}
+            </span>
           </div>
         </div>
 
         <div class="job-dialog-actions">
           <el-button type="danger" plain :loading="job.cancelling" @click="cancelJob">
             <Square v-if="!job.cancelling" :size="13" />
-            <span>{{ job.cancelling ? '正在取消…' : '取消任务' }}</span>
+            <span>{{ job.cancelling ? t('jobOverlay.cancelling') : t('jobOverlay.cancelTask') }}</span>
           </el-button>
         </div>
       </div>

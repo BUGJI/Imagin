@@ -20,6 +20,7 @@ import {
 } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
+import { t, tp } from '../i18n'
 import RootListPanel from './RootListPanel.vue'
 import { addFolderFlow } from '../stores/actions'
 import type { NoticeKind } from '../stores/notifications'
@@ -53,9 +54,9 @@ const searchRef = ref<InputInstance | null>(null)
 const rootSwitcherOpen = ref(false)
 
 const heading = computed(() => {
-  if (library.view === 'favorites') return '收藏'
-  if (library.view === 'tag') return `标签 · ${library.activeTagName}`
-  if (library.query) return '搜索结果'
+  if (library.view === 'favorites') return t('toolbar.favoritesHeading')
+  if (library.view === 'tag') return t('toolbar.tagHeading', { tag: library.activeTagName })
+  if (library.query) return t('toolbar.searchResults')
   return activeRoot.value ? rootDisplayName(activeRoot.value) : 'Imagin'
 })
 
@@ -64,12 +65,14 @@ const totalText = computed(() => {
   if (!root) return ''
   const name = rootDisplayName(root)
   if (library.view === 'favorites') {
-    return `${name} · ${library.total} 张收藏`
+    return tp('toolbar.favoritesSummary', library.total, { name })
   }
   if (library.view === 'tag') {
-    return `${name} · ${library.total} 张图片`
+    return tp('toolbar.tagSummary', library.total, { name })
   }
-  const count = library.query ? `${library.total} 个搜索结果` : `${library.total} 张图片`
+  const count = library.query
+    ? tp('toolbar.searchCount', library.total)
+    : tp('common.imageCount', library.total)
   const folderText = !library.query && library.folder ? ` · ${library.folder}` : ''
   return `${count}${folderText}`
 })
@@ -118,8 +121,8 @@ function focusSearch(): void {
 }
 
 const themeToggleTitle = computed(() => {
-  if (theme.value !== 'light') return '切换到亮色'
-  return darkDefaultBlack.value ? '切换到纯黑' : '切换到暗色'
+  if (theme.value !== 'light') return t('toolbar.themeToLight')
+  return darkDefaultBlack.value ? t('toolbar.themeToBlack') : t('toolbar.themeToDark')
 })
 
 const themeIcon = computed<Component>(() => {
@@ -146,12 +149,16 @@ defineExpose({ focusSearch })
   <header class="toolbar">
     <div class="tb-row">
       <div class="tb-left">
-        <el-tooltip :content="sidebarCollapsed ? '展开侧栏' : '收起侧栏'" placement="bottom" :show-after="250">
+        <el-tooltip
+          :content="sidebarCollapsed ? t('toolbar.expandSidebar') : t('toolbar.collapseSidebar')"
+          placement="bottom"
+          :show-after="250"
+        >
           <el-button
             text
             circle
             class="tb-icon-btn"
-            :aria-label="sidebarCollapsed ? '展开侧栏' : '收起侧栏'"
+            :aria-label="sidebarCollapsed ? t('toolbar.expandSidebar') : t('toolbar.collapseSidebar')"
             @click="emit('toggle-sidebar')"
           >
             <component :is="sidebarCollapsed ? PanelLeftOpen : PanelLeftClose" :size="17" />
@@ -165,7 +172,7 @@ defineExpose({ focusSearch })
           @click="exitSpecialView"
         >
           <ArrowLeft :size="15" />
-          <span>返回目录</span>
+          <span>{{ t('toolbar.backToFolder') }}</span>
         </el-button>
         <div class="tb-title">
           <el-popover
@@ -183,10 +190,10 @@ defineExpose({ focusSearch })
                 type="button"
                 class="tb-root-trigger"
                 :class="{ open: rootSwitcherOpen }"
-                :title="`${activeRoot.path} · 点击切换文件夹`"
+                :title="t('toolbar.switchFolderTitle', { path: activeRoot.path })"
                 :aria-expanded="rootSwitcherOpen"
                 aria-haspopup="listbox"
-                aria-label="切换文件夹"
+                :aria-label="t('toolbar.switchFolderAria')"
               >
                 <h1>{{ heading }}</h1>
                 <ChevronDown :size="15" class="tb-root-chevron" />
@@ -209,9 +216,9 @@ defineExpose({ focusSearch })
           v-model="searchText"
           class="search-box"
           :disabled="!activeRoot"
-          placeholder="搜索文件名"
-          aria-label="搜索文件名"
-          title="支持 * 和 ? 通配符"
+          :placeholder="t('toolbar.searchPlaceholder')"
+          :aria-label="t('toolbar.searchPlaceholder')"
+          :title="t('toolbar.searchTitle')"
           clearable
           @input="onSearchInput"
           @clear="clearSearch"
@@ -222,26 +229,26 @@ defineExpose({ focusSearch })
           </template>
         </el-input>
 
-        <div class="view-toggle" role="group" aria-label="视图模式">
-          <el-tooltip content="瀑布流" placement="bottom" :show-after="250">
+        <div class="view-toggle" role="group" :aria-label="t('toolbar.viewModeAria')">
+          <el-tooltip :content="t('toolbar.masonry')" placement="bottom" :show-after="250">
             <el-button
               circle
               class="tb-icon-btn"
               :class="{ active: viewMode === 'masonry' }"
               :aria-pressed="viewMode === 'masonry'"
-              aria-label="瀑布流"
+              :aria-label="t('toolbar.masonry')"
               @click="viewMode = 'masonry'"
             >
               <LayoutGrid :size="16" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="网格" placement="bottom" :show-after="250">
+          <el-tooltip :content="t('toolbar.grid')" placement="bottom" :show-after="250">
             <el-button
               circle
               class="tb-icon-btn"
               :class="{ active: viewMode === 'grid' }"
               :aria-pressed="viewMode === 'grid'"
-              aria-label="网格"
+              :aria-label="t('toolbar.grid')"
               @click="viewMode = 'grid'"
             >
               <Grid3x3 :size="16" />
@@ -249,8 +256,8 @@ defineExpose({ focusSearch })
           </el-tooltip>
         </div>
 
-        <div class="size-slider" title="调整卡片缩放">
-          <el-tooltip content="缩放：值越大图片越小" placement="bottom" :show-after="200">
+        <div class="size-slider" :title="t('toolbar.adjustZoomTitle')">
+          <el-tooltip :content="t('toolbar.zoomHint')" placement="bottom" :show-after="200">
             <el-icon class="size-slider-icon"><ImageIcon :size="14" /></el-icon>
           </el-tooltip>
           <el-slider
@@ -260,7 +267,7 @@ defineExpose({ focusSearch })
             :step="0.1"
             :show-tooltip="false"
             size="small"
-            aria-label="卡片缩放"
+            :aria-label="t('toolbar.cardZoomAria')"
           />
         </div>
 
@@ -278,20 +285,28 @@ defineExpose({ focusSearch })
               :max="99"
               class="notice-badge"
             >
-              <el-button text circle class="tb-icon-btn" title="通知中心" aria-label="通知中心">
+              <el-button
+                text
+                circle
+                class="tb-icon-btn"
+                :title="t('toolbar.noticeCenter')"
+                :aria-label="t('toolbar.noticeCenter')"
+              >
                 <Bell :size="17" />
               </el-button>
             </el-badge>
           </template>
           <div class="notice-panel">
             <div class="notice-head">
-              <span class="notice-title">通知</span>
+              <span class="notice-title">{{ t('toolbar.noticesTitle') }}</span>
               <el-button v-if="notices.length" link type="primary" size="small" @click="clearNotices">
-                清空
+                {{ t('common.clear') }}
               </el-button>
             </div>
             <el-scrollbar max-height="340px">
-              <div v-if="notices.length === 0" class="notice-empty">暂无通知</div>
+              <div v-if="notices.length === 0" class="notice-empty">
+                {{ t('toolbar.noticeEmpty') }}
+              </div>
               <div v-for="n in notices" :key="n.id" class="notice-item" :class="n.kind">
                 <component :is="noticeIcon(n.kind)" :size="15" class="notice-icon" />
                 <div class="notice-main">
@@ -302,12 +317,12 @@ defineExpose({ focusSearch })
             </el-scrollbar>
           </div>
         </el-popover>
-        <el-tooltip content="设置" placement="bottom" :show-after="250">
+        <el-tooltip :content="t('toolbar.settings')" placement="bottom" :show-after="250">
           <el-button
             text
             circle
             class="tb-icon-btn"
-            aria-label="设置"
+            :aria-label="t('toolbar.settings')"
             @click="emit('open-settings')"
           >
             <Settings :size="17" />

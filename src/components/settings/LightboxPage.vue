@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import {
   lightboxZoomMax,
   lightboxZoomMin,
@@ -13,21 +14,30 @@ import SettingRow from './SettingRow.vue'
 <template>
   <div class="settings-section">
     <SettingPageHeader
-      title="灯箱"
+      :title="t('settings.pages.lightbox')"
       :keys="['lightboxWheelAction', 'lightboxZoomMin', 'lightboxZoomMax', 'lightboxZoomStep']"
     />
 
-    <SettingCard title="灯箱交互">
-      <SettingRow label="滚轮行为" setting-key="lightboxWheelAction">
-        <el-radio-group v-model="wheelAction" aria-label="灯箱滚轮行为">
-          <el-radio-button value="zoom">缩放图片</el-radio-button>
-          <el-radio-button value="navigate">切换图片</el-radio-button>
+    <SettingCard :title="t('settings.lightboxPage.interactionCard')">
+      <SettingRow
+        :label="t('settings.lightboxPage.wheel')"
+        setting-key="lightboxWheelAction"
+      >
+        <el-radio-group v-model="wheelAction" :aria-label="t('settings.lightboxPage.wheelAria')">
+          <el-radio-button value="zoom">{{ t('settings.lightboxPage.wheelZoom') }}</el-radio-button>
+          <el-radio-button value="navigate">
+            {{ t('settings.lightboxPage.wheelNavigate') }}
+          </el-radio-button>
         </el-radio-group>
       </SettingRow>
     </SettingCard>
 
-    <SettingCard title="灯箱缩放">
-      <SettingRow label="最小缩放倍数" desc="1 = 恰好适配窗口" setting-key="lightboxZoomMin">
+    <SettingCard :title="t('settings.lightboxPage.zoomCard')">
+      <SettingRow
+        :label="t('settings.lightboxPage.zoomMin')"
+        :desc="t('settings.lightboxPage.zoomMinDesc')"
+        setting-key="lightboxZoomMin"
+      >
         <el-input-number
           v-model="lightboxZoomMin"
           :min="0.1"
@@ -36,10 +46,13 @@ import SettingRow from './SettingRow.vue'
           :precision="1"
           controls-position="right"
           class="num-input"
-          aria-label="灯箱最小缩放倍数"
+          :aria-label="t('settings.lightboxPage.zoomMinAria')"
         />
       </SettingRow>
-      <SettingRow label="最大缩放倍数" setting-key="lightboxZoomMax">
+      <SettingRow
+        :label="t('settings.lightboxPage.zoomMax')"
+        setting-key="lightboxZoomMax"
+      >
         <el-input-number
           v-model="lightboxZoomMax"
           :min="0.1"
@@ -48,10 +61,14 @@ import SettingRow from './SettingRow.vue'
           :precision="1"
           controls-position="right"
           class="num-input"
-          aria-label="灯箱最大缩放倍数"
+          :aria-label="t('settings.lightboxPage.zoomMaxAria')"
         />
       </SettingRow>
-      <SettingRow label="每档缩放倍率" desc="如 1.2 = 每次放大 20%" setting-key="lightboxZoomStep">
+      <SettingRow
+        :label="t('settings.lightboxPage.zoomStep')"
+        :desc="t('settings.lightboxPage.zoomStepDesc')"
+        setting-key="lightboxZoomStep"
+      >
         <el-input-number
           v-model="lightboxZoomStep"
           :min="1.01"
@@ -60,7 +77,7 @@ import SettingRow from './SettingRow.vue'
           :precision="2"
           controls-position="right"
           class="num-input"
-          aria-label="灯箱每档缩放倍率"
+          :aria-label="t('settings.lightboxPage.zoomStepAria')"
         />
       </SettingRow>
     </SettingCard>

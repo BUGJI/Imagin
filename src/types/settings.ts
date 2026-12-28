@@ -69,6 +69,8 @@ export const SETTINGS = {
   // 暗色默认使用纯黑（AMOLED）：决定主界面切换亮暗色时进入 dark 还是 black
   darkDefaultBlack: { type: 'bool', default: false },
   accentColor: { type: 'string', default: 'blue' },
+  // 界面语言：system = 跟随系统语言，其余为明确的语言代码
+  language: { type: 'enum', default: 'system', values: ['system', 'zh-CN', 'en-US'] },
   animationsEnabled: { type: 'bool', default: true },
   // 关闭所有模糊效果（灯箱占位图与面板背景等）
   disableBlur: { type: 'bool', default: false },

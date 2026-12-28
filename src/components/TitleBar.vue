@@ -3,6 +3,8 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 import { getCurrentWindow } from '@tauri-apps/api/window'
 import { Copy, Minus, Square, X } from 'lucide-vue-next'
 
+import { t } from '../i18n'
+
 const win = getCurrentWindow()
 const maximized = ref(false)
 let unlistenResized: (() => void) | null = null
@@ -13,23 +15,23 @@ async function syncMaximized(): Promise<void> {
     const value = await win.isMaximized()
     if (!unmounted) maximized.value = value
   } catch (err) {
-    console.error('读取窗口最大化状态失败', err)
+    console.error('Failed to read maximized state', err)
   }
 }
 
 function onMinimize(): void {
-  void win.minimize().catch((err) => console.error('最小化窗口失败', err))
+  void win.minimize().catch((err) => console.error('Failed to minimize window', err))
 }
 
 function onToggleMaximize(): void {
   void win
     .toggleMaximize()
     .then(syncMaximized)
-    .catch((err) => console.error('切换窗口最大化失败', err))
+    .catch((err) => console.error('Failed to toggle maximize', err))
 }
 
 function onClose(): void {
-  void win.close().catch((err) => console.error('关闭窗口失败', err))
+  void win.close().catch((err) => console.error('Failed to close window', err))
 }
 
 onMounted(() => {
@@ -42,7 +44,7 @@ onMounted(() => {
       if (unmounted) unlisten()
       else unlistenResized = unlisten
     })
-    .catch((err) => console.error('监听窗口尺寸变化失败', err))
+    .catch((err) => console.error('Failed to listen for window resize', err))
 })
 
 onBeforeUnmount(() => {
@@ -78,8 +80,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="titlebar-btn"
-        title="最小化"
-        aria-label="最小化"
+        :title="t('common.minimize')"
+        :aria-label="t('common.minimize')"
         @click="onMinimize"
       >
         <Minus :size="16" />
@@ -87,8 +89,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="titlebar-btn"
-        :title="maximized ? '还原' : '最大化'"
-        :aria-label="maximized ? '还原' : '最大化'"
+        :title="maximized ? t('common.restore') : t('common.maximize')"
+        :aria-label="maximized ? t('common.restore') : t('common.maximize')"
         @click="onToggleMaximize"
       >
         <Copy v-if="maximized" :size="13" />
@@ -97,8 +99,8 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="titlebar-btn close"
-        title="关闭"
-        aria-label="关闭"
+        :title="t('common.close')"
+        :aria-label="t('common.close')"
         @click="onClose"
       >
         <X :size="16" />

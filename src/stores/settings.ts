@@ -1,6 +1,7 @@
 import { computed, ref, type Ref, type WritableComputedRef } from 'vue'
 
 import * as api from '../api/backend'
+import { t } from '../i18n'
 import {
   COLUMN_BASE_WIDTH,
   SETTINGS,
@@ -218,11 +219,11 @@ async function persist(key: SettingKey, value: unknown): Promise<boolean> {
   try {
     await api.setSetting(key, encode(spec, value))
     if (opts.onSaved) opts.onSaved(value)
-    else if (!opts.silent) toast.success(opts.message || '设置已保存')
+    else if (!opts.silent) toast.success(opts.message || t('settings.saved'))
     return true
   } catch (err) {
-    console.error(`保存设置 ${key} 失败`, err)
-    toast.error(`保存设置失败：${errorText(err)}`)
+    console.error(`Failed to save setting ${key}`, err)
+    toast.error(t('settings.saveFailed', { detail: errorText(err) }))
     return false
   }
 }
@@ -323,7 +324,7 @@ export async function resetSetting(key: SettingKey): Promise<boolean> {
 /** 批量恢复默认值，全部成功后给出一次提示 */
 export async function resetSettings(keys: readonly SettingKey[]): Promise<void> {
   const results = await Promise.all(keys.map((key) => resetSetting(key)))
-  if (results.every(Boolean)) toast.success('已恢复默认设置')
+  if (results.every(Boolean)) toast.success(t('settings.restored'))
 }
 
 // ---------- 启动载入与迁移 ----------
@@ -339,7 +340,7 @@ async function loadSettings(): Promise<void> {
     stored = await api.getSettings()
   } catch (err) {
     backendOk = false
-    console.error('读取设置失败，沿用本地默认值', err)
+    console.error('Failed to read settings; using local defaults', err)
   }
 
   const keys = Object.keys(SETTINGS) as SettingKey[]
@@ -412,7 +413,7 @@ async function loadSettings(): Promise<void> {
         await api.setSettings(migrated)
         canCleanup = true
       } catch (err) {
-        console.error('迁移本地设置失败，保留旧版 localStorage 数据', err)
+        console.error('Failed to migrate local settings; keeping legacy localStorage data', err)
       }
     } else {
       canCleanup = true

@@ -2,6 +2,7 @@ import { ElMessageBox } from 'element-plus'
 
 import * as api from '../api/backend'
 import type { RootInfo } from '../api/types'
+import { t } from '../i18n'
 import { enqueue } from './job'
 import { library, refreshRoots } from './library'
 import { rootDisplayName, setRootAlias } from './rootPrefs'
@@ -11,24 +12,28 @@ import { toast } from './toast'
 export async function promptRenameRoot(root: RootInfo): Promise<void> {
   try {
     const { value } = await ElMessageBox.prompt(
-      `仅修改应用内显示名，不重命名磁盘文件夹。留空恢复原名。`,
-      '重命名文件夹',
+      t('rootActions.renameMessage'),
+      t('rootActions.renameTitle'),
       {
         inputValue: rootDisplayName(root),
         inputPlaceholder: root.name,
-        confirmButtonText: '保存',
-        cancelButtonText: '取消',
-        inputValidator: (raw: string) => {
+        confirmButtonText: t('common.save'),
+        cancelButtonText: t('common.cancel'),
+        inputValidator: (raw?: string) => {
           const value = (raw ?? '').trim()
-          if (value.length > 48) return '名称不能超过 48 个字符'
-          if (/[\r\n]/.test(raw ?? '')) return '名称不能包含换行'
+          if (value.length > 48) return t('rootActions.nameTooLong')
+          if (/[\r\n]/.test(raw ?? '')) return t('rootActions.nameNewline')
           return true
         },
       },
     )
     const alias = value.trim()
     setRootAlias(root.path, alias)
-    toast.success(alias ? `已重命名为「${alias}」` : `已恢复原名「${root.name}」`)
+    toast.success(
+      alias
+        ? t('rootActions.renamed', { name: alias })
+        : t('rootActions.restoredName', { name: root.name }),
+    )
   } catch {
     // 用户取消
   }
@@ -46,7 +51,7 @@ export async function openRootFolder(root: RootInfo): Promise<void> {
 /** 开始增量更新索引（加入缓存任务队列） */
 export function startRootUpdate(root: RootInfo): void {
   if (enqueue(root.id, 'update')) {
-    toast.info(`开始更新索引「${rootDisplayName(root)}」`)
+    toast.info(t('rootActions.startedUpdate', { name: rootDisplayName(root) }))
   }
 }
 
@@ -54,7 +59,7 @@ export function startRootUpdate(root: RootInfo): void {
 export async function recheckRootPaths(silent = false): Promise<void> {
   try {
     await refreshRoots()
-    if (!silent) toast.success('已重新检测文件夹状态')
+    if (!silent) toast.success(t('rootActions.recheckedAll'))
   } catch (err) {
     toast.error(err)
   }
@@ -70,6 +75,6 @@ export async function recheckRootPath(root: RootInfo): Promise<void> {
   }
   const next = library.roots.find((item) => item.id === root.id)
   if (!next) return
-  if (next.available) toast.success(`「${rootDisplayName(next)}」路径可用`)
-  else toast.info(`「${rootDisplayName(next)}」路径仍不可用`)
+  if (next.available) toast.success(t('rootActions.pathAvailable', { name: rootDisplayName(next) }))
+  else toast.info(t('rootActions.pathStillUnavailable', { name: rootDisplayName(next) }))
 }

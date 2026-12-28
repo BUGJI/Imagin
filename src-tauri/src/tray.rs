@@ -4,10 +4,13 @@ use tauri::{
     App, AppHandle, Emitter, Manager, Runtime,
 };
 
+use crate::error::AppError;
 use crate::state::AppState;
 
 /// 与前端 `SETTINGS.closeBehavior` 保持一致的设置键。
 pub const CLOSE_BEHAVIOR_KEY: &str = "closeBehavior";
+/// 与前端 `SETTINGS.language` 保持一致的设置键。
+pub const LANGUAGE_KEY: &str = "language";
 
 const TRAY_ID: &str = "main-tray";
 const TRAY_MENU_SHOW: &str = "tray-show-main";
@@ -36,12 +39,50 @@ impl CloseBehavior {
     }
 }
 
+fn normalize_locale(raw: &str) -> &'static str {
+    if raw.to_lowercase().starts_with("zh") {
+        "zh-CN"
+    } else {
+        "en-US"
+    }
+}
+
+fn system_locale() -> &'static str {
+    normalize_locale(&sys_locale::get_locale().unwrap_or_default())
+}
+
+/// 托盘菜单文案（目前支持简体中文与英文）。
+fn tray_labels(locale: &str) -> (&'static str, &'static str) {
+    if locale == "zh-CN" {
+        ("显示主窗口", "退出 Imagin")
+    } else {
+        ("Show Main Window", "Quit Imagin")
+    }
+}
+
+fn build_tray_menu<R: Runtime>(app: &AppHandle<R>, locale: &str) -> tauri::Result<Menu<R>> {
+    let (show_label, quit_label) = tray_labels(locale);
+    let show_item = MenuItem::with_id(app, TRAY_MENU_SHOW, show_label, true, None::<&str>)?;
+    let separator = PredefinedMenuItem::separator(app)?;
+    let quit_item = MenuItem::with_id(app, TRAY_MENU_QUIT, quit_label, true, None::<&str>)?;
+    Menu::with_items(app, &[&show_item, &separator, &quit_item])
+}
+
+fn stored_or_system_locale<R: Runtime, M: Manager<R>>(manager: &M) -> &'static str {
+    let stored = manager
+        .try_state::<AppState>()
+        .and_then(|state| state.db.get_setting(LANGUAGE_KEY).ok().flatten());
+    match stored.as_deref() {
+        Some("zh-CN") => "zh-CN",
+        Some("en-US") => "en-US",
+        _ => system_locale(),
+    }
+}
+
 /// 创建系统托盘图标与菜单。左键点击托盘图标显示主窗口，右键菜单可显示或退出。
 pub fn setup_tray(app: &App) -> tauri::Result<()> {
-    let show_item = MenuItem::with_id(app, TRAY_MENU_SHOW, "显示主窗口", true, None::<&str>)?;
-    let separator = PredefinedMenuItem::separator(app)?;
-    let quit_item = MenuItem::with_id(app, TRAY_MENU_QUIT, "退出 Imagin", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&show_item, &separator, &quit_item])?;
+    let locale = stored_or_system_locale(app);
+    let menu = build_tray_menu(app.handle(), locale)?;
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Imagin")
@@ -72,6 +113,25 @@ pub fn setup_tray(app: &App) -> tauri::Result<()> {
 
     builder.build(app)?;
     Ok(())
+}
+
+fn apply_tray_language<R: Runtime>(app: &AppHandle<R>, locale: &str) -> Result<(), AppError> {
+    let menu = build_tray_menu(app, locale).map_err(AppError::internal)?;
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        tray.set_menu(Some(menu)).map_err(AppError::internal)?;
+    }
+    Ok(())
+}
+
+/// 前端切换语言后调用：重建托盘菜单的本地化文案。
+#[tauri::command]
+pub fn set_tray_language(app: AppHandle, locale: String) -> Result<(), AppError> {
+    let target = if locale == "system" {
+        system_locale()
+    } else {
+        normalize_locale(&locale)
+    };
+    apply_tray_language(&app, target)
 }
 
 /// 显示、还原并聚焦主窗口；窗口已隐藏或最小化时同样适用。
@@ -121,21 +181,21 @@ pub fn handle_close_requested<R: Runtime>(window: &tauri::Window<R>, api: &tauri
 
 /// 响应前端“询问”关闭框中的选择。
 #[tauri::command]
-pub fn resolve_close_request(app: AppHandle, action: String) -> Result<(), String> {
+pub fn resolve_close_request(app: AppHandle, action: String) -> Result<(), AppError> {
     match action.as_str() {
         "minimizeToTray" => {
             let window = app
                 .get_webview_window("main")
-                .ok_or_else(|| "主窗口不存在".to_string())?;
+                .ok_or_else(|| AppError::new("mainWindowMissing"))?;
             window
                 .hide()
-                .map_err(|err| format!("最小化到托盘失败: {err}"))
+                .map_err(|err| AppError::with_detail("minimizeToTrayFailed", err))
         }
         "close" => {
             app.exit(0);
             Ok(())
         }
-        _ => Err("未知的关闭操作".into()),
+        _ => Err(AppError::new("unknownCloseAction")),
     }
 }
 
@@ -163,5 +223,21 @@ mod tests {
             CloseBehavior::from_setting(Some("unknown")),
             CloseBehavior::Ask
         );
+    }
+
+    #[test]
+    fn normalizes_supported_locales_and_system_tags() {
+        assert_eq!(normalize_locale("zh"), "zh-CN");
+        assert_eq!(normalize_locale("zh-Hans-CN"), "zh-CN");
+        assert_eq!(normalize_locale("zh-TW"), "zh-CN");
+        assert_eq!(normalize_locale("en-US"), "en-US");
+        assert_eq!(normalize_locale("fr-FR"), "en-US");
+        assert_eq!(normalize_locale(""), "en-US");
+    }
+
+    #[test]
+    fn tray_labels_cover_supported_locales() {
+        assert_eq!(tray_labels("zh-CN"), ("显示主窗口", "退出 Imagin"));
+        assert_eq!(tray_labels("en-US"), ("Show Main Window", "Quit Imagin"));
     }
 }

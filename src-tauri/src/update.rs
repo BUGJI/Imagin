@@ -2,6 +2,7 @@ use std::time::Duration;
 
 use serde::Deserialize;
 
+use crate::error::AppError;
 use crate::models::UpdateCheckResult;
 
 /// 仓库发布页（暂无 Release 时也用于“查看发布页”）
@@ -73,7 +74,7 @@ fn empty_result(current_version: &str) -> UpdateCheckResult {
 fn build_result(
     current_version: &str,
     release: Option<GithubRelease>,
-) -> Result<UpdateCheckResult, String> {
+) -> Result<UpdateCheckResult, AppError> {
     let Some(release) = release else {
         return Ok(empty_result(current_version));
     };
@@ -84,9 +85,9 @@ fn build_result(
 
     let tag = release.tag_name.trim().to_string();
     let latest =
-        parse_version(&tag).ok_or_else(|| format!("远端 Release tag 格式无法识别：{tag}"))?;
+        parse_version(&tag).ok_or_else(|| AppError::with_detail("invalidReleaseTag", &tag))?;
     let current = parse_version(current_version)
-        .ok_or_else(|| format!("当前版本号格式无法识别：{current_version}"))?;
+        .ok_or_else(|| AppError::with_detail("invalidCurrentVersion", current_version))?;
 
     let latest_version = tag
         .strip_prefix('v')
@@ -113,13 +114,13 @@ fn build_result(
     })
 }
 
-async fn fetch_latest_release(current_version: &str) -> Result<Option<GithubRelease>, String> {
+async fn fetch_latest_release(current_version: &str) -> Result<Option<GithubRelease>, AppError> {
     let client = reqwest::Client::builder()
         .user_agent(format!("Imagin/{current_version}"))
         .connect_timeout(Duration::from_secs(5))
         .timeout(Duration::from_secs(10))
         .build()
-        .map_err(|e| format!("初始化更新检查失败：{e}"))?;
+        .map_err(|e| AppError::with_detail("updaterInitFailed", e))?;
 
     let response = client
         .get(RELEASES_LATEST_API_URL)
@@ -127,7 +128,7 @@ async fn fetch_latest_release(current_version: &str) -> Result<Option<GithubRele
         .header("X-GitHub-Api-Version", "2022-11-28")
         .send()
         .await
-        .map_err(|e| format!("无法连接 GitHub：{e}"))?;
+        .map_err(|e| AppError::with_detail("githubConnectFailed", e))?;
 
     let status = response.status();
     if status == reqwest::StatusCode::NOT_FOUND {
@@ -140,21 +141,22 @@ async fn fetch_latest_release(current_version: &str) -> Result<Option<GithubRele
             .ok()
             .and_then(|err| err.message)
             .filter(|message| !message.is_empty());
-        return Err(match message {
-            Some(message) => format!("GitHub API 返回 {}：{message}", status.as_u16()),
-            None => format!("GitHub API 返回 {}", status.as_u16()),
-        });
+        let detail = match message {
+            Some(message) => format!("{}: {message}", status.as_u16()),
+            None => status.as_u16().to_string(),
+        };
+        return Err(AppError::with_detail("githubApiFailed", detail));
     }
 
     response
         .json::<GithubRelease>()
         .await
         .map(Some)
-        .map_err(|e| format!("解析 Release 数据失败：{e}"))
+        .map_err(|e| AppError::with_detail("parseReleaseFailed", e))
 }
 
 /// 检测远端最新 Release 是否比当前版本更新
-pub async fn check_for_update(current_version: &str) -> Result<UpdateCheckResult, String> {
+pub async fn check_for_update(current_version: &str) -> Result<UpdateCheckResult, AppError> {
     let release = fetch_latest_release(current_version).await?;
     build_result(current_version, release)
 }
@@ -245,7 +247,7 @@ mod tests {
     #[test]
     fn rejects_malformed_remote_tag() {
         let err = build_result("0.1.0", Some(release("nightly"))).unwrap_err();
-        assert!(err.contains("无法识别"));
+        assert_eq!(err.code, "invalidReleaseTag");
     }
 
     #[test]

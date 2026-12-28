@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { t } from '../i18n'
+
 const props = withDefaults(
   defineProps<{
     title: string
@@ -9,8 +11,6 @@ const props = withDefaults(
     busy?: boolean
   }>(),
   {
-    confirmText: '确定',
-    cancelText: '取消',
     danger: false,
     busy: false,
   },
@@ -37,13 +37,15 @@ function onVisible(visible: boolean): void {
   >
     <p class="dialog-text">{{ props.message }}</p>
     <template #footer>
-      <el-button :disabled="props.busy" @click="emit('cancel')">{{ props.cancelText }}</el-button>
+      <el-button :disabled="props.busy" @click="emit('cancel')">
+        {{ props.cancelText ?? t('common.cancel') }}
+      </el-button>
       <el-button
         :type="props.danger ? 'danger' : 'primary'"
         :loading="props.busy"
         @click="emit('confirm')"
       >
-        {{ props.busy ? '处理中' : props.confirmText }}
+        {{ props.busy ? t('common.processing') : (props.confirmText ?? t('common.confirm')) }}
       </el-button>
     </template>
   </el-dialog>

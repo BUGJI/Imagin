@@ -15,6 +15,7 @@ use crate::cache::job::EVENT_JOB_PROGRESS;
 use crate::cache::paths::rel_slash;
 use crate::cache::scan::probe_dimensions;
 use crate::db::now_ms;
+use crate::error::AppError;
 use crate::models::{JobDone, JobProgress};
 
 const MAX_MAINTENANCE_ERROR_SAMPLES: usize = 20;
@@ -52,7 +53,7 @@ enum SourceState {
 fn classify_source_metadata(result: io::Result<fs::Metadata>) -> SourceState {
     match result {
         Ok(meta) if meta.is_file() => SourceState::Present(meta),
-        Ok(_) => SourceState::Inaccessible("路径不是普通文件".to_string()),
+        Ok(_) => SourceState::Inaccessible("path is not a regular file".to_string()),
         Err(err) if err.kind() == io::ErrorKind::NotFound => SourceState::Missing,
         Err(err) => SourceState::Inaccessible(err.to_string()),
     }
@@ -367,8 +368,9 @@ pub(super) fn run_scan_cache_job(
     mode: &str,
     cancel: &AtomicBool,
     started: Instant,
-) -> Result<JobDone, String> {
-    let mut conn = cache_db::open_job_conn(root).map_err(|e| format!("无法创建缓存数据库: {e}"))?;
+) -> Result<JobDone, AppError> {
+    let mut conn = cache_db::open_job_conn(root)
+        .map_err(|e| AppError::with_detail("cacheDbCreateFailed", e))?;
     let emit_progress = |stats: &MaintenanceStats, total: u64| {
         let _ = app.emit(
             EVENT_JOB_PROGRESS,
@@ -395,7 +397,7 @@ pub(super) fn run_scan_cache_job(
         scan_cache_into_index(&mut conn, root, cancel, &mut |s, total| {
             emit_progress(s, total)
         })
-        .map_err(|e| format!("扫描缓存失败: {e}"))?;
+        .map_err(|e| AppError::with_detail("scanCacheFailed", e))?;
     emit_progress(&stats, total);
 
     Ok(JobDone {
@@ -427,8 +429,9 @@ pub(super) fn run_clean_job(
     mode: &str,
     cancel: &AtomicBool,
     started: Instant,
-) -> Result<JobDone, String> {
-    let mut conn = cache_db::open_job_conn(root).map_err(|e| format!("无法创建缓存数据库: {e}"))?;
+) -> Result<JobDone, AppError> {
+    let mut conn = cache_db::open_job_conn(root)
+        .map_err(|e| AppError::with_detail("cacheDbCreateFailed", e))?;
     let emit_progress = |stats: &MaintenanceStats, total: u64| {
         let _ = app.emit(
             EVENT_JOB_PROGRESS,
@@ -455,7 +458,7 @@ pub(super) fn run_clean_job(
         clean_cache_into_index(&mut conn, root, cancel, &mut |s, total| {
             emit_progress(s, total)
         })
-        .map_err(|e| format!("清理缓存失败: {e}"))?;
+        .map_err(|e| AppError::with_detail("cleanCacheFailed", e))?;
     emit_progress(&stats, total);
 
     Ok(JobDone {

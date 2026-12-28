@@ -260,7 +260,7 @@ impl AppDb {
             )
             .optional()?;
         let Some(root_id) = root_id else {
-            bail!("标签不存在");
+            bail!("tagNotFound");
         };
         let duplicate: Option<i64> = conn
             .query_row(
@@ -270,7 +270,7 @@ impl AppDb {
             )
             .optional()?;
         if duplicate.is_some() {
-            bail!("已存在同名标签");
+            bail!("tagAlreadyExists");
         }
         conn.execute(
             "UPDATE tags SET name = ?1 WHERE id = ?2",
@@ -284,7 +284,7 @@ impl AppDb {
         conn.execute("DELETE FROM image_tags WHERE tag_id = ?1", params![tag_id])?;
         let affected = conn.execute("DELETE FROM tags WHERE id = ?1", params![tag_id])?;
         if affected == 0 {
-            bail!("标签不存在");
+            bail!("tagNotFound");
         }
         Ok(())
     }
@@ -337,7 +337,7 @@ impl AppDb {
             )
             .optional()?;
         if root_exists.is_none() {
-            bail!("文件夹不存在或已被移除");
+            bail!("folderNotFound");
         }
 
         let now = now_ms();

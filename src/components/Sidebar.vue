@@ -17,6 +17,7 @@ import {
 
 import type { RootInfo } from '../api/types'
 import type { SettingsSection } from '../types/settings'
+import { getCurrentLocale, t, tp } from '../i18n'
 import RootContextMenu from './RootContextMenu.vue'
 import RootListPanel from './RootListPanel.vue'
 import { addFolderFlow, addingFolder } from '../stores/actions'
@@ -113,7 +114,7 @@ function onNodeCollapse(data: FolderNode): void {
 const folderTree = computed<FolderNode[]>(() => {
   const rootNode: FolderNode = {
     rel: '',
-    label: '全部图片',
+    label: t('sidebar.allImages'),
     count: activeRoot.value?.imageCount ?? 0,
     children: [],
   }
@@ -135,7 +136,7 @@ const folderTree = computed<FolderNode[]>(() => {
     }
   }
 
-  const collator = new Intl.Collator('zh-Hans-CN', { numeric: true, sensitivity: 'base' })
+  const collator = new Intl.Collator(getCurrentLocale(), { numeric: true, sensitivity: 'base' })
   const sortNodes = (nodes: FolderNode[]): void => {
     nodes.sort((a, b) => collator.compare(a.label, b.label))
     for (const node of nodes) sortNodes(node.children)
@@ -277,19 +278,19 @@ watch(folderSectionVisible, (visible) => {
           class="special-icon fav"
           :fill="library.view === 'favorites' ? 'currentColor' : 'none'"
         />
-        <span class="special-label">收藏</span>
+        <span class="special-label">{{ t('sidebar.favorites') }}</span>
         <span class="special-count">{{ favorites.items.length }}</span>
       </button>
 
       <template v-if="tagsEnabled">
         <div class="side-head tags-head">
-          <span>标签</span>
-          <el-tooltip content="管理标签" placement="right" :show-after="300">
+          <span>{{ t('sidebar.tags') }}</span>
+          <el-tooltip :content="t('common.manageTags')" placement="right" :show-after="300">
             <el-button
               text
               circle
               size="small"
-              aria-label="管理标签"
+              :aria-label="t('common.manageTags')"
               @click="emit('open-settings', 'tags')"
             >
               <Settings2 :size="14" />
@@ -311,21 +312,21 @@ watch(folderSectionVisible, (visible) => {
             <span class="special-label" :title="tag.name">{{ tag.name }}</span>
             <span class="special-count">{{ tag.count }}</span>
           </button>
-          <div v-if="!tagState.tags.length" class="tag-empty">暂无标签</div>
+          <div v-if="!tagState.tags.length" class="tag-empty">{{ t('sidebar.noTags') }}</div>
         </div>
       </template>
     </div>
 
     <div v-if="activeRoot" class="side-section dirs-section">
       <div class="side-head">
-        <span>目录</span>
-        <span class="side-head-meta">{{ library.folders.length }} 个</span>
+        <span>{{ t('sidebar.directories') }}</span>
+        <span class="side-head-meta">{{ tp('sidebar.folderCount', library.folders.length) }}</span>
       </div>
       <el-input
         v-model="filterText"
         class="dir-filter"
         size="small"
-        placeholder="筛选目录"
+        :placeholder="t('sidebar.filterDirs')"
         clearable
       >
         <template #prefix>
@@ -344,7 +345,7 @@ watch(folderSectionVisible, (visible) => {
           :expand-on-click-node="false"
           :filter-node-method="filterFolder"
           highlight-current
-          empty-text="暂无子目录"
+          :empty-text="t('sidebar.noSubdirs')"
           @node-click="onFolderClick"
           @node-expand="onNodeExpand"
           @node-collapse="onNodeCollapse"
@@ -352,7 +353,7 @@ watch(folderSectionVisible, (visible) => {
           <template #default="{ data }">
             <span class="tree-node">
               <component :is="data.rel === '' ? Images : Folder" :size="14" class="tree-node-icon" />
-              <span class="tree-node-label" :title="data.rel || '全部图片'">{{ data.label }}</span>
+              <span class="tree-node-label" :title="data.rel || t('sidebar.allImages')">{{ data.label }}</span>
               <span class="tree-node-count">{{ data.count }}</span>
             </span>
           </template>
@@ -360,32 +361,32 @@ watch(folderSectionVisible, (visible) => {
       </div>
     </div>
     <div v-else class="side-section dirs-section dirs-empty">
-      <span>暂无目录</span>
+      <span>{{ t('sidebar.noDirs') }}</span>
     </div>
 
     <div v-if="folderSectionVisible" class="side-section roots-section">
       <div class="side-head">
-        <span>文件夹</span>
+        <span>{{ t('sidebar.folders') }}</span>
         <div class="side-head-actions">
-          <span class="side-head-meta">{{ library.roots.length }} 个</span>
-          <el-tooltip content="管理文件夹" placement="right" :show-after="300">
+          <span class="side-head-meta">{{ tp('sidebar.folderCount', library.roots.length) }}</span>
+          <el-tooltip :content="t('common.manageFolders')" placement="right" :show-after="300">
             <el-button
               text
               circle
               size="small"
-              aria-label="管理文件夹"
+              :aria-label="t('common.manageFolders')"
               @click="rootManagerOpen = true"
             >
               <Settings2 :size="14" />
             </el-button>
           </el-tooltip>
-          <el-tooltip content="添加文件夹" placement="right" :show-after="300">
+          <el-tooltip :content="t('common.addFolder')" placement="right" :show-after="300">
             <el-button
               text
               circle
               size="small"
               :disabled="addingFolder"
-              aria-label="添加文件夹"
+              :aria-label="t('common.addFolder')"
               @click="addFolderFlow()"
             >
               <FolderPlus :size="15" />
@@ -439,10 +440,10 @@ watch(folderSectionVisible, (visible) => {
                   >
                     <template v-if="activeRoot.available === false">
                       <TriangleAlert :size="11" class="root-warn" />
-                      <span>路径不可用</span>
+                      <span>{{ t('common.pathUnavailable') }}</span>
                     </template>
                     <template v-else>
-                      {{ activeRoot.imageCount }} 张<template v-if="activeRootCaching"> · 缓存中 {{ activeRootPercent }}%</template>
+                      {{ tp('common.imageCount', activeRoot.imageCount) }}<template v-if="activeRootCaching"> · {{ t('common.cachingPercent', { percent: activeRootPercent }) }}</template>
                     </template>
                   </span>
                 </span>
@@ -500,10 +501,10 @@ watch(folderSectionVisible, (visible) => {
               <span class="root-count" :class="{ danger: root.available === false }">
                 <template v-if="root.available === false">
                   <TriangleAlert :size="11" class="root-warn" />
-                  <span>路径不可用</span>
+                  <span>{{ t('common.pathUnavailable') }}</span>
                 </template>
                 <template v-else>
-                  {{ root.imageCount }} 张<template v-if="job.running?.rootId === root.id && root.imageCount > 0"> · 缓存中 {{ cachePercentForRoot(root) }}%</template>
+                  {{ tp('common.imageCount', root.imageCount) }}<template v-if="job.running?.rootId === root.id && root.imageCount > 0"> · {{ t('common.cachingPercent', { percent: cachePercentForRoot(root) }) }}</template>
                 </template>
                 <template v-if="duplicatePaths.has(root.path)">
                   <span class="root-path-hint"> · {{ shortRootPath(root.path) }}</span>
@@ -511,13 +512,13 @@ watch(folderSectionVisible, (visible) => {
               </span>
             </span>
           </button>
-          <el-tooltip content="更多操作" placement="right" :show-after="300">
+          <el-tooltip :content="t('sidebar.moreActions')" placement="right" :show-after="300">
             <el-button
               class="root-more"
               text
               circle
               size="small"
-              :aria-label="`${rootDisplayName(root)} 的更多操作`"
+              :aria-label="t('sidebar.rootMoreAria', { name: rootDisplayName(root) })"
               @click.stop="openRootMenuFromButton($event, root)"
             >
               <MoreHorizontal :size="15" />
@@ -540,7 +541,7 @@ watch(folderSectionVisible, (visible) => {
           @click="addFolderFlow()"
         >
           <FolderPlus v-if="!addingFolder" :size="16" />
-          <span>添加第一个文件夹</span>
+          <span>{{ t('sidebar.addFirstFolder') }}</span>
         </el-button>
       </div>
     </div>

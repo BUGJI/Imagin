@@ -3,6 +3,7 @@ import { relaunch } from '@tauri-apps/plugin-process'
 import { check as checkTauriUpdate, type Update } from '@tauri-apps/plugin-updater'
 
 import * as api from '../api/backend'
+import { t } from '../i18n'
 import {
   isAutoUpdateCheckDue,
   updateCheckIntervalMs,
@@ -244,25 +245,28 @@ async function checkReleaseMode(
       updateState.source = 'release'
       updateState.fallbackReason = fallbackReason
       const label = versionLabel(result.latestVersion, result.latestTag)
-      const fallbackNote = fallbackReason ? '（应用内更新暂不可用，已回退到发布页）' : ''
-      toast.info(`发现新版本 ${label}，可在「设置 → 关于」查看${fallbackNote}`)
+      const fallbackNote = fallbackReason ? t('update.toasts.fallbackSuffix') : ''
+      toast.info(t('update.toasts.foundRelease', { version: label, fallback: fallbackNote }))
     } else if (result.latestVersion) {
       updateState.status = 'latest'
-      if (manual) toast.success('当前已是最新版本')
+      if (manual) toast.success(t('update.toasts.latest'))
     } else {
       updateState.status = 'no-release'
-      if (manual) toast.info('远端暂未发布 Release')
+      if (manual) toast.info(t('update.toasts.noRelease'))
     }
     return true
   } catch (err) {
     if (token !== checkToken) return false
     const message = fallbackReason
-      ? `应用内更新不可用：${fallbackReason}；GitHub 检查失败：${errorText(err)}`
+      ? t('update.toasts.inAppUnavailableFallback', {
+          reason: fallbackReason,
+          error: errorText(err),
+        })
       : errorText(err)
     updateState.status = 'error'
     updateState.error = message
-    if (manual) toast.error(`检查更新失败：${message}`)
-    else console.error('自动检查更新失败', message)
+    if (manual) toast.error(t('update.toasts.checkFailed', { message }))
+    else console.error('Automatic update check failed:', message)
     return false
   }
 }
@@ -278,7 +282,7 @@ async function checkInAppMode(manual: boolean, token: number): Promise<boolean> 
     markChecked(Date.now())
     if (!update) {
       updateState.status = 'latest'
-      if (manual) toast.success('当前已是最新版本')
+      if (manual) toast.success(t('update.toasts.latest'))
       return true
     }
 
@@ -293,7 +297,7 @@ async function checkInAppMode(manual: boolean, token: number): Promise<boolean> 
     updateState.releaseUrl = `${DEFAULT_RELEASES_URL}/tag/${encodeURIComponent(tag)}`
     updateState.source = 'inApp'
     updateState.status = 'update'
-    toast.info(`发现新版本 ${versionLabel(version)}，可在「设置 → 关于」下载更新`)
+    toast.info(t('update.toasts.foundInApp', { version: versionLabel(version) }))
     return true
   } catch (err) {
     if (token !== checkToken) return false
@@ -379,12 +383,12 @@ export async function installUpdate(): Promise<void> {
     }
     updateState.status = 'installed'
     updateState.installError = null
-    toast.success('更新已安装，重启应用后生效')
+    toast.success(t('update.toasts.installed'))
   } catch (err) {
     const message = errorText(err)
     updateState.status = 'update'
     updateState.installError = message
-    toast.error(`更新安装失败：${message}`)
+    toast.error(t('update.toasts.installFailed', { message }))
     if (autoCheckUpdates.value) scheduleNextAutoCheck()
   }
 }
@@ -394,7 +398,7 @@ export async function restartToUpdate(): Promise<void> {
   try {
     await relaunch()
   } catch (err) {
-    toast.error(`重启失败：${errorText(err)}`)
+    toast.error(t('update.toasts.restartFailed', { error: errorText(err) }))
   }
 }
 

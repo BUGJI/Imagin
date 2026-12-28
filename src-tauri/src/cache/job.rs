@@ -10,6 +10,7 @@ use crate::cache::diff::{apply_scan, load_existing_rows};
 use crate::cache::maintenance::{run_clean_job, run_scan_cache_job};
 use crate::cache::scan::{probe_dimensions, scan_root};
 use crate::cache::thumbnail::{query_pending, worker_count};
+use crate::error::AppError;
 use crate::models::{CacheSettings, JobDone, JobProgress, LibraryChanged};
 use crate::state::AppState;
 
@@ -43,20 +44,20 @@ pub(super) fn job_changed_library(done: &JobDone) -> bool {
 pub(super) fn resolve_job_outcome(
     root_id: i64,
     mode: CacheJobMode,
-    outcome: std::thread::Result<Result<JobDone, String>>,
+    outcome: std::thread::Result<Result<JobDone, AppError>>,
     started: Instant,
 ) -> JobDone {
     match outcome {
         Ok(Ok(done)) => done,
         Ok(Err(err)) => failure_done(root_id, mode, err, started),
-        Err(_) => failure_done(root_id, mode, "缓存任务异常中止".to_string(), started),
+        Err(_) => failure_done(root_id, mode, AppError::new("jobCrashed"), started),
     }
 }
 
 pub(super) fn failure_done(
     root_id: i64,
     mode: CacheJobMode,
-    error: String,
+    error: AppError,
     started: Instant,
 ) -> JobDone {
     JobDone {
@@ -90,7 +91,7 @@ pub(super) fn run_job(
     settings: &CacheSettings,
     cancel: &AtomicBool,
     started: Instant,
-) -> Result<JobDone, String> {
+) -> Result<JobDone, AppError> {
     let mode_str = mode.as_str();
     if mode == CacheJobMode::ScanCache {
         return run_scan_cache_job(app, root_id, root, mode_str, cancel, started);
@@ -100,10 +101,12 @@ pub(super) fn run_job(
     }
 
     let force = mode == CacheJobMode::Rebuild;
-    let mut conn = cache_db::open_job_conn(root).map_err(|e| format!("无法创建缓存数据库: {e}"))?;
+    let mut conn = cache_db::open_job_conn(root)
+        .map_err(|e| AppError::with_detail("cacheDbCreateFailed", e))?;
 
     // ---------- 阶段一：扫描目录并与索引对比 ----------
-    let existing = load_existing_rows(&conn).map_err(|e| format!("读取现有索引失败: {e}"))?;
+    let existing =
+        load_existing_rows(&conn).map_err(|e| AppError::with_detail("loadIndexFailed", e))?;
     let scan_payload = |found: u64, scan_errors: u64| JobProgress {
         root_id,
         phase: "scan".to_string(),
@@ -188,7 +191,7 @@ pub(super) fn run_job(
             .num_threads(workers)
             .thread_name(|i| format!("imagin-probe-{i}"))
             .build()
-            .map_err(|e| format!("创建尺寸探测线程池失败: {e}"))?;
+            .map_err(|e| AppError::with_detail("probePoolFailed", e))?;
         // 探测结果：(扫描项下标, (宽, 高))
         type ProbeResult = (usize, (Option<u32>, Option<u32>));
         let results: Vec<ProbeResult> = probe_pool.install(|| {
@@ -234,9 +237,10 @@ pub(super) fn run_job(
 
     // 不完整或被取消的扫描只应用已发现的新增/变化，不推断未访问文件已删除。
     let diff = apply_scan(&mut conn, root, existing, &scanned, force, scan_complete)
-        .map_err(|e| format!("更新索引失败: {e}"))?;
+        .map_err(|e| AppError::with_detail("updateIndexFailed", e))?;
 
-    let pending = query_pending(&conn).map_err(|e| format!("读取待处理列表失败: {e}"))?;
+    let pending =
+        query_pending(&conn).map_err(|e| AppError::with_detail("queryPendingFailed", e))?;
     // 进度语义：total = 待处理缩略图任务数；processed = 已完成任务数
     // （succeeded + failed + thumb_skipped）；unchanged 是未入队的未变化源文件数，
     // 不属于缩略图任务，不计入 total/processed。
@@ -308,7 +312,8 @@ pub(super) fn run_job(
                 ),
             );
         },
-    )?;
+    )
+    .map_err(AppError::internal)?;
     let succeeded = phase.succeeded;
     let failed = phase.failed;
     let thumb_skipped = phase.thumb_skipped;
@@ -394,7 +399,7 @@ mod tests {
         assert!(job_changed_library(&done));
 
         let mut done = job_done("update");
-        done.error = Some("boom".into());
+        done.error = Some(AppError::new("boom"));
         assert!(job_changed_library(&done));
     }
 
@@ -402,12 +407,15 @@ mod tests {
     fn panic_is_caught_and_mapped_to_failure_done() {
         let started = Instant::now();
         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(
-            || -> Result<JobDone, String> {
+            || -> Result<JobDone, AppError> {
                 panic!("simulated worker panic");
             },
         ));
         let done = resolve_job_outcome(1, CacheJobMode::Update, outcome, started);
-        assert_eq!(done.error.as_deref(), Some("缓存任务异常中止"));
+        assert_eq!(
+            done.error.as_ref().map(|e| e.code.as_str()),
+            Some("jobCrashed")
+        );
         assert_eq!(done.mode, "update");
         assert!(job_changed_library(&done));
     }

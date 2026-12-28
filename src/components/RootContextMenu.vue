@@ -11,6 +11,7 @@ import {
 } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
+import { t } from '../i18n'
 import { job } from '../stores/job'
 import {
   openRootFolder,
@@ -68,7 +69,11 @@ function onRename(): void {
 
 function onTogglePin(): void {
   const next = toggleRootPinned(props.root.path)
-  toast.info(next ? `已置顶「${displayName.value}」` : `已取消置顶「${displayName.value}」`)
+  toast.info(
+    next
+      ? t('rootMenu.pinned', { name: displayName.value })
+      : t('rootMenu.unpinned', { name: displayName.value }),
+  )
   close()
 }
 
@@ -177,7 +182,7 @@ onBeforeUnmount(() => {
       ref="menuRef"
       class="ctx-menu"
       role="menu"
-      aria-label="文件夹操作"
+      :aria-label="t('rootMenu.aria')"
       :style="{
         left: `${pos.left}px`,
         top: `${pos.top}px`,
@@ -187,17 +192,17 @@ onBeforeUnmount(() => {
     >
       <button type="button" role="menuitem" class="ctx-item" @click="onRename">
         <Pencil :size="15" />
-        <span>重命名显示名…</span>
+        <span>{{ t('rootMenu.rename') }}</span>
       </button>
       <button type="button" role="menuitem" class="ctx-item" @click="onTogglePin">
         <Pin :size="15" :fill="pinned ? 'currentColor' : 'none'" />
-        <span>{{ pinned ? '取消置顶' : '置顶' }}</span>
+        <span>{{ pinned ? t('common.unpin') : t('common.pin') }}</span>
       </button>
 
       <div class="ctx-sep" role="separator"></div>
       <button type="button" role="menuitem" class="ctx-item" @click="onOpenFolder">
         <FolderOpen :size="15" />
-        <span>在资源管理器中打开</span>
+        <span>{{ t('common.openInExplorer') }}</span>
       </button>
       <button
         type="button"
@@ -207,8 +212,8 @@ onBeforeUnmount(() => {
         @click="onUpdate"
       >
         <RefreshCw :size="15" />
-        <span>更新索引</span>
-        <kbd v-if="jobRunningRoot" class="ctx-key">进行中</kbd>
+        <span>{{ t('common.updateIndex') }}</span>
+        <kbd v-if="jobRunningRoot" class="ctx-key">{{ t('rootMenu.inProgress') }}</kbd>
       </button>
       <button
         type="button"
@@ -218,7 +223,7 @@ onBeforeUnmount(() => {
         @click="onRebuild"
       >
         <RotateCcw :size="15" />
-        <span>重建缓存…</span>
+        <span>{{ t('rootMenu.rebuild') }}</span>
       </button>
       <button
         v-if="unavailable"
@@ -228,7 +233,7 @@ onBeforeUnmount(() => {
         @click="onRecheck"
       >
         <RefreshCcw :size="15" />
-        <span>重新检测路径</span>
+        <span>{{ t('common.recheckPath') }}</span>
       </button>
 
       <div class="ctx-sep" role="separator"></div>
@@ -240,7 +245,7 @@ onBeforeUnmount(() => {
         @click="onRemove"
       >
         <Trash2 :size="15" />
-        <span>移除文件夹…</span>
+        <span>{{ t('common.removeFolder') }}…</span>
       </button>
     </div>
   </Teleport>

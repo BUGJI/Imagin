@@ -1,10 +1,26 @@
 import { ElMessage } from 'element-plus'
 
+import type { BackendError } from '../api/types'
+import { i18n, t } from '../i18n'
 import { pushNotice, type NoticeKind } from './notifications'
 
 export type ToastKind = NoticeKind
 
+function isBackendError(err: unknown): err is BackendError {
+  return (
+    typeof err === 'object' &&
+    err !== null &&
+    !(err instanceof Error) &&
+    typeof (err as { code?: unknown }).code === 'string'
+  )
+}
+
 export function errorText(err: unknown): string {
+  if (isBackendError(err)) {
+    const key = `errors.${err.code}`
+    if (i18n.global.te(key)) return t(key, { detail: err.detail ?? '' })
+    return err.detail || err.code
+  }
   if (typeof err === 'string') return err
   if (err instanceof Error) return err.message
   try {

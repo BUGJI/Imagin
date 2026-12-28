@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import ElementPlus from './elementPlus'
-import zhCn from 'element-plus/es/locale/lang/zh-cn'
+import { i18n } from './i18n'
 
 import '@fontsource-variable/plus-jakarta-sans'
 import '@fontsource-variable/noto-sans-sc'
@@ -8,6 +8,7 @@ import 'element-plus/dist/index.css'
 import 'element-plus/theme-chalk/dark/css-vars.css'
 
 import App from './App.vue'
+import { initLocale } from './stores/locale'
 import { applyAnimationPreference, applyBlurPreference } from './stores/preferences'
 import { initSettings } from './stores/settings'
 import { applyTheme } from './stores/theme'
@@ -20,14 +21,15 @@ async function bootstrap(): Promise<void> {
   try {
     await initSettings()
   } catch (err) {
-    console.error('初始化设置失败，沿用本地默认值', err)
+    console.error('Failed to initialize settings; using local defaults', err)
   }
+  initLocale()
   applyTheme()
   applyAnimationPreference()
   applyBlurPreference()
   await applyTitlebarPreference()
   await initCloseBehavior()
-  createApp(App).use(ElementPlus, { locale: zhCn }).mount('#app')
+  createApp(App).use(i18n).use(ElementPlus).mount('#app')
   // 自动更新检测在界面挂载后异步进行，不阻塞启动
   initUpdateChecker()
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { t } from '../../i18n'
 import {
   cardExtMode,
   cardNameMode,
@@ -12,30 +13,30 @@ import SettingRow from './SettingRow.vue'
 <template>
   <div class="settings-section">
     <SettingPageHeader
-      title="卡片"
+      :title="t('settings.pages.card')"
       :keys="['cardNameMode', 'cardExtMode', 'cardFavMode']"
     />
 
-    <SettingCard title="卡片显示">
-      <SettingRow label="卡片文件名" setting-key="cardNameMode">
-        <el-radio-group v-model="cardNameMode" aria-label="卡片文件名显示方式">
-          <el-radio-button value="none">隐藏</el-radio-button>
-          <el-radio-button value="hover">悬停</el-radio-button>
-          <el-radio-button value="always">常显</el-radio-button>
+    <SettingCard :title="t('settings.card.displayCard')">
+      <SettingRow :label="t('settings.card.fileName')" setting-key="cardNameMode">
+        <el-radio-group v-model="cardNameMode" :aria-label="t('settings.card.fileNameAria')">
+          <el-radio-button value="none">{{ t('settings.card.none') }}</el-radio-button>
+          <el-radio-button value="hover">{{ t('settings.card.hover') }}</el-radio-button>
+          <el-radio-button value="always">{{ t('settings.card.always') }}</el-radio-button>
         </el-radio-group>
       </SettingRow>
-      <SettingRow label="格式角标" setting-key="cardExtMode">
-        <el-radio-group v-model="cardExtMode" aria-label="格式角标显示方式">
-          <el-radio-button value="none">隐藏</el-radio-button>
-          <el-radio-button value="hover">悬停</el-radio-button>
-          <el-radio-button value="always">常显</el-radio-button>
+      <SettingRow :label="t('settings.card.ext')" setting-key="cardExtMode">
+        <el-radio-group v-model="cardExtMode" :aria-label="t('settings.card.extAria')">
+          <el-radio-button value="none">{{ t('settings.card.none') }}</el-radio-button>
+          <el-radio-button value="hover">{{ t('settings.card.hover') }}</el-radio-button>
+          <el-radio-button value="always">{{ t('settings.card.always') }}</el-radio-button>
         </el-radio-group>
       </SettingRow>
-      <SettingRow label="收藏按钮" setting-key="cardFavMode">
-        <el-radio-group v-model="favoriteButtonMode" aria-label="收藏按钮显示方式">
-          <el-radio-button value="none">隐藏</el-radio-button>
-          <el-radio-button value="hover">悬停</el-radio-button>
-          <el-radio-button value="always">常显</el-radio-button>
+      <SettingRow :label="t('settings.card.fav')" setting-key="cardFavMode">
+        <el-radio-group v-model="favoriteButtonMode" :aria-label="t('settings.card.favAria')">
+          <el-radio-button value="none">{{ t('settings.card.none') }}</el-radio-button>
+          <el-radio-button value="hover">{{ t('settings.card.hover') }}</el-radio-button>
+          <el-radio-button value="always">{{ t('settings.card.always') }}</el-radio-button>
         </el-radio-group>
       </SettingRow>
     </SettingCard>

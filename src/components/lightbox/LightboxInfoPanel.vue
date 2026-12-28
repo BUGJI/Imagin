@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import type { ImageItem } from '../../api/types'
 import type { TagReadState } from '../../composables/useLightboxTags'
+import { t } from '../../i18n'
 import { formatBytes, formatDate } from '../../utils/format'
 
 defineProps<{
@@ -17,31 +18,35 @@ defineProps<{
 
 <template>
   <aside class="lb-info" @click.stop @wheel.stop>
-    <h3>图片信息</h3>
+    <h3>{{ t('lightboxInfo.title') }}</h3>
     <dl>
-      <dt>文件名</dt>
+      <dt>{{ t('lightboxInfo.fileName') }}</dt>
       <dd :title="item.name">{{ item.name }}</dd>
-      <dt>相对路径</dt>
+      <dt>{{ t('lightboxInfo.relativePath') }}</dt>
       <dd :title="item.rel">{{ item.rel }}</dd>
-      <dt>尺寸</dt>
+      <dt>{{ t('lightboxInfo.dimensions') }}</dt>
       <dd>{{ dimsText }}</dd>
-      <dt>格式</dt>
+      <dt>{{ t('lightboxInfo.format') }}</dt>
       <dd>{{ item.ext.toUpperCase() }}</dd>
-      <dt>大小</dt>
+      <dt>{{ t('lightboxInfo.size') }}</dt>
       <dd>{{ formatBytes(item.size) }}</dd>
-      <dt>修改时间</dt>
+      <dt>{{ t('lightboxInfo.modified') }}</dt>
       <dd>{{ formatDate(item.mtime) }}</dd>
-      <dt>缩略图</dt>
+      <dt>{{ t('lightboxInfo.thumbnail') }}</dt>
       <dd>{{ thumbStateText }}</dd>
       <template v-if="favoritesEnabled">
-        <dt>收藏</dt>
-        <dd>{{ favorite ? '已收藏' : '未收藏' }}</dd>
+        <dt>{{ t('lightboxInfo.favorite') }}</dt>
+        <dd>
+          {{ favorite ? t('lightboxInfo.favorited') : t('lightboxInfo.notFavorited') }}
+        </dd>
       </template>
       <template v-if="tagsEnabled">
-        <dt>标签</dt>
-        <dd v-if="tagReadState === 'loading'">正在读取…</dd>
-        <dd v-else-if="tagReadState === 'error'">读取失败</dd>
-        <dd v-else>{{ tagNames.length ? tagNames.join('、') : '无' }}</dd>
+        <dt>{{ t('lightboxInfo.tags') }}</dt>
+        <dd v-if="tagReadState === 'loading'">{{ t('lightboxInfo.tagLoading') }}</dd>
+        <dd v-else-if="tagReadState === 'error'">{{ t('lightboxInfo.tagError') }}</dd>
+        <dd v-else>
+          {{ tagNames.length ? tagNames.join(t('lightboxInfo.tagSeparator')) : t('lightboxInfo.none') }}
+        </dd>
       </template>
     </dl>
   </aside>

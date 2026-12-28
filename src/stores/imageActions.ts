@@ -1,4 +1,5 @@
 import * as backend from '../api/backend'
+import { t } from '../i18n'
 import { activeRoot, library } from './library'
 import { toast } from './toast'
 
@@ -27,13 +28,13 @@ async function writeClipboardText(text: string): Promise<void> {
   area.select()
   const ok = document.execCommand('copy')
   document.body.removeChild(area)
-  if (!ok) throw new Error('复制失败')
+  if (!ok) throw new Error(t('imageActions.copyFailed'))
 }
 
 export async function copyImageFile(rootId: number, rel: string): Promise<boolean> {
   try {
     await backend.copyImageFile(rootId, rel)
-    toast.success('已复制原文件')
+    toast.success(t('imageActions.copiedFile'))
     return true
   } catch (err) {
     toast.error(err)
@@ -44,7 +45,7 @@ export async function copyImageFile(rootId: number, rel: string): Promise<boolea
 export async function copyImageContent(rootId: number, rel: string): Promise<boolean> {
   try {
     await backend.copyImageContent(rootId, rel)
-    toast.success('已复制图片内容')
+    toast.success(t('imageActions.copiedContent'))
     return true
   } catch (err) {
     toast.error(err)
@@ -55,7 +56,7 @@ export async function copyImageContent(rootId: number, rel: string): Promise<boo
 export async function copyImagePath(rootId: number, rel: string): Promise<boolean> {
   try {
     await writeClipboardText(imageFullPath(rootId, rel))
-    toast.success('已复制完整路径')
+    toast.success(t('imageActions.copiedPath'))
     return true
   } catch (err) {
     toast.error(err)

@@ -11,6 +11,7 @@ import {
 } from 'lucide-vue-next'
 
 import type { ImageItem } from '../api/types'
+import { t } from '../i18n'
 import { useLightboxPreload } from '../composables/useLightboxPreload'
 import { useLightboxTags } from '../composables/useLightboxTags'
 import { useLightboxTransform } from '../composables/useLightboxTransform'
@@ -119,12 +120,12 @@ const src = computed(() => (useThumbFallback.value ? thumbSrc.value : origSrc.va
 
 /** Ctrl+C 的行为由「设置 → 快捷键」决定：复制原文件或复制图片内容 */
 const copyModeLabel = computed(() =>
-  lightboxCopyAction.value === 'content' ? '复制图片内容' : '复制原文件',
+  lightboxCopyAction.value === 'content' ? t('common.copyContent') : t('common.copyFile'),
 )
 const copyTooltip = computed(() => {
-  if (copying.value) return '正在复制…'
-  if (copied.value === 'file') return '已复制原文件'
-  if (copied.value === 'content') return '已复制图片内容'
+  if (copying.value) return t('lightbox.copying')
+  if (copied.value === 'file') return t('lightbox.copiedFile')
+  if (copied.value === 'content') return t('lightbox.copiedContent')
   return `${copyModeLabel.value} (Ctrl+C)`
 })
 
@@ -139,8 +140,8 @@ const dimsText = computed(() => {
 const thumbStateText = computed(() => {
   const item = current.value
   if (!item) return '-'
-  if (useThumbFallback.value) return '缓存缩略图'
-  return item.hasThumb ? '已缓存' : '未缓存 · 原图'
+  if (useThumbFallback.value) return t('lightbox.cache.thumbFallback')
+  return item.hasThumb ? t('lightbox.cache.cached') : t('lightbox.cache.uncached')
 })
 
 async function toggleFav(): Promise<void> {
@@ -441,7 +442,7 @@ onBeforeUnmount(() => {
       class="lb-root"
       role="dialog"
       aria-modal="true"
-      aria-label="图片预览"
+      :aria-label="t('lightbox.previewAria')"
       tabindex="-1"
     >
       <header class="lb-top">
@@ -484,8 +485,8 @@ onBeforeUnmount(() => {
         <button
           v-if="index > 0"
           class="lb-nav lb-prev"
-          title="上一张 (←)"
-          aria-label="上一张"
+          :title="t('lightbox.previous')"
+          :aria-label="t('lightbox.previousAria')"
           @click="go(-1)"
         >
           <ChevronLeft :size="28" />
@@ -531,21 +532,21 @@ onBeforeUnmount(() => {
         <Transition name="lb-fade">
           <div v-if="showLoading && !failed" class="lb-loading" role="status" aria-live="polite">
             <span class="spinner small"></span>
-            <span>{{ useThumbFallback ? '加载缩略图中' : '加载原图中' }}</span>
+            <span>{{ useThumbFallback ? t('lightbox.loadingThumb') : t('lightbox.loadingOriginal') }}</span>
           </div>
         </Transition>
 
         <div v-if="failed" class="lb-failed">
           <ImageOff :size="40" />
-          <p>无法显示这张图片</p>
-          <span>当前环境无法直接解码该格式</span>
+          <p>{{ t('lightbox.failedTitle') }}</p>
+          <span>{{ t('lightbox.failedDesc') }}</span>
         </div>
 
         <button
           v-if="index < items.length - 1"
           class="lb-nav lb-next"
-          title="下一张 (→)"
-          aria-label="下一张"
+          :title="t('lightbox.next')"
+          :aria-label="t('lightbox.nextAria')"
           @click="go(1)"
         >
           <ChevronRight :size="28" />
@@ -553,34 +554,36 @@ onBeforeUnmount(() => {
 
         <div v-if="useThumbFallback && !failed && !loading" class="lb-notice">
           <Info :size="14" />
-          <span>已显示缓存缩略图</span>
+          <span>{{ t('lightbox.showingThumb') }}</span>
         </div>
 
         <div class="lb-controls">
-          <el-tooltip content="缩小 (-)" placement="top" :show-after="300">
-            <button class="lb-icon-btn" aria-label="缩小" @click="zoomBy(1 / zoomStep)">
+          <el-tooltip :content="t('lightbox.zoomOut')" placement="top" :show-after="300">
+            <button class="lb-icon-btn" :aria-label="t('lightbox.zoomOutAria')" @click="zoomBy(1 / zoomStep)">
               <ZoomOut :size="18" />
             </button>
           </el-tooltip>
-          <el-tooltip content="重置缩放 (0)" placement="top" :show-after="300">
+          <el-tooltip :content="t('lightbox.resetZoom')" placement="top" :show-after="300">
             <button class="lb-zoom" @click="resetTransform">{{ Math.round(scale * 100) }}%</button>
           </el-tooltip>
-          <el-tooltip content="放大 (+)" placement="top" :show-after="300">
-            <button class="lb-icon-btn" aria-label="放大" @click="zoomBy(zoomStep)">
+          <el-tooltip :content="t('lightbox.zoomIn')" placement="top" :show-after="300">
+            <button class="lb-icon-btn" :aria-label="t('lightbox.zoomInAria')" @click="zoomBy(zoomStep)">
               <ZoomIn :size="18" />
             </button>
           </el-tooltip>
           <span class="lb-sep"></span>
-          <el-tooltip content="适应窗口" placement="top" :show-after="300">
-            <button class="lb-icon-btn" aria-label="适应窗口" @click="resetTransform">
+          <el-tooltip :content="t('lightbox.fitWindow')" placement="top" :show-after="300">
+            <button class="lb-icon-btn" :aria-label="t('lightbox.fitWindow')" @click="resetTransform">
               <RotateCcw :size="17" />
             </button>
           </el-tooltip>
         </div>
 
         <div class="lb-hint">
-          <kbd>←</kbd><kbd>→</kbd> 切换 · <kbd>Esc</kbd> 关闭 · 滚轮{{ wheelAction === 'navigate' ? '翻页' : '缩放' }} · 双击复位 ·
-          <kbd>I</kbd> 信息 · <kbd>Ctrl+C</kbd> {{ lightboxCopyAction === 'content' ? '复制图片内容' : '复制原文件' }}
+          <kbd>←</kbd><kbd>→</kbd> {{ t('lightbox.hints.switch') }} · <kbd>Esc</kbd> {{ t('lightbox.hints.close') }} ·
+          {{ t('lightbox.hints.wheel') }}{{ wheelAction === 'navigate' ? t('lightbox.hints.wheelNavigate') : t('lightbox.hints.wheelZoom') }} ·
+          {{ t('lightbox.hints.reset') }} · <kbd>I</kbd> {{ t('lightbox.hints.info') }} · <kbd>Ctrl+C</kbd>
+          {{ lightboxCopyAction === 'content' ? t('common.copyContent') : t('common.copyFile') }}
         </div>
 
         </div>

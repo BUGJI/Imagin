@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { Images, Pencil, Plus, Tag as TagIcon, Trash2 } from 'lucide-vue-next'
 
+import { t, tp } from '../../i18n'
 import { deleteTagAndSync, renameTagAndSync } from '../../stores/coordinator'
 import { activeRoot, enterTag, exitSpecialView, library } from '../../stores/library'
 import { tagsEnabled } from '../../stores/preferences'
@@ -35,21 +36,25 @@ async function onAddTag(): Promise<void> {
   tagBusy.value = false
   if (tag) {
     newTagName.value = ''
-    toast.success(`已创建标签「${tag.name}」`)
+    toast.success(t('settings.tagsPage.created', { name: tag.name }))
   }
 }
 
 async function onRenameTag(tag: { id: number; name: string }): Promise<void> {
   try {
-    const { value } = await ElMessageBox.prompt('输入新名称', '重命名标签', {
-      inputValue: tag.name,
-      confirmButtonText: '保存',
-      cancelButtonText: '取消',
-      inputValidator: (v: string) => (v && v.trim() ? true : '名称不能为空'),
-    })
+    const { value } = await ElMessageBox.prompt(
+      t('settings.tagsPage.renameMessage'),
+      t('settings.tagsPage.renameTitle'),
+      {
+        inputValue: tag.name,
+        confirmButtonText: t('common.save'),
+        cancelButtonText: t('common.cancel'),
+        inputValidator: (v: string) => (v && v.trim() ? true : t('settings.tagsPage.nameEmpty')),
+      },
+    )
     const updated = await renameTagAndSync(tag.id, value)
     if (!updated) return
-    toast.success(`已重命名为「${updated.name}」`)
+    toast.success(t('settings.tagsPage.renamed', { name: updated.name }))
   } catch {
     // 用户取消
   }
@@ -58,12 +63,12 @@ async function onRenameTag(tag: { id: number; name: string }): Promise<void> {
 async function onDeleteTag(tag: { id: number; name: string }): Promise<void> {
   try {
     await ElMessageBox.confirm(
-      `删除标签「${tag.name}」？将从所有图片上移除该标签，不删除图片。`,
-      '删除标签',
+      t('settings.tagsPage.deleteMessage', { name: tag.name }),
+      t('settings.tagsPage.deleteTitle'),
       {
         type: 'warning',
-        confirmButtonText: '删除',
-        cancelButtonText: '取消',
+        confirmButtonText: t('common.delete'),
+        cancelButtonText: t('common.cancel'),
         confirmButtonClass: 'el-button--danger',
       },
     )
@@ -72,7 +77,7 @@ async function onDeleteTag(tag: { id: number; name: string }): Promise<void> {
   }
   const ok = await deleteTagAndSync(tag.id)
   if (!ok) return
-  toast.success(`已删除标签「${tag.name}」`)
+  toast.success(t('settings.tagsPage.deleted', { name: tag.name }))
 }
 
 function viewTag(tag: { id: number; name: string }): void {
@@ -83,18 +88,18 @@ function viewTag(tag: { id: number; name: string }): void {
 
 <template>
   <div class="settings-section">
-    <SettingPageHeader title="标签" :keys="['tagsEnabled']" />
+    <SettingPageHeader :title="t('settings.pages.tags')" :keys="['tagsEnabled']" />
 
-    <SettingCard title="标签">
-      <SettingRow label="标签功能" setting-key="tagsEnabled">
-        <el-switch v-model="tagsEnabled" aria-label="标签功能" />
+    <SettingCard :title="t('settings.tagsPage.cardTitle')">
+      <SettingRow :label="t('settings.tagsPage.enabled')" setting-key="tagsEnabled">
+        <el-switch v-model="tagsEnabled" :aria-label="t('settings.tagsPage.enabled')" />
       </SettingRow>
 
       <template v-if="activeRoot">
         <div class="tag-add-row">
           <el-input
             v-model="newTagName"
-            placeholder="输入标签名称"
+            :placeholder="t('settings.tagsPage.placeholder')"
             maxlength="48"
             clearable
             :disabled="!tagsEnabled"
@@ -111,7 +116,7 @@ function viewTag(tag: { id: number; name: string }): void {
             @click="onAddTag"
           >
             <Plus v-if="!tagBusy" :size="14" />
-            <span>新建标签</span>
+            <span>{{ t('settings.tagsPage.add') }}</span>
           </el-button>
         </div>
 
@@ -119,24 +124,36 @@ function viewTag(tag: { id: number; name: string }): void {
           <div v-for="tag in tagState.tags" :key="tag.id" class="tag-manage-item">
             <TagIcon :size="14" class="tag-manage-icon" />
             <span class="tag-manage-name" :title="tag.name">{{ tag.name }}</span>
-            <span class="tag-manage-count">{{ tag.count }} 张</span>
-            <el-tooltip content="查看图片" placement="top" :show-after="300">
-              <el-button text circle size="small" aria-label="查看图片" @click="viewTag(tag)">
+            <span class="tag-manage-count">{{ tp('common.imageCount', tag.count) }}</span>
+            <el-tooltip :content="t('settings.tagsPage.view')" placement="top" :show-after="300">
+              <el-button
+                text
+                circle
+                size="small"
+                :aria-label="t('settings.tagsPage.view')"
+                @click="viewTag(tag)"
+              >
                 <Images :size="14" />
               </el-button>
             </el-tooltip>
-            <el-tooltip content="重命名" placement="top" :show-after="300">
-              <el-button text circle size="small" aria-label="重命名" @click="onRenameTag(tag)">
+            <el-tooltip :content="t('settings.tagsPage.rename')" placement="top" :show-after="300">
+              <el-button
+                text
+                circle
+                size="small"
+                :aria-label="t('settings.tagsPage.rename')"
+                @click="onRenameTag(tag)"
+              >
                 <Pencil :size="14" />
               </el-button>
             </el-tooltip>
-            <el-tooltip content="删除" placement="top" :show-after="300">
+            <el-tooltip :content="t('settings.tagsPage.delete')" placement="top" :show-after="300">
               <el-button
                 text
                 circle
                 size="small"
                 class="tag-delete-btn"
-                aria-label="删除"
+                :aria-label="t('settings.tagsPage.delete')"
                 @click="onDeleteTag(tag)"
               >
                 <Trash2 :size="14" />
@@ -144,9 +161,9 @@ function viewTag(tag: { id: number; name: string }): void {
             </el-tooltip>
           </div>
         </div>
-        <div v-else class="tag-empty-block">暂无标签</div>
+        <div v-else class="tag-empty-block">{{ t('settings.tagsPage.empty') }}</div>
       </template>
-      <div v-else class="tag-empty-block">选择文件夹后可管理标签</div>
+      <div v-else class="tag-empty-block">{{ t('settings.tagsPage.needFolder') }}</div>
     </SettingCard>
   </div>
 </template>

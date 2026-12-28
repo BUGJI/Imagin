@@ -1,12 +1,12 @@
 import { computed, watch } from 'vue'
 
+import { t } from '../i18n'
 import { useSetting } from './settings'
 
 export type ThemeMode = 'light' | 'dark' | 'black'
 
 export interface AccentPreset {
   id: string
-  label: string
   /** 亮色模式下的唯一强调色 */
   light: string
   /** 暗色 / 纯黑模式下的唯一强调色 */
@@ -19,11 +19,16 @@ export interface AccentPreset {
 
 /** 全屏同一时刻只使用一个强调色；其余界面一律走中性灰阶。 */
 export const ACCENT_PRESETS: AccentPreset[] = [
-  { id: 'blue', label: '钴蓝', light: '#2f5fd0', dark: '#8ab0ff', lightInk: '#ffffff', darkInk: '#0b1220' },
-  { id: 'teal', label: '松青', light: '#1f6f68', dark: '#7cc7bd', lightInk: '#ffffff', darkInk: '#0a1f1c' },
-  { id: 'clay', label: '赭石', light: '#94581f', dark: '#d8a36b', lightInk: '#ffffff', darkInk: '#201408' },
-  { id: 'graphite', label: '石墨', light: '#3f4652', dark: '#aeb8c6', lightInk: '#ffffff', darkInk: '#11151b' },
+  { id: 'blue', light: '#2f5fd0', dark: '#8ab0ff', lightInk: '#ffffff', darkInk: '#0b1220' },
+  { id: 'teal', light: '#1f6f68', dark: '#7cc7bd', lightInk: '#ffffff', darkInk: '#0a1f1c' },
+  { id: 'clay', light: '#94581f', dark: '#d8a36b', lightInk: '#ffffff', darkInk: '#201408' },
+  { id: 'graphite', light: '#3f4652', dark: '#aeb8c6', lightInk: '#ffffff', darkInk: '#11151b' },
 ]
+
+/** 强调色预设的显示名称（随界面语言变化） */
+export function accentPresetLabel(id: string): string {
+  return t(`settings.theme.accents.${id}`)
+}
 
 export const DEFAULT_ACCENT_ID = 'blue'
 
@@ -178,8 +183,9 @@ export const currentAccentHex = computed(() => {
 
 export const accentDisplayName = computed(() => {
   const hex = normalizeHex(accentColor.value)
-  if (hex) return `自定义 #${hex.slice(1).toUpperCase()}`
-  return ACCENT_PRESETS.find((item) => item.id === accentColor.value)?.label ?? '钴蓝'
+  if (hex) return t('settings.theme.customName', { hex: hex.slice(1).toUpperCase() })
+  const preset = ACCENT_PRESETS.find((item) => item.id === accentColor.value) ?? ACCENT_PRESETS[0]!
+  return accentPresetLabel(preset.id)
 })
 
 function applyAccentColor(): void {

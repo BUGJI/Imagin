@@ -1,6 +1,9 @@
 <script setup lang="ts">
+import { computed } from 'vue'
+
+import { t } from '../../i18n'
 import type { SettingsSection } from '../../types/settings'
-import { isNavGroup as isGroup, SETTINGS_NAV as navTree } from './nav'
+import { createSettingsNav, isNavGroup as isGroup } from './nav'
 
 const props = defineProps<{
   modelValue: SettingsSection
@@ -9,13 +12,15 @@ const emit = defineEmits<{
   (e: 'update:modelValue', value: SettingsSection): void
 }>()
 
+const navTree = computed(() => createSettingsNav())
+
 function select(key: SettingsSection): void {
   emit('update:modelValue', key)
 }
 </script>
 
 <template>
-  <nav class="settings-nav" aria-label="设置分类">
+  <nav class="settings-nav" :aria-label="t('settings.navAria')">
     <template v-for="node in navTree" :key="isGroup(node) ? node.id : node.key">
       <template v-if="isGroup(node)">
         <div class="settings-nav-group">

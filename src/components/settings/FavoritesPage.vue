@@ -3,6 +3,7 @@ import { computed, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
 import { Trash2 } from 'lucide-vue-next'
 
+import { t, tp } from '../../i18n'
 import { clearFavoritesAndSync } from '../../stores/coordinator'
 import { favorites } from '../../stores/favorites'
 import { activeRoot, exitSpecialView, library } from '../../stores/library'
@@ -24,12 +25,14 @@ async function onClearFavorites(): Promise<void> {
   if (rid === null) return
   try {
     await ElMessageBox.confirm(
-      `清空「${activeRoot.value ? rootDisplayName(activeRoot.value) : ''}」的全部收藏？`,
-      '清空收藏',
+      t('settings.favoritesPage.clearConfirmMessage', {
+        name: activeRoot.value ? rootDisplayName(activeRoot.value) : '',
+      }),
+      t('settings.favoritesPage.clearConfirmTitle'),
       {
         type: 'warning',
-        confirmButtonText: '清空',
-        cancelButtonText: '取消',
+        confirmButtonText: t('settings.favoritesPage.clearConfirmOk'),
+        cancelButtonText: t('common.cancel'),
         confirmButtonClass: 'el-button--danger',
       },
     )
@@ -38,21 +41,33 @@ async function onClearFavorites(): Promise<void> {
   }
   const ok = await clearFavoritesAndSync(rid)
   if (!ok) return
-  toast.success('已清空收藏')
+  toast.success(t('settings.favoritesPage.cleared'))
 }
 </script>
 
 <template>
   <div class="settings-section">
-    <SettingPageHeader title="收藏" :keys="['favoritesEnabled']" />
+    <SettingPageHeader :title="t('settings.pages.favorites')" :keys="['favoritesEnabled']" />
 
-    <SettingCard title="收藏">
-      <SettingRow label="收藏功能" setting-key="favoritesEnabled">
-        <el-switch v-model="favoritesEnabled" aria-label="收藏功能" />
+    <SettingCard :title="t('settings.favoritesPage.cardTitle')">
+      <SettingRow
+        :label="t('settings.favoritesPage.enabled')"
+        setting-key="favoritesEnabled"
+      >
+        <el-switch
+          v-model="favoritesEnabled"
+          :aria-label="t('settings.favoritesPage.enabled')"
+        />
       </SettingRow>
-      <SettingRow label="当前文件夹收藏">
+      <SettingRow :label="t('settings.favoritesPage.current')">
         <template #desc>
-          {{ activeRoot ? `${rootDisplayName(activeRoot)} · ${favorites.items.length} 张收藏` : '未选择文件夹' }}
+          {{
+            activeRoot
+              ? tp('settings.favoritesPage.summary', favorites.items.length, {
+                  name: rootDisplayName(activeRoot),
+                })
+              : t('settings.favoritesPage.noFolder')
+          }}
         </template>
         <el-button
           type="danger"
@@ -62,7 +77,7 @@ async function onClearFavorites(): Promise<void> {
           @click="onClearFavorites"
         >
           <Trash2 :size="14" />
-          <span>清空收藏</span>
+          <span>{{ t('settings.favoritesPage.clear') }}</span>
         </el-button>
       </SettingRow>
     </SettingCard>

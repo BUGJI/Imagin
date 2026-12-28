@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import { t } from '../../i18n'
 import type { ShortcutDisplay } from './shortcuts'
 
 const props = withDefaults(
@@ -13,23 +14,29 @@ const props = withDefaults(
 
 /** 读屏时符号键的朗读名称 */
 const SPOKEN_KEYS: Record<string, string> = {
-  '+': '加号',
-  '-': '减号',
-  '=': '等号',
-  '←': '左方向键',
-  '↑': '上方向键',
-  '↓': '下方向键',
-  '→': '右方向键',
+  '+': 'shortcuts.spoken.plus',
+  '-': 'shortcuts.spoken.minus',
+  '=': 'shortcuts.spoken.equals',
+  '←': 'shortcuts.spoken.left',
+  '↑': 'shortcuts.spoken.up',
+  '↓': 'shortcuts.spoken.down',
+  '→': 'shortcuts.spoken.right',
 }
 
 function spokenItem(item: ShortcutDisplay): string {
-  if ('text' in item) return item.text
-  const keys = item.keys.map((key) => SPOKEN_KEYS[key] ?? key)
-  return keys.join(item.join === 'plus' ? ' 加 ' : '、')
+  if ('textKey' in item) return t(item.textKey)
+  const keys = item.keys.map((key) => {
+    const messageKey = SPOKEN_KEYS[key]
+    return messageKey ? t(messageKey) : key
+  })
+  const joiner = item.join === 'plus' ? t('shortcuts.spoken.joinPlus') : t('shortcuts.spoken.joinPlain')
+  return keys.join(joiner)
 }
 
-const ariaLabel = computed(() => props.shortcuts.map(spokenItem).join(' 或 '))
-const separatorText = computed(() => (props.separator === 'slash' ? '/' : '或'))
+const ariaLabel = computed(() =>
+  props.shortcuts.map(spokenItem).join(t('shortcuts.spoken.or')),
+)
+const separatorText = computed(() => (props.separator === 'slash' ? '/' : t('shortcuts.or')))
 </script>
 
 <template>
@@ -40,7 +47,7 @@ const separatorText = computed(() => (props.separator === 'slash' ? '/' : '或')
         :class="separator === 'slash' ? 'shortcut-slash' : 'shortcut-or'"
         aria-hidden="true"
       >{{ separatorText }}</span>
-      <span v-if="'text' in item" class="shortcut-text">{{ item.text }}</span>
+      <span v-if="'textKey' in item" class="shortcut-text">{{ t(item.textKey) }}</span>
       <template v-else>
         <template v-for="(key, keyIndex) in item.keys" :key="keyIndex">
           <span

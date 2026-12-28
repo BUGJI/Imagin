@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed } from 'vue'
 
+import { t } from '../../i18n'
 import {
   DEV_OPTION_KEYS,
   devOptions,
@@ -21,37 +22,41 @@ const disabled = computed(() => !devOptions.value)
 const resetKeys: SettingKey[] = [...DEV_OPTION_KEYS]
 
 const FILTER_OPTIONS = [
-  { value: 'triangle', label: '三角（最快）' },
-  { value: 'catmullrom', label: 'Catmull-Rom（均衡）' },
-  { value: 'lanczos3', label: 'Lanczos3（最清晰）' },
+  { value: 'triangle', labelKey: 'settings.dev.filterTriangle' },
+  { value: 'catmullrom', labelKey: 'settings.dev.filterCatmullrom' },
+  { value: 'lanczos3', labelKey: 'settings.dev.filterLanczos3' },
 ] as const
 
 const skipText = computed(() =>
   thumbSkipMaxBytes.value === 0
-    ? '0 = 不跳过'
+    ? t('settings.dev.skipZero')
     : `${Math.round(thumbSkipMaxBytes.value / 1024)} KB`,
 )
 </script>
 
 <template>
   <div class="settings-section">
-    <SettingPageHeader title="开发者选项" :keys="resetKeys" />
+    <SettingPageHeader :title="t('settings.pages.dev-options')" :keys="resetKeys" />
 
     <SettingCard>
-      <SettingRow label="启用开发者选项" setting-key="devOptions">
-        <el-switch v-model="devOptions" aria-label="启用开发者选项" />
+      <SettingRow :label="t('settings.dev.enabled')" setting-key="devOptions">
+        <el-switch v-model="devOptions" :aria-label="t('settings.dev.enabled')" />
       </SettingRow>
     </SettingCard>
 
     <SettingCard
-      title="图片加载与预加载"
+      :title="t('settings.dev.loadCard')"
       class="dev-card"
       :class="{ 'is-disabled': disabled }"
     >
-      <SettingRow label="缓冲区图片懒加载" setting-key="imageBufferLazy">
-        <el-switch v-model="imageBufferLazy" :disabled="disabled" aria-label="缓冲区图片懒加载" />
+      <SettingRow :label="t('settings.dev.lazy')" setting-key="imageBufferLazy">
+        <el-switch
+          v-model="imageBufferLazy"
+          :disabled="disabled"
+          :aria-label="t('settings.dev.lazy')"
+        />
       </SettingRow>
-      <SettingRow label="预加载距离" setting-key="imagePreload">
+      <SettingRow :label="t('settings.dev.preload')" setting-key="imagePreload">
         <SettingSlider
           v-model="imagePreload"
           :min="0"
@@ -60,33 +65,45 @@ const skipText = computed(() =>
           :precision="0"
           suffix="px"
           :disabled="disabled"
-          aria-label="预加载距离"
+          :aria-label="t('settings.dev.preload')"
         />
       </SettingRow>
-      <SettingRow label="卡片比例限制" desc="限制极端长宽比" setting-key="imageTallCap">
-        <el-switch v-model="imageTallCap" :disabled="disabled" aria-label="卡片比例限制" />
+      <SettingRow
+        :label="t('settings.dev.tallCap')"
+        :desc="t('settings.dev.tallCapDesc')"
+        setting-key="imageTallCap"
+      >
+        <el-switch
+          v-model="imageTallCap"
+          :disabled="disabled"
+          :aria-label="t('settings.dev.tallCap')"
+        />
       </SettingRow>
     </SettingCard>
 
-    <SettingCard title="图片压缩" class="dev-card" :class="{ 'is-disabled': disabled }">
-      <SettingRow label="缩放算法" setting-key="thumbFilter">
+    <SettingCard
+      :title="t('settings.dev.compressCard')"
+      class="dev-card"
+      :class="{ 'is-disabled': disabled }"
+    >
+      <SettingRow :label="t('settings.dev.filter')" setting-key="thumbFilter">
         <el-select
           v-model="thumbFilter"
           :disabled="disabled"
           class="dev-select"
-          aria-label="缩略图缩放算法"
+          :aria-label="t('settings.dev.filterAria')"
         >
           <el-option
             v-for="item in FILTER_OPTIONS"
             :key="item.value"
-            :label="item.label"
+            :label="t(item.labelKey)"
             :value="item.value"
           />
         </el-select>
       </SettingRow>
       <SettingRow
-        label="小图跳过压缩上限"
-        desc="不超过缩略图宽度且文件小于该值时直接显示原图（0 = 不跳过）"
+        :label="t('settings.dev.skip')"
+        :desc="t('settings.dev.skipDesc')"
         setting-key="thumbSkipMaxBytes"
       >
         <div class="setting-inline">
@@ -99,7 +116,7 @@ const skipText = computed(() =>
             :disabled="disabled"
             controls-position="right"
             class="num-input dev-number"
-            aria-label="小图跳过压缩上限"
+            :aria-label="t('settings.dev.skip')"
           />
           <span class="setting-inline-note">{{ skipText }}</span>
         </div>

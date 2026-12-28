@@ -2,6 +2,7 @@
 import { ref } from 'vue'
 
 import type { RootInfo } from '../api/types'
+import { t } from '../i18n'
 import { rootDisplayName } from '../stores/rootPrefs'
 
 const props = defineProps<{ root: RootInfo; busy: boolean }>()
@@ -20,7 +21,7 @@ function onVisible(visible: boolean): void {
 <template>
   <el-dialog
     :model-value="true"
-    title="移除文件夹"
+    :title="t('common.removeFolder')"
     width="500px"
     align-center
     append-to-body
@@ -29,30 +30,34 @@ function onVisible(visible: boolean): void {
     :show-close="!props.busy"
     @update:model-value="onVisible"
   >
-    <p class="dialog-text">
-      移除「<strong>{{ rootDisplayName(props.root) }}</strong>」？
-    </p>
-    <p class="dialog-sub">不删除原图。</p>
+    <i18n-t keypath="removeRoot.confirmMessage" tag="p" class="dialog-text">
+      <template #name>
+        <strong>{{ rootDisplayName(props.root) }}</strong>
+      </template>
+    </i18n-t>
+    <p class="dialog-sub">{{ t('removeRoot.sub') }}</p>
 
     <el-checkbox v-model="deleteCache" :disabled="props.busy || !props.root.available">
-      同时删除缓存目录 <code>.imagin_cache</code>
+      <i18n-t keypath="removeRoot.deleteCache" tag="span">
+        <template #cache><code>.imagin_cache</code></template>
+      </i18n-t>
     </el-checkbox>
     <p v-if="!props.root.available" class="dialog-hint">
-      当前无法访问该文件夹，移除时将跳过缓存目录清理。
+      {{ t('removeRoot.unavailableHint') }}
     </p>
     <p v-else-if="deleteCache" class="dialog-hint">
-      将删除 {{ props.root.path }}/.imagin_cache
+      {{ t('removeRoot.deletePath', { path: props.root.path }) }}
     </p>
 
     <template #footer>
-      <el-button :disabled="props.busy" @click="emit('close')">取消</el-button>
+      <el-button :disabled="props.busy" @click="emit('close')">{{ t('common.cancel') }}</el-button>
       <el-button
         type="danger"
         :loading="props.busy"
         :disabled="props.busy"
         @click="emit('confirm', deleteCache)"
       >
-        {{ props.busy ? '移除中' : '移除文件夹' }}
+        {{ props.busy ? t('removeRoot.removing') : t('common.removeFolder') }}
       </el-button>
     </template>
   </el-dialog>

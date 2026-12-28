@@ -2,20 +2,19 @@ import { reactive } from 'vue'
 
 import * as api from '../api/backend'
 import type { CacheJobMode, JobDone, JobProgress, RunningJob } from '../api/types'
+import { t, tp } from '../i18n'
 import { formatDuration } from '../utils/format'
 import { flushLibraryChanges, onLibraryChanged } from './library'
-import { toast } from './toast'
+import { errorText, toast } from './toast'
 
 export interface QueuedJob {
   rootId: number
   mode: CacheJobMode
 }
 
-export const MODE_LABELS: Record<CacheJobMode, string> = {
-  update: '更新索引',
-  rebuild: '重建缓存',
-  'scan-cache': '扫描缓存',
-  clean: '清理缓存',
+/** 缓存任务模式的本地化名称 */
+export function jobModeLabel(mode: CacheJobMode): string {
+  return t(`jobs.modes.${mode}`)
 }
 
 export const job = reactive({
@@ -80,33 +79,41 @@ async function handleDone(d: JobDone): Promise<void> {
     job.running = null
   }
 
-  const label = MODE_LABELS[d.mode] ?? '缓存任务'
+  const label = jobModeLabel(d.mode)
   if (d.error) {
-    toast.error(`${label}失败 · ${d.error}`)
+    toast.error(t('job.failed', { label, detail: errorText(d.error) }))
   } else if (d.cancelled) {
-    const kept = d.succeeded > 0 ? ` · 保留 ${d.succeeded} 张缩略图` : ''
-    const incomplete = !d.scanComplete ? ' · 扫描未完成，未清理缺失索引' : ''
-    toast.info(`已取消 · ${label}${kept}${incomplete}`)
+    const kept = d.succeeded > 0 ? tp('job.kept', d.succeeded) : ''
+    const incomplete = !d.scanComplete ? t('job.cancelledIncomplete') : ''
+    toast.info(t('job.cancelled', { label, kept, incomplete }))
   } else {
     const parts: string[] = []
-    if (d.added) parts.push(`新增索引 ${d.added}`)
-    if (d.updated) parts.push(`更新索引 ${d.updated}`)
-    if (d.removed) parts.push(`移除索引 ${d.removed}`)
+    if (d.added) parts.push(t('job.partAdded', { count: d.added }))
+    if (d.updated) parts.push(t('job.partUpdated', { count: d.updated }))
+    if (d.removed) parts.push(t('job.partRemoved', { count: d.removed }))
     if (d.succeeded) {
-      parts.push(d.mode === 'scan-cache' ? `复用缩略图 ${d.succeeded} 张` : `缩略图 ${d.succeeded} 张`)
+      parts.push(
+        d.mode === 'scan-cache'
+          ? t('job.partReused', { count: d.succeeded })
+          : t('job.partThumbs', { count: d.succeeded }),
+      )
     }
-    if (d.failed) parts.push(`失败 ${d.failed} 张`)
-    if (d.thumbSkipped) parts.push(`跳过压缩 ${d.thumbSkipped} 张`)
-    if (d.cleanedThumbs) parts.push(`清理缩略图 ${d.cleanedThumbs}`)
-    if (!d.scanComplete) parts.push('扫描不完整，已保留未访问索引')
-    if (d.scanErrors) parts.push(`跳过异常路径 ${d.scanErrors} 处`)
+    if (d.failed) parts.push(t('job.partFailed', { count: d.failed }))
+    if (d.thumbSkipped) parts.push(t('job.partSkipped', { count: d.thumbSkipped }))
+    if (d.cleanedThumbs) parts.push(t('job.partCleaned', { count: d.cleanedThumbs }))
+    if (!d.scanComplete) parts.push(t('job.partIncomplete'))
+    if (d.scanErrors) parts.push(t('job.partScanErrors', { count: d.scanErrors }))
     if (parts.length === 0) {
-      toast.info(d.mode === 'scan-cache' ? '未发现可复用的缓存缩略图' : '索引已是最新')
+      toast.info(d.mode === 'scan-cache' ? t('job.noReusableThumbs') : t('job.indexUpToDate'))
     } else {
-      let text = `${label}完成 · ${parts.join(' · ')} · ${formatDuration(d.elapsedMs)}`
+      let text = t('job.summary', {
+        label,
+        parts: parts.join(' · '),
+        duration: formatDuration(d.elapsedMs),
+      })
       const sample = d.scanErrorSamples[0]
       if (d.scanErrors > 0 && sample) {
-        text += ` · 例如 ${sample}`
+        text += t('job.sampleSuffix', { sample })
       }
       if (d.failed > 0 || d.scanErrors > 0 || !d.scanComplete) toast.info(text)
       else toast.success(text)
@@ -179,7 +186,7 @@ export async function initJob(): Promise<void> {
       await pump()
     }
   } catch (err) {
-    console.error('读取任务状态失败', err)
+    console.error('Failed to read job status', err)
   }
 }
 
