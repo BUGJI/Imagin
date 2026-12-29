@@ -21,6 +21,11 @@ export function useLightboxPreload(
   const preloads = new Map<string, HTMLImageElement>()
   let timer: ReturnType<typeof setTimeout> | undefined
 
+  // 预载按实际原图 URL 复用；缩略图重建只应影响失败记录。
+  function originalUrl(item: ImageItem): string {
+    return imageUrl(item.rootId ?? fallbackRootId(), item.rel, 'orig', origImageVersion(item))
+  }
+
   function isFailed(item: ImageItem): boolean {
     return failedKeys.has(imageVersionKey(item, fallbackRootId()))
   }
@@ -47,33 +52,29 @@ export function useLightboxPreload(
   function loadNeighbors(radius: number): void {
     const list = items()
     const at = index()
-    const currentKey = list[at] && imageVersionKey(list[at], fallbackRootId())
-    const count = list.length
-    const want = new Map<string, { item: ImageItem; distance: number }>()
-    if (count > 1) {
-      for (let delta = -radius; delta <= radius; delta++) {
-        if (delta === 0) continue
-        const item = list[at + delta]
-        if (!item) continue
-        const key = imageVersionKey(item, fallbackRootId())
-        if (key === currentKey) continue
-        if (failedKeys.has(key)) continue
-        if (!BROWSER_DECODABLE_EXTENSIONS.has(item.ext.toLowerCase())) continue
-        want.set(key, { item, distance: Math.abs(delta) })
-      }
+    const currentUrl = list[at] && originalUrl(list[at])
+    const want = new Map<string, number>()
+    for (let delta = -radius; delta <= radius; delta++) {
+      if (delta === 0) continue
+      const item = list[at + delta]
+      if (!item || isFailed(item)) continue
+      if (!BROWSER_DECODABLE_EXTENSIONS.has(item.ext.toLowerCase())) continue
+      const url = originalUrl(item)
+      if (url !== currentUrl) want.set(url, Math.abs(delta))
     }
-    for (const [key, img] of preloads) {
-      if (!want.has(key)) {
+    for (const [url, img] of preloads) {
+      // 切图时主图节点尚未挂载，清空刚进入前台的预载会中断在途请求。
+      if (url !== currentUrl && !want.has(url)) {
         try {
           img.src = ''
         } catch {
           // ignore
         }
-        preloads.delete(key)
+        preloads.delete(url)
       }
     }
-    for (const [key, { item, distance }] of want) {
-      if (preloads.has(key)) continue
+    for (const [url, distance] of want) {
+      if (preloads.has(url)) continue
       const img = new Image()
       img.decoding = 'async'
       try {
@@ -82,13 +83,8 @@ export function useLightboxPreload(
       } catch {
         // ignore
       }
-      img.src = imageUrl(
-        item.rootId ?? fallbackRootId(),
-        item.rel,
-        'orig',
-        origImageVersion(item),
-      )
-      preloads.set(key, img)
+      img.src = url
+      preloads.set(url, img)
     }
   }
 

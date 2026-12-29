@@ -31,7 +31,7 @@ import TitleBar from './components/TitleBar.vue'
 import Toolbar from './components/Toolbar.vue'
 import { addFolderFlow, addingFolder } from './stores/actions'
 import { removeRootAndCleanup } from './stores/coordinator'
-import { enqueue, initJob, job } from './stores/job'
+import { disposeJob, enqueue, initJob, job } from './stores/job'
 import {
   activeRoot,
   bootLibrary,
@@ -73,6 +73,7 @@ const dragActive = ref(false)
 const toolbarRef = ref<InstanceType<typeof Toolbar> | null>(null)
 const gridRef = ref<InstanceType<typeof ImageGrid> | null>(null)
 
+let disposed = false
 let unlistenDrag: (() => void) | null = null
 
 async function boot(): Promise<void> {
@@ -80,8 +81,9 @@ async function boot(): Promise<void> {
   bootError.value = ''
   try {
     await initJob()
-    await bootLibrary()
+    if (!disposed) await bootLibrary()
   } catch (err) {
+    if (disposed) return
     bootError.value = errorText(err)
     toast.error(err)
   } finally {
@@ -109,7 +111,8 @@ function setupDragDrop(): void {
       }
     })
     .then((unlisten) => {
-      unlistenDrag = unlisten
+      if (disposed) unlisten()
+      else unlistenDrag = unlisten
     })
     .catch((err) => {
       console.error('Failed to register drag-and-drop listener', err)
@@ -141,6 +144,8 @@ onMounted(() => {
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  disposeJob()
   window.removeEventListener('keydown', onGlobalKeydown)
   unlistenDrag?.()
   unlistenDrag = null

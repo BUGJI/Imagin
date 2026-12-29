@@ -164,8 +164,10 @@ function resetView(): void {
   naturalH.value = 0
 }
 
+// 旧节点移除后仍可能收到事件。即便翻回同一 URL，也只处理当前节点。
 function onImgLoad(event: Event): void {
-  const img = event.target as HTMLImageElement
+  const img = imgRef.value
+  if (!img || event.target !== img) return
   naturalW.value = img.naturalWidth
   naturalH.value = img.naturalHeight
   setBaseSize(img.clientWidth, img.clientHeight)
@@ -174,23 +176,18 @@ function onImgLoad(event: Event): void {
   clampPan()
 }
 
-function onImgError(): void {
+function onImgError(event: Event): void {
   const item = current.value
-  if (!useThumbFallback.value) {
+  if (!item || !imgRef.value || event.target !== imgRef.value) return
+  if (!useThumbFallback.value && item.hasThumb) {
     // 浏览器/WebView 无法直接解码原图（如 TIFF/TGA 等）：尝试降级到缓存缩略图
-    if (item && !item.hasThumb) {
-      markFailed(item)
-      loading.value = false
-      failed.value = true
-      return
-    }
     useThumbFallback.value = true
     loading.value = true
-  } else {
-    if (item) markFailed(item)
-    loading.value = false
-    failed.value = true
+    return
   }
+  markFailed(item)
+  loading.value = false
+  failed.value = true
 }
 
 /** 切换图片：到首尾即停（不循环回绕），自动跳过本次会话中无法解码的图片 */

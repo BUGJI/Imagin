@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { reactive, shallowRef } from 'vue'
 
 import * as api from '../api/backend'
 import type { ImageItem } from '../api/types'
@@ -8,14 +8,15 @@ export const favorites = reactive({
   rootId: null as number | null,
   /** 各根目录的收藏相对路径集合（跨根目录搜索时需要判断任意根的收藏状态） */
   byRoot: {} as Record<number, Set<string>>,
-  items: [] as ImageItem[],
+  // 与图库共享整批替换的只读快照，避免对每张收藏图创建深层代理。
+  items: shallowRef<ImageItem[]>([]),
   loading: false,
 })
 
 let loadSeq = 0
 const pendingRels = new Map<number, Promise<void>>()
 
-/** 启动预取、切换目录和首次点星共享在途请求。显式刷新时仍从数据库读取。 */
+/** 搜索预取、切换目录和首次点星共享在途请求。显式刷新时仍从数据库读取。 */
 async function loadFavoriteRels(rootId: number): Promise<void> {
   const pending = pendingRels.get(rootId)
   if (pending) return pending
@@ -64,7 +65,7 @@ export async function loadFavorites(rootId: number | null): Promise<void> {
   }
 }
 
-/** 确保所有根目录的收藏路径集合已加载，供跨根目录搜索判断星标状态。 */
+/** 按需加载搜索命中的根目录的收藏路径集合，供跨根目录搜索判断星标状态。 */
 export async function loadFavoriteRelsForRoots(rootIds: number[]): Promise<void> {
   const missing = rootIds.filter((id) => !(id in favorites.byRoot))
   if (missing.length === 0) return
@@ -91,6 +92,8 @@ export async function toggleFavorite(rootId: number, rel: string): Promise<boole
       toast.error(err)
       return null
     }
+    // 尚未读到星标时界面显示空星。若已收藏，首次点击只确认状态，避免误取消。
+    if (isFavorite(rootId, rel)) return true
   }
   // 丢弃写入前已发出的星标查询，避免旧结果覆盖乐观更新。
   pendingRels.delete(rootId)

@@ -10,7 +10,7 @@ export interface LayoutResult {
   totalHeight: number
   cols: number
   colW: number
-  /** 单张卡片可能的最大高度，用于可见区域二分查找的安全下界 */
+  /** 卡片实际最大高度，用于可见区域二分查找的安全下界 */
   maxH: number
   /** 每列按 y / index 递增的 item index 列表，用于键盘导航定位 */
   columns: number[][]
@@ -69,6 +69,7 @@ export function buildLayout(
 
   // 瀑布流：依次放入当前最矮的一列
   const heights = new Array<number>(cols).fill(0)
+  let maxH = 0
   for (let i = 0; i < items.length; i++) {
     const item = items[i]!
     let ratio = 1
@@ -77,6 +78,8 @@ export function buildLayout(
     }
     ratio = Math.min(maxRatio, Math.max(minRatio, ratio))
     const h = Math.round((colW / ratio) * 100) / 100
+    // 直接记录取整后的高度，避免滚动时按极端长图的理论上限回扫。
+    if (h > maxH) maxH = h
     let col = 0
     let min = heights[0]!
     for (let c = 1; c < cols; c++) {
@@ -96,9 +99,23 @@ export function buildLayout(
     totalHeight: Math.max(0, max - gap),
     cols,
     colW,
-    maxH: colW / minRatio,
+    maxH,
     columns,
   }
+}
+
+/** 优先保留视口内的焦点；预加载区的卡片不应让 Tab 把视口滚回去。 */
+export function findTabbableIndex(
+  entries: ReadonlyArray<{ index: number; strict: boolean }>,
+  focusIndex: number,
+): number {
+  let firstVisible: number | undefined
+  for (const entry of entries) {
+    if (!entry.strict) continue
+    if (entry.index === focusIndex) return focusIndex
+    firstVisible ??= entry.index
+  }
+  return firstVisible ?? entries[0]?.index ?? focusIndex
 }
 
 function lowerBound(
@@ -122,6 +139,7 @@ function closestInColumn(
   col: number,
   target: number,
   valueOf: (box: LayoutBox) => number,
+  accept?: (box: LayoutBox) => boolean,
 ): number {
   const ids = layout.columns[col]
   if (!ids || ids.length === 0) return -1
@@ -133,6 +151,7 @@ function closestInColumn(
     if (candidatePos < 0 || candidatePos >= ids.length) continue
     const index = ids[candidatePos]!
     const box = layout.boxes[index]!
+    if (accept && !accept(box)) continue
     const dist = Math.abs(valueOf(box) - target)
     if (dist < bestDist) {
       bestDist = dist
@@ -184,9 +203,23 @@ export function findNavigationTarget(
   }
 
   if (key === 'PageUp' || key === 'PageDown') {
-    const targetY = box.y + (key === 'PageDown' ? 1 : -1) * viewportHeight * 0.85
-    const best = closestInColumn(layout, col, targetY, (b) => b.y)
-    return best >= 0 && best !== index ? best : null
+    const down = key === 'PageDown'
+    const targetY = box.y + (down ? 1 : -1) * viewportHeight * 0.85
+    // 只比较翻页方向上的候选，防止超高卡片反复选中自己。
+    const pageInColumn = (c: number) =>
+      closestInColumn(layout, c, targetY, (b) => b.y, (b) => down ? b.y > box.y : b.y < box.y)
+    const best = pageInColumn(col)
+    if (best >= 0) return best
+    // 本列已到底、末行仍有更低的卡片时，优先选择最近的相邻列。
+    if (down && boxes[count - 1]!.y > box.y) {
+      for (let offset = 1; offset < cols; offset++) {
+        for (const c of [col - offset, col + offset]) {
+          const candidate = pageInColumn(c)
+          if (candidate >= 0) return candidate
+        }
+      }
+    }
+    return null
   }
 
   return null
