@@ -1,6 +1,7 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use rusqlite::{params, Connection};
 use walkdir::WalkDir;
@@ -24,25 +25,48 @@ pub(super) struct ExistingRow {
     pub(super) width: Option<u32>,
     pub(super) height: Option<u32>,
     pub(super) thumb_state: String,
-    pub(super) thumb_cache_state: String,
+    thumb_was_valid: bool,
+    checked_thumb: CheckedThumb,
 }
 
-#[derive(Default)]
-pub(super) struct ThumbInventory {
-    /// 磁盘上存在 .webp 文件的源图 rel
-    pub(super) present: HashSet<String>,
-    /// 通过轻量 WebP 头校验的源图 rel
-    pub(super) valid: HashSet<String>,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum CheckedThumb {
+    Skip,
+    Missing,
+    Corrupt,
+    Valid,
 }
 
-/// 遍历 thumbs 目录，对 `needed` 中的源图路径检查缩略图是否存在及 WebP 头是否有效。
-/// 只读取文件头，不做完整像素解码；不收集 PathBuf、不排序，供增量更新的热路径使用。
-pub(super) fn collect_thumb_inventory(dir: &Path, needed: &HashSet<String>) -> ThumbInventory {
-    let mut inventory = ThumbInventory::default();
-    if needed.is_empty() || !dir.is_dir() {
-        return inventory;
+/// 只检查本轮扫描到、指纹未变且生成成功的图片。结果直接写回已加载的行，
+/// 避免为待校验、已找到、校验通过三个集合重复复制整库路径。
+fn collect_thumb_inventory(
+    dir: &Path,
+    existing: &mut HashMap<String, ExistingRow>,
+    scanned: &[ScannedFile],
+    cancel: &AtomicBool,
+) {
+    let mut remaining = 0;
+    for file in scanned {
+        if cancel.load(Ordering::Relaxed) {
+            return;
+        }
+        if let Some(row) = existing.get_mut(&file.rel) {
+            if row.thumb_state == cache_db::THUMB_STATE_OK
+                && !row.fingerprint.changed_from(&file.fingerprint)
+            {
+                row.checked_thumb = CheckedThumb::Missing;
+                remaining += 1;
+            }
+        }
     }
-    for entry in WalkDir::new(dir).into_iter().filter_map(Result::ok) {
+    if remaining == 0 || !dir.is_dir() {
+        return;
+    }
+    for entry in WalkDir::new(dir) {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        let Ok(entry) = entry else { continue };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -62,23 +86,30 @@ pub(super) fn collect_thumb_inventory(dir: &Path, needed: &HashSet<String>) -> T
             continue;
         }
         let stem = &rel[..rel.len() - 5];
-        if stem.is_empty() || !needed.contains(stem) {
+        let Some(row) = existing.get_mut(stem) else {
+            continue;
+        };
+        if matches!(row.checked_thumb, CheckedThumb::Skip | CheckedThumb::Valid) {
             continue;
         }
-        inventory.present.insert(stem.to_string());
         if crate::cache::thumb::validate_webp_file(path).is_ok() {
-            inventory.valid.insert(stem.to_string());
+            row.checked_thumb = CheckedThumb::Valid;
+            remaining -= 1;
+            if remaining == 0 {
+                break;
+            }
+        } else {
+            row.checked_thumb = CheckedThumb::Corrupt;
         }
     }
-    inventory
 }
 
-/// 收集缓存目录下的文件（`needed` 中的源图对应缩略图是否存在及 WebP 头是否有效）。
+/// 加载上次索引快照，供尺寸探测与增量对比复用。
 pub(super) fn load_existing_rows(
     conn: &Connection,
 ) -> rusqlite::Result<HashMap<String, ExistingRow>> {
     let mut stmt = conn.prepare(
-        "SELECT rel, size, mtime, width, height, thumb_state, thumb_cache_state, mtime_ns
+        "SELECT rel, size, mtime, width, height, thumb_state, thumb_cache_state = 'valid', mtime_ns
          FROM files",
     )?;
     let rows = stmt.query_map([], |r| {
@@ -98,7 +129,8 @@ pub(super) fn load_existing_rows(
                 width: r.get(3)?,
                 height: r.get(4)?,
                 thumb_state: r.get(5)?,
-                thumb_cache_state: r.get(6)?,
+                thumb_was_valid: r.get(6)?,
+                checked_thumb: CheckedThumb::Skip,
             },
         ))
     })?;
@@ -113,6 +145,7 @@ pub(super) fn load_existing_rows(
 ///
 /// `existing` 由扫描前读取并同时用于决定扫描时是否需要解析图片头部，
 /// 因此未变化文件不会重复打开，且整个流程只遍历一次目录、只查一次索引表。
+/// 事务提交前收到取消信号时返回 None，回滚索引且不清理缩略图。
 pub(super) fn apply_scan(
     conn: &mut Connection,
     root: &Path,
@@ -120,28 +153,18 @@ pub(super) fn apply_scan(
     scanned: &[ScannedFile],
     force: bool,
     scan_complete: bool,
-) -> anyhow::Result<DiffCounts> {
+    cancel: &AtomicBool,
+) -> anyhow::Result<Option<DiffCounts>> {
     let now = now_ms();
     let mut diff = DiffCounts::default();
     let mut thumbs_to_remove: Vec<PathBuf> = Vec::new();
 
-    // 未变化且生成状态为 ok 的条目需要确认缩略图文件仍然存在且 WebP 头有效。
-    // 一次性遍历一次 thumbs 目录并只对需要的文件做轻量头校验（不完整解码）；
-    // 重建模式不需要检查。
-    let needed: HashSet<String> = if force {
-        HashSet::new()
-    } else {
-        existing
-            .iter()
-            .filter(|(_, row)| row.thumb_state == cache_db::THUMB_STATE_OK)
-            .map(|(rel, _)| rel.clone())
-            .collect()
-    };
-    let inventory = if force {
-        ThumbInventory::default()
-    } else {
-        collect_thumb_inventory(&thumbs_dir(root), &needed)
-    };
+    if !force {
+        collect_thumb_inventory(&thumbs_dir(root), &mut existing, scanned, cancel);
+    }
+    if cancel.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
 
     let tx = conn.transaction()?;
     {
@@ -173,6 +196,9 @@ pub(super) fn apply_scan(
         let mut delete_stmt = tx.prepare_cached("DELETE FROM files WHERE rel = ?1")?;
 
         for file in scanned {
+            if cancel.load(Ordering::Relaxed) {
+                return Ok(None);
+            }
             match existing.remove(&file.rel) {
                 None => {
                     insert_stmt.execute(params![
@@ -216,16 +242,16 @@ pub(super) fn apply_scan(
                         diff.unchanged += 1;
                         let mut requeued = false;
                         if old.thumb_state == cache_db::THUMB_STATE_OK {
-                            if inventory.valid.contains(file.rel.as_str()) {
+                            if old.checked_thumb == CheckedThumb::Valid {
                                 // 旧库 unknown 状态经轻量校验后升级为 valid，不触发重新生成。
-                                if old.thumb_cache_state != cache_db::THUMB_CACHE_VALID {
+                                if !old.thumb_was_valid {
                                     set_cache_valid_stmt.execute(params![file.rel])?;
                                 }
                             } else {
                                 // 缩略图缺失或损坏：记录缓存有效性并重新排队自动修复；
                                 // 重新生成前前端会降级显示原图。
                                 let (cache_state, message) =
-                                    if inventory.present.contains(file.rel.as_str()) {
+                                    if old.checked_thumb == CheckedThumb::Corrupt {
                                         (cache_db::THUMB_CACHE_CORRUPT, "缩略图文件损坏")
                                     } else {
                                         (cache_db::THUMB_CACHE_MISSING, "缩略图文件缺失")
@@ -258,6 +284,9 @@ pub(super) fn apply_scan(
         // 扫描不完整（存在无权限目录/IO 错误等）时保留未访问到的索引与缩略图。
         if scan_complete {
             for (rel, _) in existing {
+                if cancel.load(Ordering::Relaxed) {
+                    return Ok(None);
+                }
                 thumbs_to_remove.push(thumb_path(root, &rel));
                 delete_stmt.execute(params![rel])?;
                 diff.removed += 1;
@@ -265,13 +294,16 @@ pub(super) fn apply_scan(
         }
     }
 
+    if cancel.load(Ordering::SeqCst) {
+        return Ok(None);
+    }
     tx.commit()?;
 
     for thumb in thumbs_to_remove {
         let _ = fs::remove_file(thumb);
     }
 
-    Ok(diff)
+    Ok(Some(diff))
 }
 
 #[cfg(test)]
@@ -282,6 +314,8 @@ mod tests {
     use crate::cache::test_util::write_valid_webp_header;
     use crate::cache::thumbnail::query_pending;
     use tempfile::tempdir;
+
+    static NOT_CANCELLED: AtomicBool = AtomicBool::new(false);
 
     #[test]
     fn apply_scan_probes_new_files_and_cleans_old_thumbs_after_commit() {
@@ -316,7 +350,9 @@ mod tests {
             std::slice::from_ref(&file),
             false,
             true,
+            &NOT_CANCELLED,
         )
+        .unwrap()
         .unwrap();
         assert_eq!((diff.added, diff.updated), (1, 0));
         let (w, h, state): (Option<u32>, Option<u32>, String) = conn
@@ -346,7 +382,9 @@ mod tests {
             std::slice::from_ref(&file),
             false,
             true,
+            &NOT_CANCELLED,
         )
+        .unwrap()
         .unwrap();
         assert_eq!(diff2.unchanged, 1);
         assert!(thumb.is_file());
@@ -358,7 +396,17 @@ mod tests {
             file.fingerprint.mtime_ns + 1_000_000,
         );
         let existing = load_existing_rows(&conn).unwrap();
-        let diff3 = apply_scan(&mut conn, root, existing, &[changed], false, true).unwrap();
+        let diff3 = apply_scan(
+            &mut conn,
+            root,
+            existing,
+            &[changed],
+            false,
+            true,
+            &NOT_CANCELLED,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(diff3.updated, 1);
         assert!(!thumb.exists());
         let state: String = conn
@@ -409,7 +457,9 @@ mod tests {
             std::slice::from_ref(&file),
             false,
             false,
+            &NOT_CANCELLED,
         )
+        .unwrap()
         .unwrap();
         assert_eq!((diff.unchanged, diff.removed), (1, 0));
         assert!(gone_thumb.is_file());
@@ -420,7 +470,17 @@ mod tests {
 
         // 完整扫描：确认未出现的记录已删除
         let existing = load_existing_rows(&conn).unwrap();
-        let diff = apply_scan(&mut conn, root, existing, &[file], false, true).unwrap();
+        let diff = apply_scan(
+            &mut conn,
+            root,
+            existing,
+            &[file],
+            false,
+            true,
+            &NOT_CANCELLED,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(diff.removed, 1);
         assert!(!gone_thumb.exists());
         let remain: i64 = conn
@@ -430,30 +490,89 @@ mod tests {
     }
 
     #[test]
-    fn collect_thumb_inventory_reads_nested_webp_names_and_validates_header() {
-        let dir = tempdir().unwrap();
-        let thumbs = dir.path().join("thumbs");
-        for rel in ["a/b.png.webp", "A.PNG.WEBP", "c/d.jpg.webp", "e/note.txt"] {
-            let path = thumbs.join(rel);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, b"x").unwrap();
-        }
-        let needed: HashSet<String> = ["a/b.png", "A.PNG", "c/d.jpg"]
-            .into_iter()
-            .map(String::from)
-            .collect();
-        let inventory = collect_thumb_inventory(&thumbs, &needed);
-        assert_eq!(inventory.present.len(), 3);
-        assert!(inventory.present.contains("a/b.png"));
-        assert!(inventory.present.contains("A.PNG"));
-        assert!(inventory.present.contains("c/d.jpg"));
-        assert!(!inventory.present.contains("a/b.png.webp"));
-        assert!(inventory.valid.is_empty());
+    fn cancellation_before_commit_preserves_index_and_thumbnail() {
+        use rusqlite::functions::FunctionFlags;
+        use std::sync::Arc;
 
-        write_valid_webp_header(&thumbs.join("a/b.png.webp"));
-        let inventory = collect_thumb_inventory(&thumbs, &needed);
-        assert!(inventory.valid.contains("a/b.png"));
-        assert!(!inventory.valid.contains("A.PNG"));
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = db::open_job_conn(root).unwrap();
+        conn.execute(
+            "INSERT INTO files (rel, name, ext, size, mtime, thumb_state)
+             VALUES ('gone.png', 'gone.png', 'png', 1, 1, 'ok')",
+            [],
+        )
+        .unwrap();
+        let thumb = thumb_path(root, "gone.png");
+        write_valid_webp_header(&thumb);
+
+        // 在删除索引记录后、事务提交前确定性地模拟点下取消，无需依赖计时。
+        let cancel = Arc::new(AtomicBool::new(false));
+        let signal = Arc::clone(&cancel);
+        conn.create_scalar_function("stop_scan", 0, FunctionFlags::SQLITE_UTF8, move |_| {
+            signal.store(true, Ordering::SeqCst);
+            Ok(0)
+        })
+        .unwrap();
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER stop_on_delete AFTER DELETE ON files
+             BEGIN SELECT stop_scan(); END;",
+        )
+        .unwrap();
+        let existing = load_existing_rows(&conn).unwrap();
+        let result = apply_scan(&mut conn, root, existing, &[], false, true, &cancel).unwrap();
+        assert!(cancel.load(Ordering::SeqCst));
+        assert!(db::image_is_indexed_with(&conn, "gone.png"));
+        assert!(thumb.is_file());
+        assert!(result.is_none());
+    }
+
+    #[test]
+    fn collect_thumb_inventory_checks_only_unchanged_images_and_validates_headers() {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let thumbs = thumbs_dir(root);
+        let conn = db::open_job_conn(root).unwrap();
+        let mut scanned = Vec::new();
+        for rel in ["a/b.png", "A.PNG", "missing.jpg", "changed.jpg", "gone.jpg"] {
+            conn.execute(
+                "INSERT INTO files (rel, name, ext, size, mtime, thumb_state)
+                 VALUES (?1, ?1, 'png', 1, 1, 'ok')",
+                [rel],
+            )
+            .unwrap();
+            if rel != "gone.jpg" {
+                scanned.push(ScannedFile {
+                    rel: rel.to_string(),
+                    name: rel.to_string(),
+                    ext: "png".to_string(),
+                    fingerprint: FileFingerprint::from_legacy_ms(
+                        if rel == "changed.jpg" { 2 } else { 1 },
+                        1,
+                    ),
+                    width: None,
+                    height: None,
+                });
+            }
+        }
+        for rel in [
+            "a/b.png.webp",
+            "changed.jpg.webp",
+            "gone.jpg.webp",
+            "orphan.webp",
+        ] {
+            write_valid_webp_header(&thumbs.join(rel));
+        }
+        fs::write(thumbs.join("A.PNG.WEBP"), b"corrupt").unwrap();
+        fs::write(thumbs.join("missing.jpg.txt"), b"unrelated").unwrap();
+
+        let mut existing = load_existing_rows(&conn).unwrap();
+        collect_thumb_inventory(&thumbs, &mut existing, &scanned, &AtomicBool::new(false));
+        assert_eq!(existing["a/b.png"].checked_thumb, CheckedThumb::Valid);
+        assert_eq!(existing["A.PNG"].checked_thumb, CheckedThumb::Corrupt);
+        assert_eq!(existing["missing.jpg"].checked_thumb, CheckedThumb::Missing);
+        assert_eq!(existing["changed.jpg"].checked_thumb, CheckedThumb::Skip);
+        assert_eq!(existing["gone.jpg"].checked_thumb, CheckedThumb::Skip);
     }
 
     #[test]
@@ -479,12 +598,24 @@ mod tests {
             std::slice::from_ref(&first),
             false,
             true,
+            &NOT_CANCELLED,
         )
+        .unwrap()
         .unwrap();
 
         let second = file(1_700_000_000_123_000_002);
         let existing = load_existing_rows(&conn).unwrap();
-        let diff = apply_scan(&mut conn, root, existing, &[second], false, true).unwrap();
+        let diff = apply_scan(
+            &mut conn,
+            root,
+            existing,
+            &[second],
+            false,
+            true,
+            &NOT_CANCELLED,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(diff.updated, 1);
         assert_eq!(diff.unchanged, 0);
         let stored_ns: i64 = conn
@@ -523,7 +654,17 @@ mod tests {
         fs::write(&thumb, b"corrupt").unwrap();
 
         let existing = load_existing_rows(&conn).unwrap();
-        let diff = apply_scan(&mut conn, root, existing, &[file], false, true).unwrap();
+        let diff = apply_scan(
+            &mut conn,
+            root,
+            existing,
+            &[file],
+            false,
+            true,
+            &NOT_CANCELLED,
+        )
+        .unwrap()
+        .unwrap();
         assert_eq!(diff.updated, 1);
         let row: (String, String) = conn
             .query_row(

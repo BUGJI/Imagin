@@ -156,27 +156,28 @@ pub(super) fn run_job(
         scan_payload(scanned.len() as u64, scan_errors),
     );
 
+    let cancelled_scan = || JobDone {
+        root_id,
+        mode: mode_str.to_string(),
+        cancelled: true,
+        error: None,
+        total: 0,
+        processed: 0,
+        succeeded: 0,
+        failed: 0,
+        thumb_skipped: 0,
+        unchanged: 0,
+        added: 0,
+        updated: 0,
+        removed: 0,
+        cleaned_thumbs: 0,
+        scan_errors,
+        scan_complete,
+        scan_error_samples: scan_error_samples.clone(),
+        elapsed_ms: started.elapsed().as_millis() as u64,
+    };
     if scan_cancelled || cancel.load(Ordering::SeqCst) {
-        return Ok(JobDone {
-            root_id,
-            mode: mode_str.to_string(),
-            cancelled: true,
-            error: None,
-            total: 0,
-            processed: 0,
-            succeeded: 0,
-            failed: 0,
-            thumb_skipped: 0,
-            unchanged: 0,
-            added: 0,
-            updated: 0,
-            removed: 0,
-            cleaned_thumbs: 0,
-            scan_errors,
-            scan_complete,
-            scan_error_samples,
-            elapsed_ms: started.elapsed().as_millis() as u64,
-        });
+        return Ok(cancelled_scan());
     }
 
     // 只为新增 / 内容变化 / 尺寸缺失（重建时也包括失败项）的文件解析图片头获取尺寸。
@@ -223,31 +224,23 @@ pub(super) fn run_job(
     }
 
     if cancel.load(Ordering::SeqCst) {
-        return Ok(JobDone {
-            root_id,
-            mode: mode_str.to_string(),
-            cancelled: true,
-            error: None,
-            total: 0,
-            processed: 0,
-            succeeded: 0,
-            failed: 0,
-            thumb_skipped: 0,
-            unchanged: 0,
-            added: 0,
-            updated: 0,
-            removed: 0,
-            cleaned_thumbs: 0,
-            scan_errors,
-            scan_complete,
-            scan_error_samples: scan_error_samples.clone(),
-            elapsed_ms: started.elapsed().as_millis() as u64,
-        });
+        return Ok(cancelled_scan());
     }
 
-    // 不完整或被取消的扫描只应用已发现的新增/变化，不推断未访问文件已删除。
-    let diff = apply_scan(&mut conn, root, existing, &scanned, force, scan_complete)
-        .map_err(|e| AppError::with_detail("updateIndexFailed", e))?;
+    // 目录扫描有错误时保留未访问的记录。提交前取消时回滚整个索引事务。
+    let Some(diff) = apply_scan(
+        &mut conn,
+        root,
+        existing,
+        &scanned,
+        force,
+        scan_complete,
+        cancel,
+    )
+    .map_err(|e| AppError::with_detail("updateIndexFailed", e))?
+    else {
+        return Ok(cancelled_scan());
+    };
 
     let pending =
         query_pending(&conn).map_err(|e| AppError::with_detail("queryPendingFailed", e))?;
