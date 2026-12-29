@@ -159,15 +159,20 @@ impl AppDb {
     }
 
     pub fn delete_root(&self, id: i64) -> Result<bool> {
-        let conn = self.lock();
-        conn.execute(
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        tx.execute(
             "DELETE FROM image_tags WHERE tag_id IN (SELECT id FROM tags WHERE root_id = ?1)",
             params![id],
         )?;
-        conn.execute("DELETE FROM tags WHERE root_id = ?1", params![id])?;
-        conn.execute("DELETE FROM favorites WHERE root_id = ?1", params![id])?;
-        let affected = conn.execute("DELETE FROM roots WHERE id = ?1", params![id])?;
-        Ok(affected > 0)
+        tx.execute("DELETE FROM tags WHERE root_id = ?1", params![id])?;
+        tx.execute("DELETE FROM favorites WHERE root_id = ?1", params![id])?;
+        let affected = tx.execute("DELETE FROM roots WHERE id = ?1", params![id])?;
+        if affected == 0 {
+            return Ok(false);
+        }
+        tx.commit()?;
+        Ok(true)
     }
 
     // ---------- 收藏 ----------
@@ -385,12 +390,14 @@ impl AppDb {
     }
 
     pub fn delete_tag(&self, tag_id: i64) -> Result<()> {
-        let conn = self.lock();
-        conn.execute("DELETE FROM image_tags WHERE tag_id = ?1", params![tag_id])?;
-        let affected = conn.execute("DELETE FROM tags WHERE id = ?1", params![tag_id])?;
+        let mut conn = self.lock();
+        let tx = conn.transaction()?;
+        tx.execute("DELETE FROM image_tags WHERE tag_id = ?1", params![tag_id])?;
+        let affected = tx.execute("DELETE FROM tags WHERE id = ?1", params![tag_id])?;
         if affected == 0 {
             bail!("tagNotFound");
         }
+        tx.commit()?;
         Ok(())
     }
 
@@ -667,6 +674,52 @@ mod tests {
         assert!(db.delete_root(root_id).unwrap());
         assert!(db.list_tags(root_id).unwrap().is_empty());
         assert_eq!(db.list_tags(other_root).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn failed_root_deletion_preserves_favorites_and_tags() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        db.set_favorite(root_id, "a.png", true).unwrap();
+        db.set_image_tag_names(root_id, "a.png", &["旅行".to_string()])
+            .unwrap();
+        db.lock()
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_root BEFORE DELETE ON roots
+                 BEGIN SELECT RAISE(ABORT, 'reject root'); END;",
+            )
+            .unwrap();
+
+        assert!(db.delete_root(root_id).is_err());
+        assert!(db.get_root_row(root_id).unwrap().is_some());
+        assert_eq!(db.list_favorite_rels(root_id).unwrap(), ["a.png"]);
+        assert_eq!(db.get_image_tag_names(root_id, "a.png").unwrap(), ["旅行"]);
+
+        db.lock().execute_batch("DROP TRIGGER reject_root").unwrap();
+        assert!(db.delete_root(root_id).unwrap());
+        assert!(db.list_favorite_rels(root_id).unwrap().is_empty());
+        assert!(db.list_tags(root_id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_tag_deletion_preserves_image_links() {
+        let (_dir, db) = open_db();
+        let root_id = db.insert_root("/tmp/a", "a", 1).unwrap();
+        db.set_image_tag_names(root_id, "a.png", &["旅行".to_string()])
+            .unwrap();
+        let tag_id = db.list_tags(root_id).unwrap()[0].id;
+        db.lock()
+            .execute_batch(
+                "CREATE TEMP TRIGGER reject_tag BEFORE DELETE ON tags
+                 BEGIN SELECT RAISE(ABORT, 'reject tag'); END;",
+            )
+            .unwrap();
+
+        assert!(db.delete_tag(tag_id).is_err());
+        assert_eq!(db.list_tag_rels(tag_id).unwrap(), ["a.png"]);
+        db.lock().execute_batch("DROP TRIGGER reject_tag").unwrap();
+        db.delete_tag(tag_id).unwrap();
+        assert!(db.list_tag_rels(tag_id).unwrap().is_empty());
     }
 
     #[test]
