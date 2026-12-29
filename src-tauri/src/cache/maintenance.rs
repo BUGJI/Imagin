@@ -9,7 +9,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use tauri::{AppHandle, Emitter};
 use walkdir::WalkDir;
 
-use crate::cache::db::{self as cache_db, rel_to_os_path, thumb_path, thumbs_dir};
+use crate::cache::db::{self as cache_db, rel_to_os_path, thumbs_dir};
 use crate::cache::fingerprint::FileFingerprint;
 use crate::cache::job::EVENT_JOB_PROGRESS;
 use crate::cache::paths::rel_slash;
@@ -42,6 +42,15 @@ impl MaintenanceStats {
     }
 }
 
+// 仅在索引事务提交后调用。文件删除失败可在下次维护时重试。
+fn remove_thumb(path: &Path, stats: &mut MaintenanceStats) {
+    match fs::remove_file(path) {
+        Ok(()) => stats.cleaned_thumbs += 1,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => stats.record_error(path, &err.to_string()),
+    }
+}
+
 /// 源文件存在性检查结果：只有明确的 `NotFound` 才能视为已删除，
 /// 权限错误、IO 错误或非普通文件都保守保留现有索引与缓存。
 enum SourceState {
@@ -59,12 +68,20 @@ fn classify_source_metadata(result: io::Result<fs::Metadata>) -> SourceState {
     }
 }
 
-fn collect_cache_files(dir: &Path, only_webp: bool) -> Vec<(String, PathBuf)> {
-    if !dir.is_dir() {
-        return Vec::new();
-    }
+fn collect_cache_files(
+    dir: &Path,
+    only_webp: bool,
+    stats: &mut MaintenanceStats,
+) -> Vec<(String, PathBuf)> {
     let mut files = Vec::new();
-    for entry in WalkDir::new(dir).into_iter().filter_map(Result::ok) {
+    for entry in WalkDir::new(dir) {
+        let entry = match entry {
+            Ok(entry) => entry,
+            Err(err) => {
+                stats.record_error(err.path().unwrap_or(dir), &err.to_string());
+                continue;
+            }
+        };
         if !entry.file_type().is_file() {
             continue;
         }
@@ -79,6 +96,7 @@ fn collect_cache_files(dir: &Path, only_webp: bool) -> Vec<(String, PathBuf)> {
             }
         }
         let Some(rel) = rel_slash(dir, path) else {
+            stats.record_error(path, "path is not valid UTF-8");
             continue;
         };
         files.push((rel, path.to_path_buf()));
@@ -98,12 +116,14 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
     cancel: &AtomicBool,
     on_progress: &mut F,
 ) -> anyhow::Result<(MaintenanceStats, u64, bool)> {
-    let thumb_files: Vec<(String, PathBuf)> = collect_cache_files(&thumbs_dir(root), true)
-        .into_iter()
-        .filter(|(rel, _)| rel.ends_with(".webp") && rel.len() > ".webp".len())
-        .collect();
-    let total = thumb_files.len() as u64;
     let mut stats = MaintenanceStats::default();
+    let thumb_files: Vec<(String, PathBuf)> =
+        collect_cache_files(&thumbs_dir(root), true, &mut stats)
+            .into_iter()
+            .filter(|(rel, _)| rel.ends_with(".webp") && rel.len() > ".webp".len())
+            .collect();
+    let total = thumb_files.len() as u64;
+    let mut orphan_thumbs = Vec::new();
     let mut cancelled = false;
     let mut last_emit = Instant::now();
 
@@ -147,13 +167,10 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
             let meta = match classify_source_metadata(fs::metadata(&src_path)) {
                 SourceState::Present(meta) => meta,
                 SourceState::Missing => {
-                    // 源图明确不存在（NotFound）→ 孤儿缩略图，删除并移除对应索引
-                    if fs::remove_file(thumb_abs).is_ok() {
-                        stats.cleaned_thumbs += 1;
-                    }
                     if delete_stmt.execute(params![src_rel])? > 0 {
                         stats.removed += 1;
                     }
+                    orphan_thumbs.push(thumb_abs.as_path());
                     stats.processed += 1;
                     if last_emit.elapsed() >= Duration::from_millis(100) || stats.processed == total
                     {
@@ -273,34 +290,45 @@ fn scan_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
         }
     }
     tx.commit()?;
+    for path in orphan_thumbs {
+        if cancel.load(Ordering::SeqCst) {
+            cancelled = true;
+            break;
+        }
+        remove_thumb(path, &mut stats);
+    }
     on_progress(&stats, total);
     Ok((stats, total, cancelled))
 }
 
 /// 清理失效缓存：
 /// - 索引中源图已不存在的记录：删除记录及其缩略图
-/// - 缩略图目录中未被任何 `ok` 记录引用的孤儿文件：删除
+/// - 源图状态无法确认时保留缓存，其余未被可用记录引用的孤儿文件在提交后删除
 fn clean_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
     conn: &mut Connection,
     root: &Path,
     cancel: &AtomicBool,
     on_progress: &mut F,
 ) -> anyhow::Result<(MaintenanceStats, u64, bool)> {
-    let rows: Vec<String> = {
-        let mut stmt = conn.prepare("SELECT rel FROM files ORDER BY rel")?;
-        let mapped = stmt.query_map([], |r| r.get::<_, String>(0))?;
-        mapped.collect::<rusqlite::Result<Vec<_>>>()?
-    };
-    let cache_files = collect_cache_files(&thumbs_dir(root), false);
-    let total = rows.len() as u64 + cache_files.len() as u64;
     let mut stats = MaintenanceStats::default();
+    let cache_files = collect_cache_files(&thumbs_dir(root), false, &mut stats);
+    let tx = conn.transaction()?;
+    let rows: Vec<(String, bool)> = {
+        let mut stmt = tx.prepare(&format!(
+            "SELECT rel, {} FROM files ORDER BY rel",
+            cache_db::THUMB_AVAILABLE_SQL
+        ))?;
+        let mapped = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        mapped.collect::<rusqlite::Result<_>>()?
+    };
+    let total = rows.len() as u64 + cache_files.len() as u64;
     let mut cancelled = false;
     let mut last_emit = Instant::now();
-
-    let tx = conn.transaction()?;
+    // 复用行中的相对路径，不再二次查询并为每条有效记录拼接 .webp。
+    let mut keep = HashSet::new();
     {
         let mut delete_stmt = tx.prepare("DELETE FROM files WHERE rel = ?1")?;
-        for rel in &rows {
+        for (rel, available) in &rows {
             if cancel.load(Ordering::SeqCst) {
                 cancelled = true;
                 break;
@@ -308,16 +336,14 @@ fn clean_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
             let src = root.join(rel_to_os_path(rel));
             match classify_source_metadata(fs::metadata(&src)) {
                 SourceState::Missing => {
-                    delete_stmt.execute(params![rel])?;
-                    stats.removed += 1;
-                    let thumb = thumb_path(root, rel);
-                    if thumb.is_file() && fs::remove_file(&thumb).is_ok() {
-                        stats.cleaned_thumbs += 1;
-                    }
+                    stats.removed += delete_stmt.execute(params![rel])? as u64;
                 }
                 SourceState::Inaccessible(message) => {
-                    // 仅 NotFound 证明源图被删除；其他错误保守保留记录与缩略图
                     stats.record_error(&src, &message);
+                    keep.insert(rel.as_str());
+                }
+                SourceState::Present(_) if *available => {
+                    keep.insert(rel.as_str());
                 }
                 SourceState::Present(_) => {}
             }
@@ -327,36 +353,28 @@ fn clean_cache_into_index<F: FnMut(&MaintenanceStats, u64)>(
                 on_progress(&stats, total);
             }
         }
+    }
+    tx.commit()?;
 
-        if !cancelled {
-            let mut valid: HashSet<String> = HashSet::new();
-            {
-                let mut stmt = tx.prepare(
-                    "SELECT rel FROM files WHERE thumb_state = 'ok'
-                     AND thumb_cache_state IN ('valid', 'unknown')",
-                )?;
-                let mapped = stmt.query_map([], |r| r.get::<_, String>(0))?;
-                for rel in mapped {
-                    valid.insert(format!("{}.webp", rel?));
-                }
+    if !cancelled {
+        for (rel_thumb, abs) in &cache_files {
+            if cancel.load(Ordering::SeqCst) {
+                cancelled = true;
+                break;
             }
-            for (rel_thumb, abs) in &cache_files {
-                if cancel.load(Ordering::SeqCst) {
-                    cancelled = true;
-                    break;
-                }
-                if !valid.contains(rel_thumb) && abs.is_file() && fs::remove_file(abs).is_ok() {
-                    stats.cleaned_thumbs += 1;
-                }
-                stats.processed += 1;
-                if last_emit.elapsed() >= Duration::from_millis(100) || stats.processed == total {
-                    last_emit = Instant::now();
-                    on_progress(&stats, total);
-                }
+            if !rel_thumb
+                .strip_suffix(".webp")
+                .is_some_and(|rel| keep.contains(rel))
+            {
+                remove_thumb(abs, &mut stats);
+            }
+            stats.processed += 1;
+            if last_emit.elapsed() >= Duration::from_millis(100) || stats.processed == total {
+                last_emit = Instant::now();
+                on_progress(&stats, total);
             }
         }
     }
-    tx.commit()?;
     on_progress(&stats, total);
     Ok((stats, total, cancelled))
 }
@@ -486,10 +504,33 @@ pub(super) fn run_clean_job(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::cache::db;
+    use crate::cache::db::{self, thumb_path};
     use crate::cache::test_util::write_valid_webp_header;
     use crate::cache::thumbnail::query_pending;
     use tempfile::tempdir;
+
+    // 需要文件系统允许创建非 UTF-8 文件名。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn scan_cache_does_not_adopt_non_utf8_thumbs_for_other_images() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = db::open_job_conn(root).unwrap();
+        fs::write(root.join("bad-�.png"), b"x").unwrap();
+        let thumb = thumbs_dir(root).join(OsStr::from_bytes(b"bad-\x80.png.webp"));
+        write_valid_webp_header(&thumb);
+
+        let (stats, _, _) =
+            scan_cache_into_index(&mut conn, root, &AtomicBool::new(false), &mut |_, _| {})
+                .unwrap();
+        assert_eq!(stats.added, 0);
+        assert_eq!(stats.errors, 1);
+        assert!(thumb.is_file());
+        assert_eq!(db::root_stats(root), (0, 0));
+    }
 
     #[test]
     fn scan_cache_reuses_existing_thumbs_and_cleans_orphans() {
@@ -632,6 +673,55 @@ mod tests {
         assert!(matches!(other, SourceState::Inaccessible(_)));
     }
 
+    fn check_maintenance_rollback(scan: bool) {
+        let dir = tempdir().unwrap();
+        let root = dir.path();
+        let mut conn = db::open_job_conn(root).unwrap();
+        for rel in ["a.png", "z.png"] {
+            write_valid_webp_header(&thumb_path(root, rel));
+            conn.execute(
+                "INSERT INTO files (rel, name, ext, size, mtime, thumb_state, updated_at)
+                 VALUES (?1, ?1, 'png', 1, 1, 'ok', 0)",
+                params![rel],
+            )
+            .unwrap();
+        }
+        conn.execute_batch(
+            "CREATE TEMP TRIGGER reject_delete BEFORE DELETE ON files WHEN OLD.rel = 'z.png'
+             BEGIN SELECT RAISE(ABORT, 'reject delete'); END;",
+        )
+        .unwrap();
+        let cancel = AtomicBool::new(false);
+        let run = |conn: &mut Connection| {
+            if scan {
+                scan_cache_into_index(conn, root, &cancel, &mut |_, _| {})
+            } else {
+                clean_cache_into_index(conn, root, &cancel, &mut |_, _| {})
+            }
+        };
+
+        assert!(run(&mut conn).is_err());
+        assert_eq!(db::root_stats(root), (2, 2));
+        for rel in ["a.png", "z.png"] {
+            assert!(thumb_path(root, rel).is_file());
+        }
+
+        conn.execute_batch("DROP TRIGGER reject_delete").unwrap();
+        let (stats, _, _) = run(&mut conn).unwrap();
+        assert_eq!((stats.removed, stats.cleaned_thumbs), (2, 2));
+        assert_eq!(db::root_stats(root), (0, 0));
+    }
+
+    #[test]
+    fn scan_cache_keeps_thumbs_on_rollback() {
+        check_maintenance_rollback(true);
+    }
+
+    #[test]
+    fn clean_keeps_thumbs_on_rollback() {
+        check_maintenance_rollback(false);
+    }
+
     #[test]
     fn clean_removes_missing_rows_and_orphan_thumbs() {
         let dir = tempdir().unwrap();
@@ -740,5 +830,12 @@ mod tests {
             .query_row("SELECT COUNT(*) FROM files", [], |r| r.get(0))
             .unwrap();
         assert_eq!(remain, 1);
+        // 缩略图状态不是 ok 时，孤儿清理阶段也应保留无法判断的源图缓存。
+        conn.execute("UPDATE files SET thumb_state = 'pending'", [])
+            .unwrap();
+        let (retry, _, _) =
+            clean_cache_into_index(&mut conn, root, &cancel, &mut |_, _| {}).unwrap();
+        assert_eq!((retry.errors, retry.cleaned_thumbs), (1, 0));
+        assert!(thumb.is_file());
     }
 }
