@@ -109,9 +109,32 @@ fn configure(conn: &Connection) -> rusqlite::Result<()> {
     Ok(())
 }
 
+/// 只补齐缓存一侧缺少的目录。source 是图库根路径或正在编码的原图路径。
+/// 排队或编码期间图库可能已被移动，不能用 create_dir_all 重建它或它的祖先。
+pub(super) fn ensure_cache_dir(source: &Path, dir: &Path) -> std::io::Result<()> {
+    let mut missing = Vec::new();
+    for path in dir.ancestors() {
+        if path.is_dir() {
+            break;
+        }
+        if source.starts_with(path) {
+            return Err(std::io::ErrorKind::NotFound.into());
+        }
+        missing.push(path);
+    }
+    for path in missing.into_iter().rev() {
+        match fs::create_dir(path) {
+            // 多个缩略图线程可能同时创建同一目录。
+            Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists && path.is_dir() => {}
+            result => result?,
+        }
+    }
+    Ok(())
+}
+
 /// 任务线程独占写连接：自动创建缓存目录与数据库结构。
 pub fn open_job_conn(root: &Path) -> Result<Connection> {
-    fs::create_dir_all(thumbs_dir(root))
+    ensure_cache_dir(root, &thumbs_dir(root))
         .with_context(|| format!("创建缓存目录失败: {}", cache_dir(root).display()))?;
     let path = cache_db_path(root);
     let conn = Connection::open(&path)
@@ -443,6 +466,23 @@ pub fn list_folders(root: &Path) -> Result<Vec<FolderInfo>> {
 mod tests {
     use super::*;
     use tempfile::tempdir;
+
+    #[test]
+    fn cache_job_must_not_recreate_a_moved_library() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("album");
+        let moved = dir.path().join("moved");
+        fs::create_dir(&root).unwrap();
+        drop(open_job_conn(&root).unwrap());
+        fs::rename(&root, &moved).unwrap();
+
+        assert!(open_job_conn(&root).is_err());
+        assert!(!root.exists());
+        assert!(cache_db_path(&moved).is_file());
+
+        fs::rename(&moved, &root).unwrap();
+        assert!(open_job_conn(&root).is_ok());
+    }
 
     fn insert_paths(root: &Path, paths: &[&str]) {
         let conn = open_job_conn(root).unwrap();

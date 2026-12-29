@@ -283,7 +283,7 @@ pub fn encode_thumbnail(
     let (thumb_width, thumb_height) = (img.width(), img.height());
     let data = encode_webp(&img, quality.clamp(1, 100))?;
 
-    write_atomic(dst, &data).map_err(|e| ThumbErr::new("write", format!("写入失败: {e}")))?;
+    write_atomic(src, dst, &data).map_err(|e| ThumbErr::new("write", format!("写入失败: {e}")))?;
 
     Ok(ThumbOk {
         orig_width,
@@ -480,9 +480,9 @@ fn encode_webp(img: &DynamicImage, quality: u8) -> Result<Vec<u8>, ThumbErr> {
     Ok(data.to_vec())
 }
 
-fn write_atomic(dst: &Path, bytes: &[u8]) -> std::io::Result<()> {
+fn write_atomic(src: &Path, dst: &Path, bytes: &[u8]) -> std::io::Result<()> {
     if let Some(parent) = dst.parent() {
-        fs::create_dir_all(parent)?;
+        crate::cache::db::ensure_cache_dir(src, parent)?;
     }
     let tmp = dst.with_extension("webp.tmp");
     fs::write(&tmp, bytes)?;
@@ -520,6 +520,23 @@ mod tests {
             *p = Rgb([(x % 256) as u8, (y % 256) as u8, 180]);
         }
         img.save_with_format(path, ImageFormat::Png).unwrap();
+    }
+
+    #[test]
+    fn late_thumbnail_write_does_not_recreate_a_moved_library() {
+        let dir = tempdir().unwrap();
+        let root = dir.path().join("album");
+        let moved = dir.path().join("moved");
+        let src = root.join("nested/a.png");
+        let dst = crate::cache::db::thumb_path(&root, "nested/a.png");
+        fs::create_dir_all(src.parent().unwrap()).unwrap();
+        fs::write(&src, b"original").unwrap();
+        fs::create_dir_all(crate::cache::db::thumbs_dir(&root)).unwrap();
+        // 模拟工作线程读完原图后、写回编码结果前，用户移动了图库。
+        fs::rename(&root, &moved).unwrap();
+        assert!(write_atomic(&src, &dst, b"encoded").is_err());
+        assert!(!root.exists());
+        assert_eq!(fs::read(moved.join("nested/a.png")).unwrap(), b"original");
     }
 
     #[test]

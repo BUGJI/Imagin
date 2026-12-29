@@ -75,6 +75,7 @@ const gridRef = ref<InstanceType<typeof ImageGrid> | null>(null)
 
 let disposed = false
 let unlistenDrag: (() => void) | null = null
+const pendingDropPaths: string[] = []
 
 async function boot(): Promise<void> {
   booting.value = true
@@ -82,6 +83,9 @@ async function boot(): Promise<void> {
   try {
     await initJob()
     if (!disposed) await bootLibrary()
+    if (!disposed && pendingDropPaths.length > 0) {
+      handleDroppedPaths(pendingDropPaths.splice(0))
+    }
   } catch (err) {
     if (disposed) return
     bootError.value = errorText(err)
@@ -91,10 +95,13 @@ async function boot(): Promise<void> {
   }
 }
 
-async function handleDroppedPaths(paths: string[]): Promise<void> {
-  for (const path of paths) {
-    await addFolderFlow(path)
+function handleDroppedPaths(paths: string[]): void {
+  // 启动时监听器可能尚未就绪，初始目录快照也可能比拖入的登记结果更晚返回。
+  if (!library.booted) {
+    pendingDropPaths.push(...paths)
+    return
   }
+  for (const path of paths) void addFolderFlow(path)
 }
 
 function setupDragDrop(): void {
@@ -107,7 +114,7 @@ function setupDragDrop(): void {
         dragActive.value = false
       } else if (payload.type === 'drop') {
         dragActive.value = false
-        if (payload.paths.length > 0) void handleDroppedPaths(payload.paths)
+        if (payload.paths.length > 0) handleDroppedPaths(payload.paths)
       }
     })
     .then((unlisten) => {

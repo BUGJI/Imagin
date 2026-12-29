@@ -1,7 +1,7 @@
 import { computed, reactive, ref, shallowRef } from 'vue'
 
 import * as api from '../api/backend'
-import type { FolderInfo, ImageItem, RootInfo } from '../api/types'
+import type { BackendError, FolderInfo, ImageItem, RootInfo } from '../api/types'
 import { setProtocolBase } from '../utils/url'
 import { favorites, loadFavoriteRelsForRoots, loadFavorites } from './favorites'
 import { loadTags, tagState } from './tags'
@@ -54,6 +54,7 @@ export const activeRoot = computed<RootInfo | null>(
   () => library.roots.find((r) => r.id === library.activeRootId) ?? null,
 )
 
+let rootsSeq = 0
 let loadSeq = 0
 let folderSeq = 0
 
@@ -216,7 +217,14 @@ export async function bootLibrary(): Promise<void> {
 }
 
 export async function refreshRoots(): Promise<void> {
+  const seq = ++rootsSeq
   const roots = await api.listRoots()
+  // 慢盘上的旧检测不能覆盖较新的检测或已确认的增删。
+  if (seq !== rootsSeq) return
+  await applyRoots(roots)
+}
+
+async function applyRoots(roots: RootInfo[]): Promise<void> {
   const previous = activeRoot.value
   const previousRoots = library.roots
   library.roots = roots
@@ -290,20 +298,30 @@ export async function exitSpecialView(): Promise<void> {
 
 export async function addFolder(path: string): Promise<RootInfo> {
   const root = await api.addRoot(path)
-  await refreshRoots()
+  // 登记结果已含该图库的统计。无需再次遍历所有磁盘才能启动首次扫描。
+  rootsSeq++
+  library.roots = [...library.roots.filter((item) => item.id !== root.id), root]
+    .sort((a, b) => a.addedAt - b.addedAt || a.id - b.id)
   await selectRoot(root.id)
   return root
 }
 
 export async function removeRoot(rootId: number, deleteCache: boolean): Promise<void> {
-  let failure: unknown = null
+  let cleanupError: unknown = null
   try {
     await api.removeRoot(rootId, deleteCache)
   } catch (err) {
-    failure = err
+    const code = (err as BackendError | null)?.code
+    // 仅这两种错误明确表示后台已移除登记，但未能清理缓存。
+    if (code !== 'storageUnavailable' && code !== 'cacheCleanupFailed') {
+      await refreshRoots().catch(() => {}) // 无法核对时保留现有列表和原始错误。
+      throw err
+    }
+    cleanupError = err
   }
-  await refreshRoots()
-  if (failure !== null) throw failure
+  rootsSeq++
+  await applyRoots(library.roots.filter((r) => r.id !== rootId))
+  if (cleanupError !== null) throw cleanupError
 }
 
 /**
