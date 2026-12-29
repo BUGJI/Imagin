@@ -67,16 +67,23 @@ pub fn list_roots(state: State<'_, AppState>) -> Result<Vec<RootInfo>, AppError>
 
 #[tauri::command]
 pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo, AppError> {
-    let chosen = PathBuf::from(&path);
+    add_root_path(&state, Path::new(&path))
+}
+
+fn add_root_path(state: &AppState, chosen: &Path) -> Result<RootInfo, AppError> {
     if !chosen.is_dir() {
         return Err(AppError::new("notValidFolder"));
     }
     let canonical =
-        dunce::canonicalize(&chosen).map_err(|e| AppError::with_detail("cannotAccessFolder", e))?;
+        dunce::canonicalize(chosen).map_err(|e| AppError::with_detail("cannotAccessFolder", e))?;
     if !canonical.is_dir() {
         return Err(AppError::new("notFolder"));
     }
 
+    // 链接目标可能不是 UTF-8。不能把有损路径写入数据库，否则刷新时可能切换到另一目录。
+    let path_text = canonical
+        .to_str()
+        .ok_or_else(|| AppError::new("notValidFolder"))?;
     let existing = state.db.list_root_rows().map_err(db_error)?;
     if existing
         .iter()
@@ -85,24 +92,23 @@ pub fn add_root(state: State<'_, AppState>, path: String) -> Result<RootInfo, Ap
         return Err(AppError::new("folderAlreadyAdded"));
     }
 
-    let path_text = canonical.to_string_lossy().into_owned();
     let name = canonical
         .file_name()
-        .map(|n| n.to_string_lossy().into_owned())
+        .and_then(|n| n.to_str())
         .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| path_text.clone());
+        .unwrap_or(path_text);
     let added_at = now_ms();
     let id = state
         .db
-        .insert_root(&path_text, &name, added_at)
+        .insert_root(path_text, name, added_at)
         .map_err(|e| AppError::with_detail("saveFolderFailed", e))?;
     state.register_root(id, canonical.clone());
 
     let (image_count, thumb_count) = cache_db::root_stats(&canonical);
     Ok(RootInfo {
         id,
-        path: path_text,
-        name,
+        path: path_text.to_owned(),
+        name: name.to_owned(),
         image_count,
         thumb_count,
         added_at,
@@ -690,6 +696,30 @@ pub fn cancel_cache_job(state: State<'_, AppState>) -> bool {
 #[tauri::command]
 pub fn get_job_status(state: State<'_, AppState>) -> Option<RunningJob> {
     state.jobs.status()
+}
+
+// 需要文件系统允许创建非 UTF-8 目录名。
+#[cfg(all(test, target_os = "linux"))]
+#[test]
+fn add_root_rejects_alias_to_unrepresentable_directory() {
+    use std::ffi::OsStr;
+    use std::os::unix::{ffi::OsStrExt, fs::symlink};
+
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let target = root.join(OsStr::from_bytes(b"bad-\x80"));
+    let other = root.join("bad-�");
+    std::fs::create_dir(&target).unwrap();
+    std::fs::create_dir(&other).unwrap();
+    let alias = root.join("album");
+    symlink(target, &alias).unwrap();
+    let db = crate::db::AppDb::open(&root.join("app.db")).unwrap();
+    let state = AppState::new(db).unwrap();
+
+    let err = add_root_path(&state, &alias).unwrap_err();
+    assert_eq!(err.code, "notValidFolder");
+    assert!(state.db.list_root_rows().unwrap().is_empty());
+    assert_eq!(add_root_path(&state, &other).unwrap().name, "bad-�");
 }
 
 #[cfg(test)]
