@@ -80,7 +80,7 @@ async function loadImages(silent = false): Promise<void> {
     if (view === 'favorites') {
       await loadFavorites(rootId)
       if (seq !== loadSeq) return
-      setItems([...favorites.items])
+      setItems(favorites.items)
       return
     }
     if (view === 'tag' && library.activeTagId !== null) {
@@ -93,6 +93,10 @@ async function loadImages(silent = false): Promise<void> {
       // 跨根目录混合搜索，含 * 或 ? 时只匹配文件名。
       const items = await api.searchImages(library.query)
       if (seq !== loadSeq) return
+      // 仅补齐命中图库的星标，不阻塞搜索结果显示，也不在启动时遍历所有图库发请求。
+      const hits = new Set<number>()
+      for (const item of items) hits.add(item.rootId ?? rootId)
+      void loadFavoriteRelsForRoots([...hits])
       setItems(items)
       return
     }
@@ -128,7 +132,7 @@ async function refreshAfterLibraryChange(): Promise<void> {
 /** 收藏视图下把收藏 store 的最新列表同步到网格。 */
 export function syncFavoritesItems(): void {
   if (library.view !== 'favorites') return
-  setItems([...favorites.items])
+  setItems(favorites.items)
 }
 
 /** 标签重命名后同步当前标签视图标题（仅匹配当前查看的标签）。 */
@@ -165,7 +169,11 @@ function resetSearchImmediately(): void {
 
 async function setActive(id: number | null): Promise<void> {
   library.activeRootId = id
-  if (id !== null) localStorage.setItem(LAST_ROOT_KEY, String(id))
+  try {
+    if (id !== null) localStorage.setItem(LAST_ROOT_KEY, String(id))
+  } catch {
+    // 记忆上次选择是可选功能，存储受限时仍需完成目录切换。
+  }
   library.query = ''
   searchText.value = ''
   library.folder = ''
@@ -193,9 +201,13 @@ export async function bootLibrary(): Promise<void> {
 
   const roots = await api.listRoots()
   library.roots = roots
-  void loadFavoriteRelsForRoots(roots.map((r) => r.id))
 
-  const saved = Number(localStorage.getItem(LAST_ROOT_KEY))
+  let saved: number | null = null
+  try {
+    saved = Number(localStorage.getItem(LAST_ROOT_KEY))
+  } catch {
+    // 无法访问 localStorage 时使用首个图库。
+  }
   const initial = roots.find((r) => r.id === saved) ?? roots[0] ?? null
   if (initial) {
     await setActive(initial.id)
@@ -208,7 +220,6 @@ export async function refreshRoots(): Promise<void> {
   const previous = activeRoot.value
   const previousRoots = library.roots
   library.roots = roots
-  void loadFavoriteRelsForRoots(roots.map((r) => r.id))
   const current = activeRoot.value
   if (library.activeRootId !== null && !current) {
     // 当前文件夹已被移除

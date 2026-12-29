@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { buildLayout, findNavigationTarget } from '../src/utils/masonryNav.ts'
+import { buildLayout, findNavigationTarget, findTabbableIndex } from '../src/utils/masonryNav.ts'
 
 const items = (widths) => widths.map(([width, height]) => ({ width, height }))
 
@@ -116,4 +116,41 @@ test('masonry layout indexes every item by column with monotonic y order', () =>
       firstColumn[1],
     )
   }
+})
+
+test('page keys cross cards taller than a page in both directions', () => {
+  const layout = buildLayout(items([[200, 900], [200, 200]]), false, 200, 1, true, 10, 200)
+  assert.equal(findNavigationTarget(layout, 0, 'PageDown', 350, 10), 1)
+  assert.equal(findNavigationTarget(layout, 1, 'PageUp', 350, 10), 0)
+  assert.equal(findNavigationTarget(layout, 0, 'PageUp', 350, 10), null)
+  assert.equal(findNavigationTarget(layout, 1, 'PageDown', 350, 10), null)
+})
+
+test('PageDown reaches a partial last row without moving sideways within the same row', () => {
+  const layout = buildLayout(Array(5).fill({}), true, 620, 1, true, 10, 200)
+  assert.equal(layout.cols, 3)
+  assert.equal(findNavigationTarget(layout, 2, 'PageDown', 400, 10), 4)
+  assert.equal(findNavigationTarget(layout, 2, 'ArrowDown', 400, 10), null)
+  assert.equal(findNavigationTarget(layout, 3, 'PageDown', 400, 10), null)
+  assert.equal(findNavigationTarget(layout, 4, 'PageDown', 400, 10), null)
+})
+
+test('masonry scan bound matches actual rounded heights with and without ratio caps', () => {
+  const tall = buildLayout(items([[200, 900], [200, 200]]), false, 200, 1, true, 10, 200)
+  assert.equal(tall.maxH, 666.67)
+  const wide = buildLayout(items([[900, 100], [2000, 100]]), false, 200, 1, false, 10, 200)
+  assert.equal(wide.maxH, 22.22)
+})
+
+test('Tab prefers visible cards over both preloaded buffers and retains visible focus', () => {
+  const entries = [
+    { index: 10, strict: false },
+    { index: 12, strict: true },
+    { index: 13, strict: true },
+    { index: 15, strict: false },
+  ]
+  for (const previous of [0, 10, 15]) assert.equal(findTabbableIndex(entries, previous), 12)
+  assert.equal(findTabbableIndex(entries, 13), 13)
+  assert.equal(findTabbableIndex(entries.slice(0, 1), 0), 10)
+  assert.equal(findTabbableIndex([], 3), 3)
 })

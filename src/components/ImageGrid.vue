@@ -15,7 +15,7 @@ import {
   itemZoom,
   viewMode,
 } from '../stores/preferences'
-import { findNavigationTarget } from '../utils/masonryNav'
+import { findNavigationTarget, findTabbableIndex } from '../utils/masonryNav'
 import { imageVersionKey } from '../utils/imageKey'
 import ImageCard from './ImageCard.vue'
 import ImageContextMenu from './ImageContextMenu.vue'
@@ -85,13 +85,7 @@ const visible = computed<VisibleEntry[]>(() => {
   return entries
 })
 
-// 当前焦点卡片若因虚拟滚动不在 DOM 中，则让第一张可见卡片成为 Tab 停靠点
-const tabbableIndex = computed(() => {
-  const entries = visible.value
-  if (entries.length === 0) return focusIndex.value
-  if (entries.some((entry) => entry.index === focusIndex.value)) return focusIndex.value
-  return entries[0]!.index
-})
+const tabbableIndex = computed(() => findTabbableIndex(visible.value, focusIndex.value))
 
 let resizeObserver: ResizeObserver | null = null
 let raf = 0

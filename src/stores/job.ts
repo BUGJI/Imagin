@@ -26,7 +26,9 @@ export const job = reactive({
 })
 
 let startInFlight = false
-const unlisteners: Array<() => void> = []
+type Unlisten = () => void
+let unlisteners: Unlisten[] = []
+let initialization: Promise<void> | null = null
 
 function initialPhase(mode: CacheJobMode): string {
   if (mode.startsWith('ocr')) return 'ocr'
@@ -74,7 +76,9 @@ async function handleDone(d: JobDone): Promise<void> {
   }
   job.progress = null
   job.cancelling = false
+  const listeners = unlisteners
   await flushLibraryChanges()
+  if (listeners !== unlisteners) return
   if (job.running && job.running.rootId === d.rootId) {
     job.running = null
   }
@@ -180,26 +184,59 @@ async function pump(): Promise<void> {
   }
 }
 
-export async function initJob(): Promise<void> {
-  if (job.initialized) return
-  job.initialized = true
-  const [offProgress, offDone, offLibrary] = await Promise.all([
-    api.onJobProgress(handleProgress),
-    api.onJobDone((d) => {
-      void handleDone(d)
-    }),
-    api.onLibraryChanged((p) => {
-      void onLibraryChanged(p.rootId)
-    }),
-  ])
-  unlisteners.push(offProgress, offDone, offLibrary)
+async function releaseListener(off: Unlisten): Promise<void> {
+  try {
+    // Tauri 的 UnlistenFn 声明返回 void，实际注销仍可能异步失败。
+    await off()
+  } catch (err) {
+    console.error('Failed to unsubscribe from job event', err)
+  }
+}
+
+export function initJob(): Promise<void> {
+  return (initialization ??= subscribeJob(unlisteners))
+}
+
+async function subscribeJob(listeners: Unlisten[]): Promise<void> {
+  // 每次初始化独占一组监听。失败或卸载后，迟到的注册只能释放自己。
+  const active = () => listeners === unlisteners && job.initialized
+  async function track(pending: Promise<Unlisten>): Promise<void> {
+    const off = await pending
+    if (listeners === unlisteners) listeners.push(off)
+    else void releaseListener(off)
+  }
 
   try {
+    await Promise.all([
+      api.onJobProgress((p) => {
+        if (active()) handleProgress(p)
+      }),
+      api.onJobDone((d) => {
+        if (active()) void handleDone(d)
+      }),
+      api.onLibraryChanged((p) => {
+        if (active()) onLibraryChanged(p.rootId)
+      }),
+    ].map(track))
+  } catch (err) {
+    if (listeners === unlisteners) disposeJob()
+    throw err
+  }
+  if (listeners !== unlisteners) return
+  job.initialized = true
+
+  const { progress, lastDone } = job
+  try {
     const status = await api.getJobStatus()
+    // 查询期间的进度和完成事件更新，不能用旧快照恢复已经结束的任务。
+    if (!active() || job.progress !== progress || job.lastDone !== lastDone || startInFlight) return
     if (status) {
       job.running = status
       job.progress = zeroProgress(status.rootId, status.mode, status.phase)
     } else {
+      job.running = null
+      job.progress = null
+      job.cancelling = false
       await pump()
     }
   } catch (err) {
@@ -208,8 +245,11 @@ export async function initJob(): Promise<void> {
 }
 
 export function disposeJob(): void {
-  for (const off of unlisteners.splice(0)) off()
+  const listeners = unlisteners
+  unlisteners = []
+  initialization = null
   job.initialized = false
+  for (const off of listeners) void releaseListener(off)
 }
 
 /**
