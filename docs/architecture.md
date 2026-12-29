@@ -15,6 +15,7 @@
 └── 风景/山脉.jpg
 ```
 
+- 任务启动与移除缓存前重新核对登记的规范路径。创建缓存和写回缩略图时只补齐缓存子目录，不重建已移走的图库。重新检测路径后，下一次图片请求会重新打开只读索引，避免继续读取旧的 `cache.db`。
 - `files` 表记录相对路径、大小、mtime、原始尺寸、`thumb_state`（`pending` / `ok` / `failed`）、缩略图尺寸与体积、错误信息、`updated_at`
 - 应用级数据库保存根目录列表、设置、收藏与标签；Windows 路径为 `%APPDATA%\com.bugji.imagin\imagin.db`
 - 前端 Store 状态归属与跨 Store 协调规则见 [state-ownership.md](state-ownership.md)

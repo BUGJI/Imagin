@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
 use anyhow::Result;
@@ -31,6 +32,7 @@ fn available_path(stored: &Path) -> Option<PathBuf> {
 struct RootEntry {
     path: PathBuf,
     index_conn: Mutex<Option<rusqlite::Connection>>,
+    reopen_index: AtomicBool,
     canonical_thumbs_dir: Mutex<Option<PathBuf>>,
 }
 
@@ -39,6 +41,7 @@ impl RootEntry {
         Self {
             path,
             index_conn: Mutex::new(None),
+            reopen_index: AtomicBool::new(false),
             canonical_thumbs_dir: Mutex::new(None),
         }
     }
@@ -49,6 +52,9 @@ impl RootEntry {
 
     fn is_image_indexed(&self, rel: &str) -> bool {
         let mut guard = self.index_conn.lock().unwrap_or_else(|e| e.into_inner());
+        if self.reopen_index.swap(false, Ordering::Relaxed) {
+            *guard = None;
+        }
         if guard.is_none() {
             // 缓存库尚未建立时保持 None，下次请求再尝试打开。
             *guard = cache_db::open_readonly(&self.path);
@@ -109,7 +115,8 @@ impl AppState {
             .and_then(Option::clone)
     }
 
-    /// 先在锁外检测磁盘。保留在线目录的索引连接，离线时释放旧连接。
+    /// 锁外检测磁盘。路径不变时缓存库也可能已被移动或替换。
+    /// 留给下一个图片请求重新打开索引，避免持有根目录锁等待 SQLite。
     pub(crate) fn refresh_root(&self, id: i64, stored: &Path) -> bool {
         let path = available_path(stored);
         let mut roots = self.roots.write().unwrap_or_else(|e| e.into_inner());
@@ -119,6 +126,8 @@ impl AppState {
         };
         if entry.as_ref().map(|e| e.path()) != path.as_deref() {
             *entry = path.map(|p| Arc::new(RootEntry::new(p)));
+        } else if let Some(online) = entry {
+            online.reopen_index.store(true, Ordering::Relaxed);
         }
         entry.is_some()
     }
@@ -173,13 +182,13 @@ impl AppState {
         })?;
 
         if delete_cache {
-            let dir = crate::cache::db::cache_dir(&root_path);
+            // 移除注册不依赖磁盘，但清理缓存前必须确认路径仍指向原图库。
+            let root =
+                available_path(&root_path).ok_or_else(|| AppError::new("storageUnavailable"))?;
+            let dir = cache_db::cache_dir(&root);
             if dir.is_dir() {
-                if let Err(err) = std::fs::remove_dir_all(&dir) {
-                    return Err(AppError::with_detail("cacheCleanupFailed", err));
-                }
-            } else if !root_path.is_dir() {
-                return Err(AppError::new("storageUnavailable"));
+                std::fs::remove_dir_all(dir)
+                    .map_err(|err| AppError::with_detail("cacheCleanupFailed", err))?;
             }
         }
         Ok(())
@@ -269,6 +278,75 @@ mod tests {
         state.remove_root(id, false).unwrap();
         assert!(!state.refresh_root(id, &root));
         assert!(state.root_path(id).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn removal_skips_cache_cleanup_if_the_registered_path_was_redirected() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let root = base.join("album");
+        let other = base.join("other");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::create_dir_all(cache_db::cache_dir(&other)).unwrap();
+        let marker = cache_db::cache_dir(&other).join("keep");
+        std::fs::write(&marker, b"other library").unwrap();
+        let db = AppDb::open(&base.join("app.db")).unwrap();
+        let id = db.insert_root(&root.to_string_lossy(), "album", 1).unwrap();
+        let state = AppState::new(db).unwrap();
+        std::fs::rename(&root, base.join("moved")).unwrap();
+        std::os::unix::fs::symlink(&other, &root).unwrap();
+
+        let result = state.remove_root(id, true);
+        assert!(marker.is_file());
+        assert_eq!(result.unwrap_err().code, "storageUnavailable");
+        assert!(state.db.get_root_row(id).unwrap().is_none());
+        assert!(state.root_path(id).is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn recheck_uses_replaced_index_without_restarting_the_app() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(dir.path()).unwrap();
+        let db = AppDb::open(&root.join("app.db")).unwrap();
+        let id = db.insert_root(&root.to_string_lossy(), "album", 1).unwrap();
+        let state = AppState::new(db).unwrap();
+        insert_indexed(&cache_db::open_job_conn(&root).unwrap(), "old.png");
+        assert!(state.is_image_indexed(id, "old.png"));
+
+        std::fs::rename(cache_db::cache_dir(&root), root.join("backup")).unwrap();
+        insert_indexed(&cache_db::open_job_conn(&root).unwrap(), "new.png");
+        assert!(state.refresh_root(id, &root));
+        assert!(state.is_image_indexed(id, "new.png"));
+        assert!(!state.is_image_indexed(id, "old.png"));
+    }
+
+    #[test]
+    fn removal_only_cleans_the_selected_cache_when_requested() {
+        let dir = tempfile::tempdir().unwrap();
+        let base = dunce::canonicalize(dir.path()).unwrap();
+        let root = base.join("album");
+        std::fs::create_dir(&root).unwrap();
+        let original = root.join("a.png");
+        std::fs::write(&original, b"keep").unwrap();
+        let db = AppDb::open(&base.join("app.db")).unwrap();
+        let state = AppState::new(db).unwrap();
+        for delete_cache in [false, true] {
+            let id = state
+                .db
+                .insert_root(&root.to_string_lossy(), "album", 1)
+                .unwrap();
+            state.register_root(id, root.clone());
+            if !delete_cache {
+                insert_indexed(&cache_db::open_job_conn(&root).unwrap(), "a.png");
+            }
+            assert!(state.is_image_indexed(id, "a.png"));
+            state.remove_root(id, delete_cache).unwrap();
+            assert_eq!(cache_db::cache_dir(&root).exists(), !delete_cache);
+            assert_eq!(std::fs::read(&original).unwrap(), b"keep");
+            assert!(state.db.get_root_row(id).unwrap().is_none());
+        }
     }
 
     #[test]

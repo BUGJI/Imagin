@@ -92,6 +92,10 @@ pub(super) fn run_job(
     cancel: &AtomicBool,
     started: Instant,
 ) -> Result<JobDone, AppError> {
+    // 入队时在线的图库可能已移走或断开。在线程中复核，避免向旧路径写入缓存。
+    if !app.state::<AppState>().refresh_root(root_id, root) {
+        return Err(AppError::new("folderNotFound"));
+    }
     let mode_str = mode.as_str();
     if matches!(
         mode,
