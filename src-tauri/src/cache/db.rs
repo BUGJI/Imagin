@@ -34,7 +34,7 @@ pub const THUMB_STATE_OK: &str = "ok";
 pub const THUMB_STATE_PROCESSING: &str = "processing";
 
 /// 前端/DTO 可用的缩略图条件：生成完成且缓存未被判定缺失/损坏。
-const THUMB_AVAILABLE_SQL: &str =
+pub(super) const THUMB_AVAILABLE_SQL: &str =
     "thumb_state = 'ok' AND thumb_cache_state IN ('valid', 'unknown')";
 
 fn table_has_column(conn: &Connection, column: &str) -> bool {

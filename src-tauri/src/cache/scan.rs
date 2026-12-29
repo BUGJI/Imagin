@@ -1,4 +1,4 @@
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use image::ImageReader;
@@ -6,6 +6,7 @@ use walkdir::{DirEntry, WalkDir};
 
 use crate::cache::db::CACHE_DIR_NAME;
 use crate::cache::fingerprint::FileFingerprint;
+use crate::cache::paths::rel_slash;
 use crate::cache::thumb::image_format_of;
 
 /// Windows 下判断目录是否带系统「隐藏」属性（FILE_ATTRIBUTE_HIDDEN）；其它平台无此概念，恒为 false。
@@ -111,22 +112,6 @@ pub fn probe_dimensions(path: &Path) -> (Option<u32>, Option<u32>) {
     }
 }
 
-fn rel_string(root: &Path, path: &Path) -> Option<String> {
-    let rel = path.strip_prefix(root).ok()?;
-    let mut parts = Vec::new();
-    for comp in rel.components() {
-        match comp {
-            Component::Normal(s) => parts.push(s.to_string_lossy().into_owned()),
-            _ => return None,
-        }
-    }
-    if parts.is_empty() {
-        None
-    } else {
-        Some(parts.join("/"))
-    }
-}
-
 /// 递归扫描根目录下的所有受支持图片（只遍历目录与读取元数据，不解析图片内容）。
 /// `exclude_hidden` 为 true 时跳过以 `.` 开头或带系统隐藏属性的子目录（根目录本身不参与判断）。
 /// `cancel` 置位后在处理下一个目录项前停止遍历，并返回 `cancelled = true` 的部分结果。
@@ -219,6 +204,19 @@ where
             cancelled = true;
             break;
         }
+        let Some(rel) = rel_slash(root, path) else {
+            errors.push(ScanError {
+                path: Some(path.to_path_buf()),
+                message: "path is not valid UTF-8".to_string(),
+            });
+            report_progress(
+                files.len() as u64,
+                errors.len() as u64,
+                false,
+                &mut on_progress,
+            );
+            continue;
+        };
         let meta = match entry.metadata() {
             Ok(m) => m,
             Err(err) => {
@@ -235,14 +233,9 @@ where
                 continue;
             }
         };
-        let Some(rel) = rel_string(root, path) else {
-            continue;
-        };
-        let name = entry.file_name().to_string_lossy().into_owned();
-
         files.push(ScannedFile {
+            name: rel.rsplit('/').next().unwrap_or(&rel).to_owned(),
             rel,
-            name,
             ext,
             fingerprint: FileFingerprint::from_metadata(&meta),
             width: None,
@@ -284,6 +277,33 @@ mod tests {
         let mut rels: Vec<String> = report.files.into_iter().map(|f| f.rel).collect();
         rels.sort();
         rels
+    }
+
+    // 需要文件系统允许创建非 UTF-8 文件名。
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn scan_skips_non_utf8_paths_without_aliasing_real_names() {
+        use std::ffi::OsStr;
+        use std::os::unix::ffi::OsStrExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for name in ["旅行.png", "bad-�.png"] {
+            fs::write(root.join(name), b"x").unwrap();
+        }
+        for name in [b"bad-\x80.png", b"bad-\x81.png"] {
+            fs::write(root.join(OsStr::from_bytes(name)), b"x").unwrap();
+        }
+        let subdir = root.join(OsStr::from_bytes(b"dir-\xff"));
+        fs::create_dir(&subdir).unwrap();
+        fs::write(subdir.join("ok.png"), b"x").unwrap();
+
+        let report = scan_root(root, false, &AtomicBool::new(false), |_| {});
+        assert!(!report.is_complete());
+        assert_eq!(report.errors.len(), 3);
+        let mut paths: Vec<_> = report.files.iter().map(|f| f.rel.as_str()).collect();
+        paths.sort_unstable();
+        assert_eq!(paths, ["bad-�.png", "旅行.png"]);
     }
 
     #[test]
