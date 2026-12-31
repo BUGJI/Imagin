@@ -6,11 +6,14 @@
 
 ## [未发布]
 
+## [0.1.4] - 2026-12-31
+
 ### Added
 
 - 可选本地 OCR 文字搜索，支持按需下载模型、按文件夹增量识别和清除文字缓存。跨图库搜索合并文字与文件名命中，灯箱信息面板支持查看和复制识别文字
 - 开发者选项支持关闭灯箱原图预载、调整为前后各 1 张或 2 张，还可选择停止翻页 150 毫秒后再预载。默认仍立即预载前后各 2 张
 - 设置搜索支持用 ↑ / ↓ 选择结果、Enter 跳转、Esc 清空搜索，并显示选项所在分组和页面
+- 卡片匹配信息（搜索命中时的来源标签、文件名与文字摘要）支持隐藏 / 悬停 / 常显
 
 ### Changed
 
@@ -91,7 +94,8 @@
 - 设置项持久化，以及 GitHub Release 更新检测与关于页
 - 前端脚本测试、Rust 单元测试与多平台 CI / 发布工作流
 
-[未发布]: https://github.com/BUGJI/Imagin/compare/v0.1.3...HEAD
+[未发布]: https://github.com/BUGJI/Imagin/compare/v0.1.4...HEAD
+[0.1.4]: https://github.com/BUGJI/Imagin/compare/v0.1.3...v0.1.4
 [0.1.3]: https://github.com/BUGJI/Imagin/compare/v0.1.2...v0.1.3
 [0.1.2]: https://github.com/BUGJI/Imagin/compare/v0.1.1...v0.1.2
 [0.1.1]: https://github.com/BUGJI/Imagin/compare/v0.1.0...v0.1.1
