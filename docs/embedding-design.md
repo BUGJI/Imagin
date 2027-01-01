@@ -1,6 +1,6 @@
 # 语义搜图（文搜图）设计：可模板化远端 API + 本地 ONNX + 向量缓存
 
-- 状态：设计稿，尚未实现
+- 状态：设计稿，客户端尚未实现。第 10 节提供离线可运行的 SQL 与排序验证，不需要模型、密钥或真实图库。
 - 范围：为已索引图片建立向量缓存；用自然语言文本跨根目录搜索图片；可选对召回结果做多模态精排
 - 与现有功能的关系：文件名搜索与 OCR 文字搜索保持不变；语义搜图是搜索框的独立模式，复用同一套搜索视图与卡片
 
@@ -9,9 +9,15 @@
 - 不内置 Ollama / llama.cpp / 独立推理服务；只提供两种运行模式：**远端 HTTP API（请求模板可编辑）** 与 **本地 ONNX 模型包（应用内按需下载）**。
 - 远端请求不写死任何厂商协议，统一用 **文本模板 + 占位符替换** 描述 URL、请求头、请求体与响应提取路径；软件内置经过验证的预设模板，多数情况用户只需填 API Key，高级用户可完全自定义。
 - 模板只是数据，不执行脚本；占位符**单次替换**、值做 JSON 转义与头部/URL 安全处理；API Key 存系统钥匙串，不写入数据库、不写日志、不回显给界面。
-- 向量缓存按根目录放在 `.imagin_cache/cache.db`，以 **向量空间键（spaceKey）** 隔离不同模型/参数；沿用 OCR 的触发器失效、任务队列与失败隔离语义。
+- 向量跟随图库保存在 `.imagin_cache/cache.db`。图片索引和查询缓存分别失效，共用一套图文编码器版本约束。
 - 首版检索为内存中的暴力余弦检索，不引入向量数据库；精排（rerank）只发生在查询期，不产生缓存，作为可选的第二阶段。
-- 远端模式必须由用户显式确认隐私风险（图片与查询会发送到该主机）；本地模式除下载模型外不联网。
+- 默认不上传。用户按用途和图库授权远端处理，新增图库不继承授权。仅使用本地模型时，除主动下载外不联网。启用远端精排后，搜索框明确显示将发送的内容。
+
+### 第一次使用
+
+1. 搜索框保留「关键词」并增加「按画面搜」。未配置时引导选择本地模型或远端预设、选择图库，显示下载大小或本次待上传的图片数及目标服务。
+2. 用户按「开始建立」后可继续浏览，首批提交后即可主动检索。输入「夜里下雨的街道」，显示匹配图片与已覆盖的张数。无匹配与尚未建立索引分开提示。
+3. 中断后可继续，个别图片失败可只重试失败项。普通页面提供图库范围、费用与授权、进度、清理。内存、并发、结果上限等统一放入现有「开发者选项」。
 
 ---
 
@@ -20,7 +26,7 @@
 ### 1.1 目标
 
 - 用户无需安装外部程序：本地模式在设置页下载模型包后即可建立向量并搜索。
-- 远端模式可对接任意接受图片/文本、返回向量的 HTTP JSON 接口，包括 OpenAI 兼容服务、云端多模态嵌入服务、自建 vLLM / SGLang 等；用户可自行编写请求模板，也可从内置预设起步只填 Key。
+- 远端支持符合模板约束、接收图文并返回 JSON 向量的服务。先支持已验证的预设，再开放自建服务和自定义模板。
 - 模型换代或换服务只改配置，不改代码；同一根目录可同时保留多个向量空间的向量，不因切换模型而丢失或混用。
 - 建立向量支持增量更新、取消、失败隔离、清理，行为与缩略图缓存、OCR 缓存一致。
 - 搜索：输入自然语言，经激活的配置把查询文本转成向量，返回按相似度排序的图片（top-K + 最低相似度）；可选调用精排模型重排候选。
@@ -29,7 +35,7 @@
 ### 1.2 非目标
 
 - 不做以图搜图入口（虽然图片向量已存在；后续可作为独立功能）、不做目标检测、人脸识别、图片描述生成。
-- 不自动监听磁盘；新图片仍需先执行「更新索引」，向量任务只处理索引中的图片。
+- 不自动监听磁盘。通过「更新索引」发现新图片。建库与精排只处理已索引、指纹仍匹配的文件。
 - 不支持用户自定义本地 ONNX 模型文件；本地模式只使用内置目录清单中的模型包。
 - 不支持 SSE / 流式响应、二进制或非 JSON 响应；不支持在模板里写脚本、表达式或条件分支。
 - 不在首版支持把 OCR 文本、标签、文件名与图片混合嵌入；不在首版支持关键词结果与语义结果混合排序。
@@ -52,7 +58,7 @@
 Rust 后端（src-tauri/src/embedding/）
 ├── template.rs      # 占位符解析、渲染、转义、校验；响应路径提取
 ├── catalog.rs       # 内置远端预设、本地模型包清单（include_str! 加载）
-├── profile.rs       # 配置档、spaceKey、imagin.db 存取、钥匙串
+├── profile.rs       # 配置版本、缓存键、授权范围、imagin.db 与钥匙串
 ├── remote.rs        # HTTP 客户端：embedding / rerank、重试、错误分类、脱敏
 ├── local/           # 本地模型包管理（复用/抽取 OCR 下载校验逻辑）+ ONNX 推理 + 分词器
 ├── preprocess.rs    # 原图解码、EXIF、缩放、重编码、base64 / data URL（远端）
@@ -79,27 +85,26 @@ Vue 前端
 设置页 ──> 预设目录 + 配置档 + 下载器 + 钥匙串
 ```
 
-### 2.1 向量空间（space）概念
+### 2.1 什么时候需要重建图库
 
-向量只在**同一模型、同一维度、同一指令、同一预处理**下可比。把这些因素哈希成 `spaceKey`：
+一个配置档绑定一对可比较的图文编码器。维度相同并不能证明兼容。后端从配置快照推导三个标识，前端不拼装缓存键。
 
 ```text
-spaceKey = sha256(canonicalJson({
-  kind:              "remote" | "local",
-  endpoint:          远端：scheme + host + port + path（不含 query，query 可能含 key）；
-                     本地："onnx:" + packId + "@" + packVersion
-  model:             远端：模型标识
-  dim:               输出维度
-  queryInstruction:  查询侧指令（英文，默认模板给定）
-  docInstruction:    文档/图片侧指令（默认空）
-  preprocess:        远端：{ maxSide, format, quality }；本地：模型包声明的预处理版本
-  renderFingerprint: 远端：sha256(imageBody + "\0" + textBody)；本地：空
-}))
+pairId   = H(后端与部署标识, 模型或模型包修订号, 图文配对版本, 维度, 输出与归一化约定)
+imageKey = H(pairId, 图片侧实际指令与请求结构, 解码与预处理版本, 输出选择)
+textKey  = H(pairId, 查询侧实际指令与请求结构, 分词与截断版本, 输出选择)
 ```
 
-- `spaceKey` 不包含 API Key、请求头、响应路径，避免这些非语义配置影响复用。
-- 修改上述任一字段即视为新向量空间：旧向量保留但不再被新配置命中，设置页列出「旧空间」及张数，可清理。
-- 同一根目录的 `cache.db` 可并存多个 `spaceKey` 的向量；搜索只用当前激活配置的 `spaceKey`。
+`H` 使用带版本与字段名的规范化 JSON 做 SHA-256。固定对象键顺序，保留数组顺序、字符串内容与占位符类型。只计入实际生效的参数，不能把查询词、图片字节、密钥或渲染后的认证头写入标识。内置预设声明影响模型选择的非秘密参数（包括路由、部署版本、语义请求头等）。自定义服务无法保证兼容时按配置隔离，要求指定部署修订号，变更无法判定的路由或输出时保守换代。服务端静默替换同名模型无法靠维度探测，提供手动更新修订号的入口。
+
+| 变更 | 图片表 `image_key` | 查询缓存 `(textKey, query)` |
+| --- | --- | --- |
+| 调整返回数量、最低分、精排配置或内存预算 | 复用 | 复用 |
+| 同一对编码器，仅改查询侧实际指令 | 复用 | 失效 |
+| 只改图片缩放、裁剪或 JPEG 质量 | 失效 | 复用 |
+| 更换不兼容模型、部署修订号或维度 | 失效 | 失效 |
+
+检索按激活配置的 `imageKey` 选图，用同一快照的 `textKey` 查文本。旧空间可并存、切回和单独清除。换图片空间后须重新确认远端建库范围及张数，禁止借自动补图发起全库重传。缓存能否复用与是否获准发送是两个独立判断。
 
 ---
 
@@ -114,32 +119,33 @@ spaceKey = sha256(canonicalJson({
 ```json
 {
   "schemaVersion": 1,
-  "id": "custom-qwen3-vl-embedding",
-  "name": "Qwen3-VL-Embedding（OpenAI 兼容）",
+  "id": "example-vl-embedding",
+  "name": "图文嵌入模板示例（未验证）",
   "modalities": ["text", "image"],
-  "model": "Qwen/Qwen3-VL-Embedding-2B",
+  "model": "example-vl",
+  "deploymentRevision": "example-v1",
   "defaults": {
     "dim": 2048,
-    "queryInstruction": "Retrieve images relevant to the user's query.",
+    "queryInstruction": "",
     "docInstruction": "",
     "maxSide": 768,
     "format": "jpeg",
     "quality": 85
   },
   "request": {
-    "url": "https://api.siliconflow.cn/v1/embeddings",
+    "url": "https://example.com/v1/embeddings",
     "headers": [
       { "name": "Authorization", "value": "Bearer {api_key}" },
       { "name": "Content-Type", "value": "application/json" }
     ],
-    "imageBody": "{\"model\":\"{model}\",\"input\":\"{image_data_url}\",\"dimensions\":{dimensions},\"encoding_format\":\"float\"}",
+    "imageBody": "{\"model\":\"{model}\",\"input\":{\"image\":\"{image_data_url}\"},\"dimensions\":{dimensions},\"encoding_format\":\"float\"}",
     "textBody": "{\"model\":\"{model}\",\"input\":\"{text}\",\"dimensions\":{dimensions},\"encoding_format\":\"float\"}"
   },
   "response": {
     "embeddingPath": "data[0].embedding"
   },
   "docsUrl": "https://example.com/api-docs",
-  "verifiedAt": "2026-01-01"
+  "verifiedAt": null
 }
 ```
 
@@ -148,9 +154,9 @@ spaceKey = sha256(canonicalJson({
 ```json
 {
   "schemaVersion": 1,
-  "id": "custom-qwen3-vl-rerank",
-  "name": "Qwen3-VL-Reranker（OpenAI 兼容 / vLLM）",
-  "model": "Qwen/Qwen3-VL-Reranker-2B",
+  "id": "example-vl-rerank",
+  "name": "图文精排模板示例（未验证）",
+  "model": "example-vl-reranker",
   "defaults": {
     "instruction": "Retrieve images relevant to the user's query.",
     "maxSide": 512,
@@ -182,13 +188,13 @@ spaceKey = sha256(canonicalJson({
 
 | 占位符 | 作用域 | 插入方式 | 含义 |
 | --- | --- | --- | --- |
-| `{api_key}` | URL / 请求头 / 请求体 | 文本 | 当前配置档的密钥；缺省时渲染失败并给出明确错误 |
+| `{api_key}` | 仅认证请求头 | 文本 | 当前配置绑定的密钥，缺失时停止发送。URL 和请求体中禁用 |
 | `{model}` | URL / 请求头 / 请求体 | 文本 | 配置档的模型标识 |
 | `{text}` | 仅嵌入 `textBody` | 文本（JSON 字符串内转义） | 搜索查询文本 |
 | `{image_base64}` | 嵌入 `imageBody`、精排文档模板 | 文本 | 预处理后图片的纯 base64（不含前缀） |
 | `{image_data_url}` | 嵌入 `imageBody`、精排文档模板 | 文本 | `data:image/jpeg;base64,<...>` 形式 |
 | `{image_mime}` | 同上 | 文本 | `image/jpeg`（或配置的格式） |
-| `{instruction}` | 嵌入两体、精排体 | 文本 | 当前配置档的指令（空字符串合法） |
+| `{instruction}` | 嵌入两体、精排体 | 文本 | 分别读取 `docInstruction`、`queryInstruction`、精排指令。无占位符时禁用对应编辑项 |
 | `{dimensions}` | 嵌入两体 | **原始 JSON** | 配置档的维度数字，如 `2048` |
 | `{query}` | 精排体 | 文本（JSON 字符串内转义） | 精排查询文本 |
 | `{documents}` | 精排体 | **原始 JSON** | 把每个候选按 `documentTemplate` 渲染后用 `,` 连接 |
@@ -197,8 +203,8 @@ spaceKey = sha256(canonicalJson({
 
 - 在 JSON 请求体中，**文本类占位符**替换为 JSON 字符串转义后的内容（引号、反斜杠、控制字符、`\uXXXX` 等），模板作者写 `"input": "{text}"` 即可，不需要自己加引号或转义。
 - **原始 JSON 占位符**（`{dimensions}`、`{documents}`）原样插入，不得放在字符串引号内；放入后整体必须仍是合法 JSON。
-- 替换**单次完成**：插入的值不会再次被当作模板解析。例如查询文本里写了 `{api_key}`，它只会作为普通文字出现（嵌入/精排不会把它发给任何地方；也防止了密钥被拼进请求体）。
-- URL 中的占位符统一做百分号编码，避免 `&`、`/`、`?` 等字符破坏 URL 结构；请求头中的值先替换，若结果含 CR/LF 或控制字符则拒绝发送（防头注入）。
+- 替换只执行一次。查询里出现 `{api_key}` 时保留原文，不再展开。
+- URL 的协议、主机、端口固定，拒绝内嵌用户名密码与片段。模型占位符仅用于路径段或查询参数值，逐值编码并复核最终目标。头值含控制字符则拒绝。
 - 请求头 `name` 不允许占位符，且只能是合法 HTTP token 字符。
 - 模板作者无法在 URL/头/体中混入未声明的环境变量或本地文件内容；渲染函数只接受上面表中的值。
 
@@ -213,24 +219,24 @@ spaceKey = sha256(canonicalJson({
 
 1. 占位符白名单与作用域检查（如 `{query}` 不出现在嵌入模板，`imageBody` 至少引用一个图片占位符，`textBody` 引用 `{text}`，精排体引用 `{documents}` 且 `documentTemplate` 引用图片占位符）。
 2. 用样例值（图片为 1×1 JPEG 的 base64、查询 `"sample"` 等）渲染 `imageBody`、`textBody`、`body`、`documentTemplate`，分别 `serde_json::from_str` 必须成功；头/URL 安全检查通过。
-3. 静默路径语法检查。
+3. 校验响应路径和认证头。拒绝把密钥占位符放在 URL、请求体或普通头中。拒绝内联认证值，另存模板时只保留占位符。
 
 「测试」按钮（需要联网或加载模型）执行一次真实调用：
 
-- 远端嵌入：嵌入内置探针图（程序生成的小 JPEG，不读取用户图片）与一句文本，验证 HTTP 状态、JSON 解析、路径命中、维度、数值有限、归一化成功；报告耗时与维度。同时做一次精排调用（若有候选模板）验证分数解析与下标覆盖。
+- 远端嵌入：用户确认目标后发送程序生成的探针图和样例文本，检查 HTTP 状态、JSON 路径、维度、有限性与非零范数。精排由单独的测试按钮验证分数和下标覆盖。均不读取用户图片。
 - 本地：加载模型并完成同样探针，报告耗时。
-- 失败信息必须可操作：例如「401：API Key 无效或未授权」「响应中没有找到 data[0].embedding」「返回维度 1024，与配置的 2048 不一致」「响应不是合法 JSON（前 200 字符已脱敏）」。
-- 探针结果只做结构性校验，不做语义相关性断言（模型理解能力不在配置校验范围）。
+- 失败展示状态码、字段名或预期与实际维度，禁止回传原始响应片段。
+- 连通只标记「接口可用」。预设发布另做语义验收。用授权样图配对，例如同一条街的白天和夜晚，去掉文件名和元数据线索。分别查询两种场景，检查排序是否随查询反转。换编码后再测，排除误把图片字符串当作普通文本。记录模型修订号、请求形状、样图标签与结果，通过后才填 `verifiedAt`。
 
 ### 3.4 内置预设目录
 
 - 清单内置在二进制中（`src-tauri/embedding_presets.json`，`include_str!` 加载），结构含 `embeddingPresets`、`rerankPresets`、`localPacks`；后续如需远程刷新再引入签名 HTTPS 清单（不属首版）。
-- 首版只收录**实际联网验证过**的预设（`verifiedAt` 字段），候选包括：
-  - 硅基流动（SiliconFlow）：Qwen3-VL-Embedding-2B / 8B、Qwen3-VL-Reranker-2B / 8B（图片以 base64 data URL 传入，M0 实测字段后固化）；
-  - 通用 OpenAI 兼容多模态嵌入 / 精排（适用于自建 vLLM ≥ 0.14 等，用户填自己的 base URL 与模型名）；
+- 远端预设只收录实际通过连通与语义验收的配置。以下为候选，示例模板不代表厂商支持。
+  - 硅基流动的[嵌入接口](https://docs.siliconflow.cn/docs/api/embeddings-post)示例使用 `input.image`，[精排接口](https://docs.siliconflow.cn/docs/api/rerank-post)使用图片对象列表。先验证文档列出的 Qwen3-VL 8B，另行确认 2B 的服务可用性、base64 格式、维度与指令支持。
+  - 自建 OpenAI 兼容多模态嵌入与精排服务也逐项验证，不按接口名称推断图片支持。
   - 本地模型包：轻量图文嵌入 ONNX 包（中文优先，如 Chinese-CLIP 类；英文如 SigLIP / MobileCLIP 类），具体选型见 M0。
 - 部分服务（如纯文本 embedding 服务）不支持图片输入，不得作为文搜图预设；界面选择预设时展示「是否支持图片」。
-- **配置档保存的是预设的完整快照**（URL、头、体、响应路径、默认值）。应用升级更新了内置预设不会改动已有配置档；设置页可提示「预设已更新」并展示差异，由用户决定是否应用（应用后按新配置重算 `spaceKey`）。
+- 配置档保存完整预设快照。内置预设更新时展示差异及预计重算张数，用户主动应用后再重新计算缓存键并校验授权。
 - 预设只是起点：用户可「另存为自定义配置」随意修改模板；也可把自定义模板另存为「我的模板」（`saved_templates` 表）供新建配置时复用。
 
 ### 3.5 本地 ONNX 模型包
@@ -250,7 +256,8 @@ spaceKey = sha256(canonicalJson({
   "queryTemplate": "",
   "preprocess": {
     "version": 1,
-    "maxSide": 224,
+    "shortestSide": 224,
+    "cropSize": 224,
     "resize": "shortest_side_then_center_crop",
     "mean": [0.48145466, 0.4578275, 0.40821073],
     "std": [0.26862954, 0.26130258, 0.27577711],
@@ -267,23 +274,25 @@ spaceKey = sha256(canonicalJson({
 }
 ```
 
-- 推理运行时：M0 在 `tract-onnx`（与现有 OCR 技术栈一致、纯 Rust、无额外原生库）与 `ort`（性能更好、需处理三平台原生库打包与 CI 体积）之间做基准后选定；本地推理在进程内执行，不开端口、不起子进程。
+- 推理运行时：M0 在 `tract-onnx`（与现有 OCR 技术栈一致、纯 Rust、无额外原生库）与 `ort`（需处理三平台原生库打包与 CI 体积）之间做基准后选定；本地推理在进程内执行，不开端口、不起子进程。
 - 分词器需在 Rust 侧实现或引入小依赖；只支持清单声明的类型，不执行模型包内脚本。
 - 本地模型包由内置清单固定，不支持用户自带 ONNX。
-- 本地模型无请求模板与响应路径；配置档引用 `packId + version + dim（若支持 MRL）+ 指令（若 `instructionAware`）`。
+- 本地档案使用模型包 ID、版本、输出维度及实际生效的指令。清单固定输入输出名、张量布局和数据类型、分词特殊标记、池化与投影方式。用同一批图文对照导出前后的向量与排序，避免形状正确但输出选错。
 
 ### 3.6 配置档（Profile）与本地存取
 
 应用级数据库 `imagin.db` 新增（示意）：
 
 ```sql
+-- embedding-profiles
 CREATE TABLE IF NOT EXISTS embedding_profiles (
   id TEXT PRIMARY KEY,              -- UUID
   kind TEXT NOT NULL,               -- 'remote' | 'local'
   name TEXT NOT NULL,
-  space_key TEXT NOT NULL,
-  config_json TEXT NOT NULL,        -- 完整快照：模板或本地包信息、model、dim、指令、预处理、响应路径
-  consent_host TEXT,                -- 用户已确认隐私风险的主机；与当前配置主机不一致时必须重新确认才能启动作业/查询
+  revision INTEGER NOT NULL,
+  image_key TEXT NOT NULL,
+  text_key TEXT NOT NULL,
+  config_json TEXT NOT NULL,        -- 不含密钥或授权的配置快照
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -292,7 +301,7 @@ CREATE TABLE IF NOT EXISTS rerank_profiles (
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
   config_json TEXT NOT NULL,        -- 精排模板快照
-  consent_host TEXT,
+  revision INTEGER NOT NULL,
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
@@ -305,13 +314,35 @@ CREATE TABLE IF NOT EXISTS saved_templates (
   created_at INTEGER NOT NULL,
   updated_at INTEGER NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS embedding_grants (
+  purpose TEXT NOT NULL CHECK (purpose IN ('query','build','auto-add','rerank')),
+  profile_id TEXT NOT NULL,
+  revision INTEGER NOT NULL,
+  origin TEXT NOT NULL,             -- 规范化的协议、主机、有效端口
+  root_scope TEXT NOT NULL,         -- query 为空，图片使用图库实例标识
+  max_items INTEGER,
+  CHECK ((purpose='query') = (root_scope='')),
+  CHECK (CASE WHEN purpose='rerank' THEN typeof(max_items)='integer' AND max_items BETWEEN 1 AND 50
+              ELSE max_items IS NULL END),
+  PRIMARY KEY (profile_id, revision, origin, purpose, root_scope)
+);
 ```
 
 - **API Key** 存系统钥匙串（`keyring` crate）：服务名 `com.bugji.imagin`，账号 `embedding-profile.<id>` / `rerank-profile.<id>`。`config_json` 只保留 `{api_key}` 占位符，绝不含渲染后的密钥。钥匙串不可用时只提供「仅本次会话内存保存」，明确告知重启后需重填，绝不退化为明文落库。
 - 接口只向前端返回 `hasApiKey: boolean`，不返回密钥本身；保存新 Key 为覆盖写，清除 Key 即删除钥匙串条目。
-- 修改配置档时若 `spaceKey` 变化：保存后视为新空间，提示旧空间仍有 N 张向量并可稍后清理；旧向量不删除。
-- 删除配置档：若是当前激活项则先回退到「未选择」并关闭语义搜索；不删除任何根目录的向量（在旧空间列表中清理）；删除钥匙串条目。
-- 隐私确认按配置档记录：`consent_host` 保存用户勾选确认时的主机；主机变化（包括端口/协议变化）必须重新确认。
+- 上传相关配置变更递增 `revision`，撤销旧授权、停止后续发送。名称和展示参数变化不影响发送权限。切换目标服务必须重新绑定密钥，绝不把原有密钥自动带到新地址。
+- 按用途独立确认查询文本、建库图片、未来自动补图、精排图文。图库实例标识包含根 ID 和路径绑定版本，移除或改绑后失效。新增图库、另存配置不继承授权。精排授权绑定精排服务。后端按用途查对应配置表及当前版本，不能只检查主机。
+- 删除配置时撤销授权、清理钥匙串和内存缓存，取消未发送任务。删除当前嵌入配置后关闭语义搜索。已存向量保留，仍可从图库管理离线清理。
+
+使用后端校验过的当前目标查授权。下列查询只读 `imagin.db`，未命中就停止发送。`query` 使用空图库标识，`rerank` 逐图库检查，不能从一个图库推断另一个图库也已同意。
+
+```sql
+-- embedding-grant
+SELECT purpose, max_items FROM embedding_grants
+WHERE profile_id=:profile AND revision=:revision AND origin=:origin
+  AND purpose=:purpose AND root_scope=:scope;
+```
 
 ---
 
@@ -320,27 +351,31 @@ CREATE TABLE IF NOT EXISTS saved_templates (
 与 OCR 相同：**只有嵌入任务会创建/迁移这些表和触发器**；普通扫描、列表与搜索只读，缺表即视为「该根没有向量」并安全降级。
 
 ```sql
--- 成功结果；vector 为 L2 归一化后的紧凑编码
+-- embedding-cache
+-- 成功结果按图片区分空间，向量是 L2 归一化后的紧凑编码
 CREATE TABLE IF NOT EXISTS embedding_vectors (
-  space_key TEXT NOT NULL,
+  image_key TEXT NOT NULL,
   rel TEXT NOT NULL,
-  dim INTEGER NOT NULL,
-  codec TEXT NOT NULL,              -- 'f16'（默认）| 'f32'（可选）| 'i8'（后续）
-  vector BLOB NOT NULL,             -- 小端；长度 = dim * codec 字节数
+  dim INTEGER NOT NULL CHECK (dim BETWEEN 1 AND 8192),
+  codec TEXT NOT NULL CHECK (codec IN ('f16','f32')),
+  vector BLOB NOT NULL CHECK (
+    typeof(vector)='blob' AND length(vector)=dim*CASE codec WHEN 'f16' THEN 2 ELSE 4 END
+  ),
   created_at INTEGER NOT NULL,
-  PRIMARY KEY (space_key, rel)
+  PRIMARY KEY (image_key, rel)
 );
 CREATE INDEX IF NOT EXISTS idx_embedding_vectors_rel ON embedding_vectors(rel);
 
 -- 最近一次尝试；成功项与成功向量共存（用于失败隔离与旧结果保留）
 CREATE TABLE IF NOT EXISTS embedding_attempts (
-  space_key TEXT NOT NULL,
+  image_key TEXT NOT NULL,
   rel TEXT NOT NULL,
-  state TEXT NOT NULL,              -- 'ok' | 'failed'
-  error TEXT,                       -- 失败原因，截断到 300 字符
+  state TEXT NOT NULL CHECK (state IN ('ok','failed')),
+  error_code TEXT,                  -- 仅本地定义的错误码
   updated_at INTEGER NOT NULL,
-  PRIMARY KEY (space_key, rel)
+  PRIMARY KEY (image_key, rel)
 );
+CREATE INDEX IF NOT EXISTS idx_embedding_attempts_rel ON embedding_attempts(rel);
 
 CREATE TRIGGER IF NOT EXISTS embedding_removed AFTER DELETE ON files BEGIN
   DELETE FROM embedding_vectors WHERE rel=OLD.rel;
@@ -353,19 +388,46 @@ WHEN NEW.size != OLD.size OR NEW.mtime_ns != OLD.mtime_ns BEGIN
 END;
 ```
 
-- 编码：默认 `f16`（`half` 或手写转换），相对 f32 体积减半、相似度损失可忽略；`dim` 上限 8192，解码后长度与 dim 不符视为损坏并忽略该行（记日志）。将来可加 `i8` + 每向量 scale；首版不做。
+- 两张表都需要以 `rel` 开头的索引。更新一张文件要跨所有空间清理，不能指望新库已经具备[跳跃扫描所需的统计](https://www.sqlite.org/optoverview.html#the_skip_scan_optimization)。
+- 小端 f16 为候选默认值，保留 f32 基线。解码时校验维度、长度、有限性及非零范数。损坏记录跳过并标记待修复，下次写任务重算，只读搜索不写库。
 - 失效：更新索引发现内容变化或删除时由触发器同步清理所有空间的向量与尝试记录；不依赖任务逻辑逐表删除。
 - 「重建缩略图缓存」（`rebuild`，内容未变）不触碰向量表；「更新索引」内容未变也不触碰。
 - 「清理缓存」（`clean`）：沿用「仅明确不存在才删除」策略；额外清理没有对应 `files` 行的孤儿向量/尝试行。
 - 扫描不完整或文件不可访问：保守保留已有向量。
-- 清除向量：按根目录 + 指定 `spaceKey` 删除两表中该空间的行；当该根不再有任何空间的行时，可连同触发器与两张表一起删除（等同 OCR 的清除行为），下次嵌入任务重新建表。
+- 清除按图库和 `imageKey` 删除两张表中的对应行，保留其它空间。缺表或已清空视为成功。清空最后一个空间时可在同一事务内先删触发器再删表。
 - 迁移与只读打开不允许写入（与 OCR 相同：`ensure_schema` 只在任务写连接中调用）。
 - 隐私备注：向量是原图的衍生物；`cache.db` 随文件夹同步/共享时向量也会被带走。README 与设置页应像 OCR 一样说明，并提供按空间清除入口。
 
-统计（设置页与覆盖提示使用）：
+### 4.1 覆盖率与任务选图
 
-- 每根 × 每空间：`ok`（向量行数，连接 `files` 排除陈旧）、`failed`、`pending`（`files` 中该空间无成功向量且无 `failed` 尝试）、`total`（`files` 总数）。
-- 把「存在向量但不在当前激活空间」的统计为「旧空间」。
+先按目标空间分类，再按图库汇总。下列查询同时定义增量和重试的选择条件。正式实现统计时在 SQL 内聚合，列表按需读取。只读打开旧库缺表时所有文件均为待处理。
+
+```sql
+-- embedding-coverage
+SELECT f.rel,
+       CASE WHEN v.rel IS NOT NULL THEN 'usable'
+            WHEN a.state='failed' THEN 'failed'
+            ELSE 'pending' END AS status,
+       CASE WHEN v.rel IS NOT NULL AND a.state='failed' THEN 1 ELSE 0 END AS refresh_failed
+FROM files AS f
+LEFT JOIN embedding_vectors AS v ON v.image_key=:key AND v.rel=f.rel AND v.dim=:dim
+LEFT JOIN embedding_attempts AS a ON a.image_key=:key AND a.rel=f.rel;
+```
+
+`usable + failed + pending = total`。`refresh_failed` 是可用项的子集，单列「上次刷新失败」，不重复计入失败张数。读取时发现损坏的行从可用中扣除并归入待修复。当前空间以外的向量另列「旧空间」，不计入本次覆盖。
+
+### 4.2 成功与失败共用指纹检查
+
+批事务内先写尝试记录。以下语句影响零行时跳过整个结果，不能继续写向量。成功时在同一事务内 upsert 向量，任一写入失败则回滚。失败时保留同一文件版本原有的可用向量。
+
+```sql
+-- embedding-attempt
+INSERT INTO embedding_attempts(image_key, rel, state, error_code, updated_at)
+SELECT :key, rel, :state, :error, :now
+FROM files WHERE rel=:rel AND size=:size AND mtime_ns=:mtime
+ON CONFLICT(image_key, rel) DO UPDATE SET
+  state=excluded.state, error_code=excluded.error_code, updated_at=excluded.updated_at;
+```
 
 ---
 
@@ -373,26 +435,22 @@ END;
 
 ### 5.1 任务模式
 
-`CacheJobMode` 新增：
+- `embed` 处理待建立与待修复项，跳过已记录的单图失败。
+- `embed-retry` 只处理 `failed` 和 `refresh_failed`，包括上次重建失败但仍有旧结果的图片。
+- `embed-rebuild` 用户主动要求全量重建，按选中范围预告张数与费用。逐项替换，保留未完成项的旧向量与尝试记录。
+- `embed-clear` 仅需要图库实例与目标 `imageKey`，走本地维护路径。校验图库归属和目标空间，不要求开启语义功能、激活配置、密钥、模型或联网。缺库直接成功，不创建文件。
 
-- `embed`：增量建立向量。待处理 = 该空间下没有成功向量、且没有 `failed` 尝试（同空间同参数）的图片；`ok` 但空间不匹配的由新空间自然视为待处理。
-- `embed-rebuild`：强制重嵌当前索引中的全部图片（先清除该空间的失败尝试记录，使失败项重试；保留旧向量直到被新结果替换）。
-- `embed-clear`：按空间清除向量与尝试记录（可同时删除表/触发器）。
+### 5.2 入队时绑定任务，发送前检查授权
 
-任务参数：沿用 `rootId + mode`，新增可选 `spaceKey`（缺省为当前激活配置档对应的空间；清除旧空间时由前端传入，后端校验其为该根已存在的空间或不存在的空空间）。
-
-### 5.2 前置校验与跳过
-
-1. 读取目标配置档并重新计算/校验 `spaceKey` 与配置一致；配置不存在或已删除则任务启动失败。
-2. 远端：`consent_host` 与当前主机一致，否则返回 `embeddingConsentRequired`；钥匙串可读取到非空 Key（模板若未引用 `{api_key}` 可不要求 Key）。
-3. 本地：模型包已安装且校验通过（仅在确实有待处理项后加载模型，避免空跑时无谓加载/校验；可先做一次轻量文件存在检查）。
-4. `needs_work` 为 false 时直接完成，不发起任何网络请求或模型加载。
-5. 任务运行期间用户不得删除/修改当前配置档（后端以配置快照运行；若用户仍修改了，任务使用启动时快照完成，结果写入启动时的 `spaceKey`，不会污染新空间）。
+1. 在 [jobQueue.ts](../src/utils/jobQueue.ts) 的 `rootId + mode` 基础上增加不可变目标。建库携带 `rootScope, mode, profileId, revision, imageKey, trigger`，清理仅携带 `rootScope, mode, imageKey`。`trigger` 区分手动与自动，自动任务另带本次更新清单 ID，不得合并不同清单。不附带密钥。只合并目标和操作都相同的重复工作，清理与重建是队列屏障，不跨越。
+2. 后端从注册图库解析路径，重新计算目标键。配置被删除、版本不符、图库改绑、语义功能被关闭时中止待执行的建库任务。切换激活配置也不能把已排队的本地任务改投远端。界面提示用户确认新的任务。
+3. 先只读计算待处理集合，空集直接结束。非空时才校验本地模型或远端用途授权并加载资源。自动补图必须持有该图库的 `auto-add` 授权，禁止自动补图替代首次建库或整库重建。
+4. 每次发送和重试前复核目标、授权与取消状态。撤销后停止新请求，已发出的内容无法收回。旧配置的响应不得写入新空间。
 
 ### 5.3 单张流程
 
-1. 从 `files` 取 `rel` 与指纹（`size`、`mtime_ns`）。
-2. 读取并解码原图：沿用现有异常尺寸/像素上限、EXIF 方向、透明合成白底、GIF 取首帧；解码失败记为该项失败（错误分类同缩略图/OCR）。
+1. 从 `files` 取 `rel` 与指纹（`size`、`mtime_ns`）。从已注册图库安全打开原图，在同一文件句柄上核对元数据，限制解码尺寸和像素。
+2. 解码并应用 EXIF 方向、透明合成白底、GIF 首帧策略。读取结束与发送前复核指纹和路径绑定。变化时跳过并提示更新索引，不上传、不记单图失败。同大小同时间戳替换仍可能漏检，指纹不等同于内容证明。
 3. 预处理（两个模式独立）：
    - 远端：长边缩到不超过配置 `maxSide`（默认 768，范围 224–2048；小于则保持不放大），重新编码为指定格式（默认 JPEG 质量 85，范围 60–95；不携带 EXIF/ICC 等元数据，天然去除 GPS/拍摄信息），再生成 base64 与 data URL。上传体积上限 8 MiB，超出按失败处理（正常不会达到）。
    - 本地：按模型包声明的预处理生成张量（缩放/裁剪/均值方差/插值）；不经过 JPEG 重编码。
@@ -400,25 +458,20 @@ END;
    - 远端：用 `imageBody` 渲染请求，发往模板 URL；响应按 `embeddingPath` 取向量并校验。
    - 本地：图片编码器推理。
 5. 客户端 L2 归一化，转换为存储编码。
-6. 写库（批事务，每批 16 张或约 200ms，沿用 OCR 写法）：
-   - 成功：核对 `files` 中该 `rel` 的 `size`、`mtime_ns` 与读取时一致（不一致则跳过，说明索引已变，触发器已清旧数据）；upsert 向量行与 `attempts(state='ok')`。
-   - 失败：若该 `rel` 原有该空间的旧向量（例如重建时失败），**保留旧向量**（与 OCR「失败保留旧结果」一致）；写 `attempts(state='failed', error)`。若指纹已变触发器已清空，则无旧向量可留。
-   - 写库不占用网络/推理期间的数据库事务。
+6. 每批 16 张或约 200 ms，按 §4.2 的条件事务提交结果。网络、文件解码与推理不持有数据库事务。只有已提交的结果计入持久进度。
 
 ### 5.4 并发、重试与错误分级
 
-- 并发：远端默认 2（1–8，设置项 `embeddingConcurrency`），复用连接池；本地默认 `min(2, CPU 核数)`（1–4）。取消只在项目之间检查，在途请求允许完成但不写库（或完成当前批次后再停）。
-- 远端重试：网络错误、超时、HTTP 429、5xx 自动重试最多 2 次，指数退避（1s/2s；429 存在 `Retry-After` 时遵守，最长等待 30s）。
-- **任务级致命错误**：401/403、404、模板渲染失败、响应格式/路径错误、维度不一致、连接失败且重试耗尽（首个请求即失败，视为配置或网络不可用）、本地模型加载失败。致命错误**立即终止任务**，不把未处理图片标记为 `failed`，返回可读错误；已提交批次保留。理由同 OCR「模型加载失败不写 failed」。
-- **单项错误**：图片解码失败、单张 HTTP 400/413/415/422（在非探针请求上出现且响应体为具体如「图片损坏」类提示）、单张重试耗尽。记为该图片失败并继续。
-  - 说明：首次请求若因模板/图片字段格式导致 400，可能所有图片都会失败；为防 10k 张全标 failed，任务开始时先探测第一张：若第一张返回 4xx 且响应表明请求结构错误（无法区分时保守处理），把前 3 张连续同因失败或首个 400/422 视为任务级错误并终止，交由用户修模板。设计倾向：**任何来自 HTTP 4xx（除 408/429）的首次失败都先终止任务并展示响应片段**，不轻易批量标 failed；仅解码错误与明确单图错误计单项失败。
-- 每张成功/失败后按批次更新进度；`JobProgress` 复用「已处理 / 总数 / 成功 / 失败」，UI 文案按模式变化。
+- 远端并发默认 2，本地默认最多 2 且受 CPU 和解码预算限制。取消后停止派发，丢弃未提交结果，释放资源，保留已提交批次。
+- 网络错误、408、429、5xx 为暂时错误。最多重试两次（1 s、2 s），同一服务共享限流冷却。遇到 `Retry-After` 不提前重试，等待超过 30 s 时提示稍后继续。重试耗尽暂停任务，不把网络故障写成永久单图失败。
+- 认证错误、服务不存在、请求模板错误、维度不符、返回值无效、模型加载失败或原因不明的 4xx 终止任务。只报告可操作的本地错误码，未处理项可继续。不得拿整个图库反复探测错误配置。
+- 解码失败、单图超过上限、服务明确识别为单图格式错误时才记录 `failed`，继续下一张。整库重建中断时保留原先可用的结果，明确提示未刷新的范围。
 
 ### 5.5 任务与既有系统集成
 
 - 复用 `JobManager` 全局单任务、取消、panic 兜底与进度弹层；前端通过 `job` store 排队。
-- 完成后发事件 `embedding-index-changed { rootId, spaceKey }`（清空/重建/增量同理）。搜索若正处于语义模式，收到事件后按当前查询重跑一次（有防抖/代际保护，不刷新普通图库列表）；设置页刷新覆盖率统计与旧空间列表。
-- 「更新索引后自动补全向量」设置 `embeddingAutoAfterUpdate`（默认 false）：由前端在 `update` 任务成功且扫描完整完成后，按 OCR 的方式自动入队一次 `embed`（仅当语义搜索总开关开启、有激活配置且为本地或已确认远端配置）。
+- 按图库与空间记录向量版本。写入提交或文件更新触发清除后使相关缓存失效，普通缩略图和 OCR 写入不影响向量矩阵。任务完成、取消或报错时合并发送已提交变更的 `embedding-index-changed`，仅刷新受影响的覆盖和本地排序。无向量变更的失败也要更新失败计数。刷新不得自动重发远端查询或精排。
+- 自动补图默认关闭。仅在 `update` 成功、扫描完整、语义已启用且图库已建库时，按该图库绑定的目标入队。远端只允许发送授权后新增或更新的文件，使用更新产生的增量清单并复核文件版本。缺少可靠清单时提示手动补齐。
 - 远端与本地嵌入任务与全局单任务一致，不另开并发任务；但模型下载独立于 `JobManager`（与 OCR 一致）。
 
 ---
@@ -428,7 +481,7 @@ END;
 ### 6.1 搜索入口与模式
 
 - 搜索框增加模式切换：「关键词」（默认，现有文件名 + OCR 搜索，行为完全不变）与「语义」。
-- 选择「语义」后回车触发语义搜索；输入 `*` 或 `?` 时仍按现有规则只走文件名搜索（在语义模式下给出轻提示或自动切回关键词结果，实现时二选一并写入文案）。空查询不请求。
+- 「按画面搜」只在回车时提交非空查询，`*` 和 `?` 当普通文本，英文问句不会意外切到文件名匹配。关键词模式保留原有通配符。搜索判重包含模式、配置 ID、版本和查询，同一词切模式须重新搜索。
 - 语义结果复用现有搜索视图与卡片；卡片显示相似度指示（相对分数条或两位小数分数，不伪造百分比），灯箱信息面板可显示「相似度 / 向量配置名称」。
 - 语义模式需要已启用 `embeddingEnabled` 且选择了激活配置档；禁用/未配置时，模式切换器旁给一行提示并可跳转设置页。
 
@@ -436,31 +489,34 @@ END;
 
 命令 `search_semantic(query)`：
 
-1. 校验语义搜索可用（开关、激活配置、隐私确认、本地模型已安装）；不可用返回明确错误码，前端提示而非静默显示空结果。
-2. 取查询向量：
-   - 内存 LRU 缓存 `(spaceKey, query)` → 向量（容量约 128），命中直接复用。
-   - 远端：`textBody` 渲染；单次请求，超时默认 15s（不自动重试，或仅网络错误重试 1 次以改善体验）；401/格式错误等直接返回可读错误。
-   - 本地：文本编码器推理。
-   - 查询向量同样校验维度、归一化。
-3. 跨所有可用根目录加载激活空间的向量并打分（忽略文件夹选择，与现有跨根搜索一致；离线根跳过）：
-   - 每个根用量子化的内存缓存矩阵：键 `(rootId, indexGeneration, spaceKey)`；`indexGeneration` 是 `AppState` 中每次该根任何缓存任务提交、清理、移除、重新检测路径时自增的计数。缓存命中后查询不读 SQLite 向量行。
-   - 未命中时只读打开 `cache.db`：`SELECT v.rel, v.dim, v.codec, v.vector FROM embedding_vectors v JOIN files f ON f.rel=v.rel WHERE v.space_key=?`，校验 dim/codec 后解码为 `f32` 归一化矩阵；无表/无行则记为空集（不报错）。加载失败跳过该根并记录日志。
-   - 内存上限（默认 512 MB，开发者选项可调）：按根 LRU 淘汰，单根超限则本次改为流式逐批读取 SQLite 计算点积（不缓存）。
-   - 内存缓存失效还须覆盖：根被移除、路径重新检测、配置档删除（空间不再使用则释放）。
-4. 相似度为归一化向量的点积（=余弦）；rayon 并行；用大小为 K 的最小堆取 top-K（不排序全量）。过滤 `score >= minSimilarity`（配置档字段；预设给经 M0 标定的默认值，默认保守低阈值，设置页可调，0 表示不过滤）。并列时按 `rootId` 升序、`rel` 升序稳定排序。
-5. 用 top-K 的 `(rootId, rel)` 回查 `files` 组装 `ImageItem`；查不到的行跳过（已被索引更新删除）。
-6. 返回：
+1. 校验开关与配置，固定本次配置快照。只读检查可用图库及目标图片空间。无可用向量时直接返回覆盖提示，不发送查询、不加载模型。跳过离线根，部分读取失败要明确标注。
+2. 在内存 LRU 查找 `(textKey, query)`。未命中时，本地用文本编码器，远端先校验查询授权，再用 `textBody` 发一次请求（默认超时 15 s，不自动重试）。校验维度与有限性并归一化。禁用功能或删除配置时释放相关查询与搜索快照。
+3. 每个图库按 `(rootScope, imageKey, vectorGeneration, block)` 缓存向量块。根移除或改绑、更新文件、清除空间、提交向量会使对应块失效。先按行数、维度、编码和附加开销做受检预算计算，再分配。全图库共享预算与 LRU，给路径、临时块和并发任务留空间。超限时按 `rel` 顺序分批只读扫描，处理后释放，不能先展开整个图库再回退。避免对装不下的图库循环挤出其它常用块。
+4. 缓存未命中时执行下面的只读查询，按 §4 解码。候选方案是 f16 常驻，分块转 f32 累加并校正范数。以未压缩 f32 结果为对照。`minSimilarity = null` 表示不过滤，数值 0 会排除负分。用大小为 K 的堆合并各块，按分数降序、`rootId` 升序、`rel` 二进制升序稳定取前 K。
+
+```sql
+-- embedding-recall
+SELECT v.rel, v.dim, v.codec, v.vector, f.size, f.mtime_ns
+FROM embedding_vectors AS v JOIN files AS f ON f.rel=v.rel
+WHERE v.image_key=:key AND v.dim=:dim
+ORDER BY v.rel;
+```
+
+5. 用命中项回查 `files` 组装 `ImageItem`。发布前复核文件指纹和版本，已失效的结果不得覆盖新查询。后端为本次搜索保留短期内存快照，含窗口、查询、配置版本、精排目标、候选顺序与指纹。返回不透明的 `searchId`。切模式、新查询、授权撤销、图库变化或超时后释放。
+
+**预算示例**　单根 100,000 张 × 2,048 维，f32 本体约 781.25 MiB，f16 约 390.63 MiB。512 MiB 最多装下 65,536 条这样的 f32 向量，尚未计算元数据。调大预算是可选项，默认配置也必须支持大图库。
 
 ```rust
 struct SemanticResult {
     items: Vec<SemanticHit>,   // ImageItem + score: f32 + rootId
-    space_key: String,
+    image_key: String,
+    search_id: Option<String>,
     profile_name: String,
-    coverage: SemanticCoverage, // total / embedded / pending / failed，跨根汇总 + 未嵌入列表入口
+    coverage: SemanticCoverage, // total / usable / pending / failed / refresh_failed
 }
 ```
 
-- 结果上限 `semanticTopK`（默认 60，范围 10–200）。覆盖不足时（存在未嵌入、失败或旧空间图片）在结果顶部显示非侵入提示：「还有 N 张图片未建立向量 · 去设置」，并附「用当前配置重新建立」快捷入口。
+- 结果顶部提供「还有 N 张未建立 · 继续建立」及「M 张失败 · 只重试失败项」。没有向量时不提供精排。
 - 页面保持状态：查询、结果、分数、coverage 由 `library` store 持有；新查询递增代际，丢弃迟到的旧结果。
 
 ### 6.3 精排（可选第二阶段）
@@ -469,17 +525,17 @@ struct SemanticResult {
 
 - `off`（默认）：不出现精排入口。
 - `manual`：结果头部显示「精排当前结果」按钮，用户点击后触发。
-- `auto`：召回完成并渲染后，前端自动发起精排（对同一查询只精排一次；新查询取消旧精排）。
+- `auto`：仅对用户主动提交的查询自动发送一次。后端在发送前原子标记该次查询已发起，缓存更新、界面重绘和失败不自动重发。
 
-流程命令 `rerank_semantic(query, candidates)`：
+流程命令 `rerank_semantic(searchId)`
 
-1. `candidates` 为召回 top-K 中的前 `rerankTopK`（默认 30，范围 5–50）个 `(rootId, rel)`；后端校验每个根存在、路径合法（复用 `resolve_image_path`）、候选数量不超过上限。
-2. 校验精排配置与隐私确认；Key 不落日志。
-3. 对每个候选重新解码并预处理（长边 ≤ 配置 `maxSide`，默认 512；JPEG 重编码；去除元数据），渲染 `documentTemplate` 并拼入 `{documents}` 生成请求体；`{query}` 为原始查询文本，`{instruction}` 取配置。
+1. 后端只接受当前窗口有效的搜索 ID，从内存快照取原始查询与前 `min(命中数, rerankTopK)` 个候选。拒绝前端自行指定路径、图库、查询词或候选下标。
+2. 先验证候选所涉全部图库的精排授权，再将候选列表截断到这些授权上限的最小值。校验路径归属和文件版本。出现未授权图库、被替换文件或过期候选时整批跳过，保留召回顺序并提示原因。未授权时不读取候选原图。
+3. 按 §5.3 逐张重读、缩放（默认长边 512）、重编码并移除元数据，用 `documentTemplate` 渲染。对包含 base64 的整个请求同时限制总字节数（建议 16 MiB），构造时逐项检查，超限则回退。发送前再次校验快照和授权。
 4. 超时默认 20s；不自动重试（用户可再次点击）；失败时**保留召回顺序**，展示非阻塞提示（例如「精排失败：…，当前显示未精排结果」）。
 5. 解析分数与下标映射（见 3.2）；`scoreTransform` 后按分数降序，分数相同按召回顺序；返回重排后的候选项与分数，前端替换展示，并标注「已精排」。仅精排候选集合内重排，不新增召回之外的图片（未精排的召回项保留在其后还是丢弃：保留在精排项之后、原召回顺序，避免结果数量骤减）。
 6. 新查询或切换模式时丢弃迟到的精排响应（前端代际保护 + 后端请求尽力取消）。
-7. 精排请求逐张重读原图，不写任何缓存；查询与图片都会再次发送到远端（隐私提示需说明）。
+7. 精排产生的图像字节仅供本次请求使用，不落盘。查询与图片会发送到精排服务，即使向量全部在本地生成。
 
 ### 6.4 降级与边界
 
@@ -499,15 +555,24 @@ struct SemanticResult {
 | --- | --- | --- |
 | `embeddingEnabled` | `false` | 语义搜图总开关 |
 | `embeddingProfileId` | `""` | 当前激活的嵌入配置档 |
-| `embeddingAutoAfterUpdate` | `false` | 更新索引后自动补全向量（扫描完整时由前端入队） |
-| `embeddingConcurrency` | `2` | 嵌入任务并发（远端 1–8，本地 1–4） |
+| `embeddingAutoAfterUpdate` | `false` | 只为已绑定的图库补图，受 §5.5 约束 |
 | `rerankProfileId` | `""` | 精排配置档（空 = 不使用） |
 | `rerankMode` | `"off"` | `off` / `manual` / `auto` |
-| `rerankTopK` | `30` | 精排候选数量（5–50） |
-| `semanticTopK` | `60` | 语义搜索返回上限（10–200） |
-| `semanticMode` | `false` | 搜索框上次使用的模式（会话/持久均可，默认关键词） |
 
-配置档字段（`config_json` 内，随配置档存）：`minSimilarity`、`maxSide`、`format`、`quality`、`dim`、`queryInstruction`、`docInstruction`、`model`、模板请求/响应快照；本地为模型包 id/版本等。开发者选项可加向量内存缓存上限（默认 512 MB）等。
+搜索模式只在会话中保留，启动默认关键词。模型、维度、指令、请求模板、预处理和输出选择随配置档保存。隐私授权按 §3.6 独立管理。
+
+#### 开发者选项 → 语义搜图
+
+| 调节项 | 默认 | 范围和影响 |
+| --- | ---: | --- |
+| `embeddingMemoryMiB` | 512 | 64–4096 MiB，所有图库共享向量缓存。降低预算时淘汰超额块，超限仍可流式搜索 |
+| `embeddingConcurrency` | 2 | 远端 1–8，本地最多 4，仍受 CPU、解码预算与限流控制 |
+| `semanticTopK` | 60 | 10–200，控制召回结果数 |
+| `rerankTopK` | 30 | 5–50，实际最多为召回数和已获准发送的上限 |
+| `embeddingQueryCacheSize` | 128 | 0–512，0 禁止缓存查询向量 |
+| `minSimilarity` | `null` | 每个配置单独覆盖，范围 −1 至 1，清空表示关闭过滤 |
+
+前五项在 [settings.ts](../src/types/settings.ts) 定义边界，纳入 [DEV_OPTION_KEYS](../src/stores/preferences.ts)。最低分覆盖随配置档保存，关闭开发者选项时一并清除。前后端都校验数值。关闭时恢复默认策略，不改图库选择、模型、授权或已存向量，不能扩大已授权发送数量。调参不触发重建或网络请求。设置搜索和中英文文案同步覆盖。
 
 ### 7.2 设置页 `EmbeddingPage.vue`
 
@@ -520,17 +585,17 @@ struct SemanticResult {
    - 已有配置档：名称、类型、模型、当前空间覆盖率、旧空间数量、「测试」「编辑」「设为当前」「删除」。
    - 「新建自定义配置」：来源可选预设或空白；高级区域（默认折叠）为 URL、请求头键值列表、`imageBody` / `textBody` 文本框、响应路径输入框（精排类似，含 `documentTemplate`、结果路径、下标/顺序、分数变换）；「校验并保存」「测试」；「另存为我的模板」。
    - API Key 输入框：密码型，仅显示「已保存 / 未设置」，可替换或清除；提示存在系统钥匙串。
-   - 指令、维度、`minSimilarity`、图片缩放边/格式/质量可编辑；说明修改这些会生成新向量空间并需重新建立向量。
-3. **隐私确认**：远端配置在首次保存/启用前必须勾选「我了解启用后会把所选图片与搜索文本发送到 `<host>`」，并展示将上传的数据说明（缩放重编码的图片、去除 EXIF、查询文本、按配置可能含密钥的请求）；主机变化重新确认。本地配置显示「除下载模型外不联网」。
-4. **向量任务与清理**：每个可用根目录显示「已建立 / 总数 / 失败 / 待处理」；按钮「建立向量」「重新嵌入全部」「清除当前空间向量」；旧空间列表（空间标识、模型/配置名称、张数）与「清除」；自动补全开关与并发数；清除不影响缩略图与 OCR。
-5. **精排配置**：配置档列表与新建（同嵌入配置的模板编辑形式）、`rerankMode`、`rerankTopK`、候选数量与隐私说明（精排会再次上传候选图片）。
+   - 配置编辑标出「只影响下次查询」或「需重新处理 N 张图片」。技术参数放在开发者选项，保存前可取消。
+3. **隐私确认**：显示实际链路，如「全程本地」或「本地搜索，远端精排最多 30 张」。允许查看和撤销每个目标服务、用途和图库的授权。精排授权另存用户确认的单次张数上限，调高技术参数不增加该上限。
+4. **任务与清理**：各图库显示可搜索、待建立和失败张数。主操作按状态显示「开始建立」「继续建立」或「只重试失败项」。全量重建和清理放入更多操作，显示目标与影响，旧空间始终可清理。
+5. **精排配置**：用户选择关闭、手动或自动，显示实际候选上限与发送范围。
 6. **风险与说明区块**：远端模式隐私/费用/频率限制提示、本地模式离线优势、向量缓存随 `.imagin_cache` 同步的说明、API Key 存储位置说明。
 
 ### 7.3 前端状态与协调
 
 - 新增 `stores/embedding.ts`：拥有配置档列表、预设/本地包状态、下载进度、API Key 是否已设置、设置项（`embeddingEnabled` 等用现有 `useSetting`）、覆盖率统计；提供刷新与保存/测试/删除配置的 action；监听模型下载事件。
-- `stores/library.ts`：拥有搜索模式、查询、语义结果与代际、精排状态与代际、coverage；提供 `runSemanticSearch`、`rerankCurrent`、`exitSemanticOrRefresh` 等公开 action；接收 `embedding-index-changed` 后若处于语义模式按当前查询刷新。
-- `stores/job.ts`：增加 `embed` / `embed-rebuild` / `embed-clear` 的模式标签与完成/取消文案；嵌入任务入队仍由 `job` 负责。
+- `stores/library.ts` 持有模式、查询、结果、精排与覆盖状态。索引事件只能刷新本地结果。没有查询向量时提示用户重新提交。用同一代际检查所有异步返回，防止迟到的关键词、召回和精排结果互相覆盖。
+- `stores/job.ts` 管理 `embed`、`embed-retry`、`embed-rebuild`、`embed-clear` 的不可变任务目标，以及相应进度、取消、失败和重试文案。
 - 跨 store 流程沿用 `coordinator.ts` 显式编排（如配置切换后刷新搜索、自动补全入队）；同步更新 `docs/state-ownership.md`（新增 `stores/embedding.ts` 行与协调规则）。
 - README 更新功能说明、数据与缓存、隐私提示，并移除「不包含语义搜索」的已知限制表述；`docs/architecture.md` 新增「向量与语义搜索」小节。
 
@@ -543,24 +608,24 @@ struct SemanticResult {
 | 命令 | 作用 |
 | --- | --- |
 | `list_embedding_catalog` | 返回内置嵌入/精排预设（含是否已验证、是否支持图片）、本地模型包及安装状态、我的模板列表 |
-| `save_embedding_profile(input)` | 校验模板并保存配置档（新建/编辑）；返回 `spaceKey` 变化提示；不接收或回传密钥明文 |
+| `save_embedding_profile(input)` | 校验模板，返回版本、影响范围与预计重算张数，不接收或回传密钥明文 |
 | `delete_embedding_profile(id)` | 删除配置档与钥匙串条目，清激活状态 |
 | `set_embedding_api_key(profileId, key)` / `clear_embedding_api_key(profileId)` | 写入/清除系统钥匙串 |
 | `test_embedding_profile(input, apiKey?)` | 用探针图/文本执行一次真实调用（或本地推理），返回维度/耗时/可读错误；用于保存前测试 |
-| `confirm_embedding_consent(profileId)` | 记录当前配置主机的隐私确认（保存时也可携带确认标志） |
+| `set_embedding_grant(profileId, revision, purpose, rootScope, allow, maxItems?)` | 后端解析并核对实际服务和图库，确认或撤销用途授权。精排要求单次上限 |
 | `download_embedding_model(packId)` / `cancel_embedding_model_download()` / `remove_embedding_model(packId)` | 本地模型包管理（与 OCR 同模式，单一下载任务） |
 | `embedding_stats()` | 各根 × 各空间的覆盖统计与旧空间列表 |
-| 精排对应的 `save_rerank_profile` / `delete_rerank_profile` / `set_rerank_api_key` / `clear_rerank_api_key` / `test_rerank_profile` / `confirm_rerank_consent` | 同上 |
+| 精排对应的 `save_rerank_profile` / `delete_rerank_profile` / `set_rerank_api_key` / `clear_rerank_api_key` / `test_rerank_profile` | 精排授权走统一用途接口 |
 | `search_semantic(query)` | 查询向量 + 跨根召回，返回 `SemanticResult` |
-| `rerank_semantic(query, candidates)` | 对候选重排，返回重排结果与分数 |
+| `rerank_semantic(searchId)` | 仅处理后端签发的当前候选快照 |
 
 事件：
 
 - `embedding-model-progress { packId, phase, fileIndex, fileCount, downloadedBytes, totalBytes, error? }`（约 100ms 节流，与 OCR 一致）
 - `embedding-models-changed`
-- `embedding-index-changed { rootId, spaceKey }`（任务提交/清除后；搜索只按需刷新语义结果）
+- `embedding-index-changed { rootId, imageKey, vectorGeneration }`（合并提交与清除事件，覆盖统计改变也发出通知）
 
-任务入队沿用现有 `start_cache_job(rootId, mode, spaceKey?)` 或等价命令，返回既有 `RunningJob` 语义。
+扩展 `start_cache_job` 的请求类型，按 §5.2 对建库与清理做互斥参数校验。普通缓存和 OCR 保持现有调用。运行状态和恢复队列带回原任务目标。
 
 ---
 
@@ -568,25 +633,25 @@ struct SemanticResult {
 
 ### 9.1 主要错误码（示意）
 
-`invalidEmbeddingTemplate`（含具体原因：未知占位符/JSON 非法/缺少必填占位符）、`embeddingEndpointForbidden`（协议/主机不允许）、`embeddingConsentRequired`、`embeddingApiKeyMissing`、`embeddingKeyringUnavailable`、`embeddingUnauthorized`（401/403）、`embeddingRateLimited`（429）、`embeddingHttpError`（状态码 + 脱敏后的响应片段）、`embeddingTimeout`、`embeddingInvalidResponse`（路径不存在/非数组/非数字/NaN）、`embeddingDimMismatch`、`embeddingModelNotInstalled`、`embeddingModelDownloadFailed`、`embeddingLocalInferenceFailed`、`embeddingUnsupportedImage`、`embeddingDisabled`、`rerankNotConfigured`、`rerankInvalidResponse`（下标缺失/重复/越界）。
+`invalidEmbeddingTemplate`（含具体原因：未知占位符/JSON 非法/缺少必填占位符）、`embeddingEndpointForbidden`（协议/主机不允许）、`embeddingConsentRequired`、`embeddingTargetChanged`、`embeddingSearchExpired`、`embeddingApiKeyMissing`、`embeddingKeyringUnavailable`、`embeddingUnauthorized`（401/403）、`embeddingRateLimited`（429）、`embeddingHttpError`（状态码 + 本地分类）、`embeddingTimeout`、`embeddingInvalidResponse`（路径不存在/非数组/非数字/NaN）、`embeddingDimMismatch`、`embeddingModelNotInstalled`、`embeddingModelDownloadFailed`、`embeddingLocalInferenceFailed`、`embeddingUnsupportedImage`、`embeddingDisabled`、`rerankNotConfigured`、`rerankInvalidResponse`（下标缺失/重复/越界）。
 
 ### 9.2 模板与远端安全
 
 - **纯数据模板**：不支持任何脚本/表达式/条件；渲染器是纯函数，输入仅为占位符表。
 - **单次替换**：防止查询文本、响应内容等把其他占位符（尤其 `{api_key}`）带进渲染结果。
-- **密钥**：仅存系统钥匙串；保存后仅返回 `hasApiKey`；错误信息、日志、错误详情、事件负载不得包含密钥。带 `{api_key}` 的 URL 在错误脱敏时替换 query 中对应值；响应体片段截断（200 字符）并脱敏常见 `Bearer ...` / `key=...` 字面量。
+- **密钥**：仅通过认证头发送，URL 和请求体禁用密钥。钥匙串不可用时见 §3.6。只传递允许的错误码、状态码和数值上下文，禁用原始 URL、响应片段、请求头和查询内容进入缓存、日志、事件和错误详情。[OWASP 对敏感请求信息的建议](https://cheatsheetseries.owasp.org/cheatsheets/REST_Security_Cheat_Sheet.html#sensitive-information-in-http-requests)。
 - **传输**：默认仅允许 `https://`；`http://` 仅允许回环地址（`localhost`、`127.0.0.1`、`[::1]`），且界面明确警告密钥与本机图片将明文传输；局域网 HTTP 需更高风险的显式确认（默认禁止，作为高级开关）。复用现有 `reqwest` 的系统 TLS 与系统代理配置；不提供跳过证书校验。
 - **重定向**：不自动跟随；3xx 直接返回错误并提示填写最终地址（避免跨域转发请求头中的密钥）。
-- **限制**：连接超时 5s、总超时（嵌入单次 30s / 查询 15s / 精排 20s，可按配置档微调）、响应体上限 8 MiB、上传单图上限 8 MiB、响应必须为 JSON；错误响应体截断保存；请求头值禁止 CR/LF；URL 占位符强制编码。
+- **限制**：连接超时 5 s，单图 30 s，查询 15 s，精排 20 s。响应体最多 8 MiB，单图最多 8 MiB，精排另受总请求上限约束，超过时停止构造或读取。响应必须为 JSON。
 - 不使用 HTTP 缓存；不把响应写入日志文件；请求与响应均不进入崩溃报告/通知详情。
 - 配置档内存与验证测试只发探针图（程序生成），不读取用户图片。
 
 ### 9.3 隐私
 
-- 远端模式：必须按配置档、按主机确认；界面明确「图片与查询会发送到该主机」；向量建立前显示待上传张数；精排每次查询再次上传候选图。示例图片预处理刻意去除 EXIF/GPS 等元数据。
-- 本地模式：推理完全本机；仅模型下载联网（固定 HTTPS 来源 + SHA-256 校验）；作为隐私友好的推荐默认体验。
+- 远端处理按 §3.6 确认发送范围。首次建库和全量重建显示目标服务和张数。自动补图只对增量有效。图片重编码去除 EXIF/GPS，画面本身仍可能含私人信息。
+- 本地推理全程本机，模型下载使用固定 HTTPS 来源并校验文件。选择远端精排时不得宣传为全程离线。
 - 向量缓存位于 `.imagin_cache/cache.db`，与原图目录同进退，可能随文件夹同步/共享；设置页与 README 明确说明，并提供按空间清除。清除只删行/表，不保证安全擦除 SQLite 空闲页或外部备份（措辞与 OCR 一致）。
-- 查询文本同样发送给远端嵌入/精排服务；不记录查询内容持久化日志。
+- 查询文本仅在使用远端查询或精排时发送，不持久化查询日志。
 
 ### 9.4 费用与滥用防护
 
@@ -598,33 +663,37 @@ struct SemanticResult {
 
 ## 10. 测试与验收
 
-### 10.1 Rust 单元测试
+### 10.1 离线设计验证与后续 Rust 测试
+
+在仓库根目录运行 `node --test scripts/embeddingDesign.test.mjs`（Node 22.18+，无额外依赖）。测试直接读取本文带 `-- embedding-` 标记的 SQL，在内存 SQLite 中验证授权约束、按文件失效、失败保留、条件写入、覆盖率、跨空间隔离和合成向量召回。测试不访问真实图库、不发网络请求。将环境变量 `IMAGIN_EMBED_BENCH` 设为 `1` 可额外运行十万行检查。该检查使用低维占位向量，只测更新触发器和结果正确性，不作为模型或生产检索速度指标。
+
+接入客户端后将以下用例落实到 Rust 模块，文档验证不能代替真实实现测试。
 
 - 模板渲染：未知占位符报错、`{{name}}` 字面量、JSON 对象花括号不受影响、JSON 转义（引号/反斜杠/换行/控制字符/非 ASCII）、`{dimensions}` 与 `{documents}` 原始插入、`documentTemplate` 拼接、单次替换不递归（`{text}` 含 `{api_key}` 不泄露）、URL 编码、头 CR/LF 拒绝、头名非法拒绝、样例渲染后 JSON 必须合法、作用域校验（`{query}` 不在嵌入模板等）。
 - 路径提取：合法/越界/非数字/非数组、空路径取根、空/负下标拒绝、响应数组/下标映射（`order: input` 与 `index`、缺失/重复/越界）、`sigmoid` 数值稳定。
 - 模板校验与预设：内置预设全部通过结构校验并能用样例渲染（CI 不联网）；预设修改不会被已有配置档继承。
-- spaceKey：同配置稳定；key/请求头/响应路径变化不影响；host/path/model/dim/指令/预处理/请求体变化会改变；规范化 JSON 字段顺序无关。
-- 配置档与钥匙串（注入假密钥存储）：保存/删除/清除、钥匙串不可用降级提示、不落库断言（扫描数据库文件确保密钥未出现）、隐私确认主机变更需重新确认、编辑使 spaceKey 变化时不删旧向量。
+- 缓存键与授权：覆盖 §2.1 的变更矩阵，未使用的指令、对象键顺序与认证值不改变向量。不同部署即使同维度也不混用。更换服务不能沿用旧密钥或授权。
+- 配置档与钥匙串：注入假存储，覆盖保存、删除、清除、会话降级、数据库不含密钥、撤销授权、切换目标、未授权新图库。
 - 缓存：旧库只读打开降级不写库；触发器在内容变化/删除时清向量与尝试；`rebuild` 不触碰向量；`clean` 清理孤儿；清除指定空间与删除空表/触发器；指纹复核不匹配时跳过写入；f16 编解码往返精度；损坏 blob 被忽略。
-- 嵌入任务（假后端 + 假 HTTP 传输）：成功/取消/批提交/panic 兜底；失败保留旧向量且同空间不自动重试；`rebuild` 重置失败记录；致命错误（401、模板错误、维度不符、连接失败）中止任务且不批量标记 failed；单项失败继续；取消后已完成批次保留；空待处理不加载模型/不发请求。
-- 搜索：点积排序与并列稳定、top-K 堆正确性、`minSimilarity` 过滤、coverage 统计、缺表/空空间降级、内存缓存按 generation 失效、超内存上限流式回退、查询 LRU、候选校验拒绝路径穿越、精排失败保留召回顺序与分数映射。
-- 远端错误脱敏：错误详情不含 key（含 key 在 URL query 与头部的场景）。
+- 作业：已有 99,999 张成功、1 张单图失败时重试只发 1 张。先提交一批再取消或 401，覆盖率与下次查询可见已提交结果。入队后切换到云端不能改变原本地任务。429 暂停且不写单图失败。断网、无模型、无配置仍可清理旧空间。
+- 搜索：缺表、空库不发请求。覆盖正负分、同分、关闭阈值、跨块 top-K、内存预算缩小和流式回退。仅变更缩略图不重载矩阵。多图库自动精排混入未授权图库时发送 0 张。候选被替换、ID 过期、重复事件和迟到响应均不导致额外发送。
+- 错误脱敏：拒绝密钥进入 URL 和请求体，模拟服务端回显认证头，数据库、事件与错误详情都不应包含原始内容。
 
 ### 10.2 前端检查与测试
 
 - 类型检查、ESLint 覆盖新类型/store/设置页/搜索结果组件。
-- `scripts/*.test.mjs` 为纯函数补测试：分数格式化、coverage 提示文案选择、模式切换时通配符行为、精排结果合并顺序、模板错误展示映射。
+- `scripts/*.test.mjs` 覆盖同词切模式、问号、队列去重与清理屏障、覆盖提示与精排分数映射。关闭开发者选项恢复默认值，不扩大授权、不重建、不发送。
 
 ### 10.3 真实冒烟（手动/忽略测试）
 
 - 通过环境变量提供远端 Key/URL 时执行探针与 2～3 张样图的小批量嵌入/搜索（参考 OCR 的 `--ignored` 模式，CI 不联网）。
-- 本地模型包真实推理冒烟与基准（单张耗时、内存）；`bench_cache_queries` 或新增示例补充 10 万条向量暴力检索延迟基线。
+- 本地模型真实推理验证导出前后一致性。对 10 万条 2,048 维向量分别测 f32、f16 分块与只读流式路径。报告硬件、维度、预算、冷启动、热查询 p50/p95、进程峰值内存、相对 f32 的 Top-10 重合率。合成向量性能与真实图片检索质量分开报告。
 
 ### 10.4 验收标准
 
 - 未启用语义搜索时，现有浏览、文件名/OCR 搜索、缩略图任务行为完全不变；应用不发起任何额外网络请求。
 - 选择内置预设、仅填写 Key（并勾选隐私确认）后即可运行嵌入任务并完成文搜图；内置模板校验失败率 0；自定义模板可保存、测试、使用，非法模板被明确拒绝且不产生半配置。
-- 同一根目录切换模型/参数后旧向量保留但不参与新空间搜索；重新嵌入后可搜索到对应图片；清理旧空间后磁盘体积下降。
+- 按 §2.1 区分缓存失效范围。旧空间可切回与单独清理，清理后不再命中且空间可复用。关闭[自动压缩](https://www.sqlite.org/pragma.html#pragma_auto_vacuum)时不承诺数据库文件立即变小，物理压缩单独处理。
 - 修改/删除原图并更新索引后，旧向量不再命中；重新建立后恢复。
 - 远端 401/超时/断网/格式错误/维度不符、本地模型缺失或损坏、图片损坏均给出可读错误或安全降级，不产生误命中、不批量污染失败记录、不泄露密钥。
 - 本地模式无需填写任何 URL/Key 即可完成下载、嵌入与搜索；远端模式在确认隐私风险前无法发送用户图片。
@@ -635,18 +704,18 @@ struct SemanticResult {
 ## 11. 实施阶段
 
 1. **M0 技术验证**
-   - 实测候选远端预设（硅基流动 Qwen3-VL-Embedding-2B/8B、Qwen3-VL-Reranker-2B/8B，以及自建 vLLM 的 OpenAI 兼容接口），固化字段、样例与 `verifiedAt`；确认 base64 data URL 上传限制、批大小、429 行为与常见错误体。
-   - 选 50–100 张真实混合图片对比 2B/8B 召回质量、相似度分布（标定 `minSimilarity` 默认值）、单张耗时/流量与精排收益；据此决定默认预设与 `semanticTopK` 默认值。
+   - 先验证一个后端，跑通选定图库、确认范围、建库、搜索、单项重试和离线清除。按 §3.3 验证真实模态、指令、维度、图片大小限制、频率限制及错误分类。失败的候选不加入内置预设。
+   - 建立 50–100 张可授权使用的混合样图和约 30 条标注中文查询，包含颜色、数量、位置关系、近重复及无匹配。分开调参与验收查询，报告 Recall@10、nDCG@10、无匹配误报率、每张耗时和流量。精排收益以相同候选比较，截图精确文字另与 OCR 对照。
    - 本地 ONNX：选定 1 个中文优先 + 1 个英文轻量图文模型包，导出视觉/文本编码器与分词器，验证输出维度与预处理；在 `tract-onnx` 与 `ort` 间做速度/内存/三平台打包基准，确定运行时与依赖。
    - 验证 `keyring` 在三平台（含 Linux 无 secret service）的行为与降级路径。
-2. **M1 模板、配置与远端嵌入**
-   - `template.rs`、`catalog.rs`、`profile.rs`、`remote.rs`、`preprocess.rs`、`index.rs`、`job.rs`（远端实现）、`search.rs`（召回）、`vector_cache.rs`。
-   - 设置页配置档/模板编辑/测试/隐私确认/Key 管理；嵌入任务入队/进度/取消/清理；语义搜索模式与结果展示（不含精排）；覆盖率提示。
+2. **M1 首个可用后端与图库操作**
+   - 优先落实配置版本、授权、指纹条件写、缓存失效与检索，接入一个实测通过的预设。普通用户用一页完成选图库、建立、重试、清理。技术参数接入开发者选项。
+   - 跑通首个后端后再开放通用模板编辑、校验和自建服务，不把编辑模板作为使用前提。
    - 全部单元测试与假后端全流程测试；README/architecture/state-ownership 更新。
 3. **M2 本地 ONNX 模式**
    - 抽取公共模型包下载/校验/暂存管理（与 OCR 共用或复用其实现）；本地包安装/卸载/进度事件；ONNX 推理与分词器；本地配置档、探针测试、真实冒烟与基准。
 4. **M3 精排与完善**
-   - 精排模板、配置档、手动/自动精排、失败降级；旧空间清理、向量统计与设置页完善；输出维度/MRL 与 f16 体积优化；可选自定义模板导入导出。
+   - 先支持手动精排，验证上传边界、失败回退与收益后再支持自动模式。按验证结果考虑输出维度与可选模板导入导出。
 5. **M4 后续可选项（本期列出不实现）**
    - 查询文本与图片向量批量请求模板、关键词 + 语义混合排序、以图搜图入口、OCR/标签混合嵌入、int8/ANN 索引（仅在真实库规模证明必要时）。
 
@@ -657,8 +726,7 @@ struct SemanticResult {
 - 各内置预设的真实请求/响应字段（以 M0 实测为准；未验证的厂商不内置，只在文档/issue 提供示例）：尤其是图片以 data URL 字符串、content parts 还是 base64 字段传入，以及 rerank 的 query/documents 对象结构、返回顺序与分数是否已归一化（是否需 `scoreTransform: sigmoid`）。
 - 本地模型包具体选型、导出文件、tokenizer 类型、许可证、文件体积与 SHA-256；`tract-onnx` 与 `ort` 的最终取舍及 CI 打包验证。
 - `minSimilarity` 默认值与是否按预设给出；是否需要「分数校准解释」（展示相对排名即可还是必须显示数值）。
-- 语义模式下通配符查询的处理（硬性仅文件名，或提示后按关键词搜索）；搜索模式切换的默认值与文案。
-- 首版是否允许局域网 HTTP 远端（当前设计为默认禁止 + 高级显式确认）以及相应的风险提示措辞。
-- 远端 4xx 导致任务中止的判定细节（首个 4xx 一律中止 vs 区分单图错误），实现时需覆盖假传输测试。
+- 各平台可用的分块大小及 f16 实际收益，何时转为流式读取。
+- 首版是否开放局域网 HTTP（默认禁止），以及各提供方明确可判定为单图失败的错误码。
 - 本地推理是否允许与嵌入任务外的「测试/探针」并发加载（建议互斥复用同一加载实例，避免重复占用内存）。
 - 预设更新提示的展示形式与是否保留「应用新预设并创建新空间」的一键流程。
