@@ -180,6 +180,15 @@ pub fn open_release_url(url: String) -> Result<(), AppError> {
     open_external_url(&url)
 }
 
+/// 用系统默认浏览器打开模型文档等 https 外部链接。
+#[tauri::command]
+pub fn open_web_url(url: String) -> Result<(), AppError> {
+    if !update::is_web_url(&url) {
+        return Err(AppError::new("unsupportedLink"));
+    }
+    open_external_url(&url)
+}
+
 #[cfg(target_os = "windows")]
 fn open_external_url(url: &str) -> Result<(), AppError> {
     use std::os::windows::process::CommandExt;

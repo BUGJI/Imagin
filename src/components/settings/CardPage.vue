@@ -4,6 +4,7 @@ import {
   cardExtMode,
   cardMatchMode,
   cardNameMode,
+  cardScoreMode,
   favoriteButtonMode,
 } from '../../stores/preferences'
 import SettingCard from './SettingCard.vue'
@@ -15,7 +16,7 @@ import SettingRow from './SettingRow.vue'
   <div class="settings-section">
     <SettingPageHeader
       :title="t('settings.pages.card')"
-      :keys="['cardNameMode', 'cardExtMode', 'cardFavMode', 'cardMatchMode']"
+      :keys="['cardNameMode', 'cardExtMode', 'cardFavMode', 'cardMatchMode', 'cardScoreMode']"
     />
 
     <SettingCard :title="t('settings.card.displayCard')">
@@ -42,6 +43,13 @@ import SettingRow from './SettingRow.vue'
       </SettingRow>
       <SettingRow :label="t('settings.card.match')" setting-key="cardMatchMode">
         <el-radio-group v-model="cardMatchMode" :aria-label="t('settings.card.matchAria')">
+          <el-radio-button value="none">{{ t('settings.card.none') }}</el-radio-button>
+          <el-radio-button value="hover">{{ t('settings.card.hover') }}</el-radio-button>
+          <el-radio-button value="always">{{ t('settings.card.always') }}</el-radio-button>
+        </el-radio-group>
+      </SettingRow>
+      <SettingRow :label="t('settings.card.score')" setting-key="cardScoreMode">
+        <el-radio-group v-model="cardScoreMode" :aria-label="t('settings.card.scoreAria')">
           <el-radio-button value="none">{{ t('settings.card.none') }}</el-radio-button>
           <el-radio-button value="hover">{{ t('settings.card.hover') }}</el-radio-button>
           <el-radio-button value="always">{{ t('settings.card.always') }}</el-radio-button>

@@ -18,6 +18,12 @@ fn default_kind() -> String {
     "remote".into()
 }
 
+pub const DEFAULT_MIN_SIMILARITY: f32 = 0.36;
+
+fn default_min_similarity() -> Option<f32> {
+    Some(DEFAULT_MIN_SIMILARITY)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddingProfileConfig {
@@ -40,7 +46,7 @@ pub struct EmbeddingProfileConfig {
     pub max_side: u32,
     pub format: String,
     pub quality: u8,
-    #[serde(default)]
+    #[serde(default = "default_min_similarity")]
     pub min_similarity: Option<f32>,
     /// Snapshot of the built-in local ONNX pack (only for `kind = "local"`).
     #[serde(default)]
@@ -63,7 +69,7 @@ impl EmbeddingProfileConfig {
             max_side: defaults.max_side,
             format: defaults.format.clone(),
             quality: defaults.quality,
-            min_similarity: None,
+            min_similarity: Some(DEFAULT_MIN_SIMILARITY),
             local_pack: None,
             template,
         }
@@ -1375,6 +1381,34 @@ mod tests {
     }
 
     #[test]
+    fn min_similarity_defaults_to_036_and_validates_bounds() {
+        let mut config = preset_config();
+        assert_eq!(config.min_similarity, Some(DEFAULT_MIN_SIMILARITY));
+        assert_eq!(DEFAULT_MIN_SIMILARITY, 0.36);
+
+        // Explicit null disables filtering; missing field falls back to 0.36.
+        config.min_similarity = None;
+        config.validate().unwrap();
+        let mut json = serde_json::to_value(&config).unwrap();
+        assert!(json.get("minSimilarity").is_some_and(|v| v.is_null()));
+        json.as_object_mut().unwrap().remove("minSimilarity");
+        let restored: EmbeddingProfileConfig = serde_json::from_value(json).unwrap();
+        assert_eq!(restored.min_similarity, Some(DEFAULT_MIN_SIMILARITY));
+
+        config.min_similarity = Some(-1.0);
+        config.validate().unwrap();
+        config.min_similarity = Some(1.0);
+        config.validate().unwrap();
+        config.min_similarity = Some(1.01);
+        assert_eq!(
+            config.validate().unwrap_err().detail.as_deref(),
+            Some("invalidMinSimilarity")
+        );
+        config.min_similarity = Some(f32::NAN);
+        assert!(config.validate().is_err());
+    }
+
+    #[test]
     fn cache_keys_follow_change_matrix() {
         let mut config = preset_config();
         let image_key = config.image_key().unwrap();
@@ -1485,6 +1519,23 @@ mod tests {
             })
             .unwrap();
         assert_eq!(renamed.profile.revision, profile.revision);
+        assert!(db
+            .has_embedding_grant(&profile.id, profile.revision, "build", &origin, &root_scope)
+            .unwrap());
+
+        // Threshold-only change neither bumps revision nor revokes grants.
+        let mut threshold_only = config.clone();
+        threshold_only.min_similarity = Some(0.45);
+        let tuned = db
+            .save_embedding_profile(EmbeddingProfileInput {
+                id: Some(profile.id.clone()),
+                name: "Renamed".into(),
+                config: threshold_only,
+            })
+            .unwrap();
+        assert_eq!(tuned.profile.revision, profile.revision);
+        assert!(!tuned.image_key_changed);
+        assert!(!tuned.text_key_changed);
         assert!(db
             .has_embedding_grant(&profile.id, profile.revision, "build", &origin, &root_scope)
             .unwrap());

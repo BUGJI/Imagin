@@ -61,6 +61,8 @@ export const SETTINGS = {
   cardFavMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
   // 搜索命中信息浮层（来源标签、文件名、OCR 摘要）
   cardMatchMode: { type: 'enum', default: 'always', values: ['none', 'hover', 'always'] },
+  // AI 语义搜索结果的相似度分数角标
+  cardScoreMode: { type: 'enum', default: 'none', values: ['none', 'hover', 'always'] },
   lightboxWheelAction: { type: 'enum', default: 'zoom', values: ['zoom', 'navigate'] },
   // 灯箱 Ctrl+C 复制行为：file = 复制原文件；content = 复制图片内容（位图）
   lightboxCopyAction: { type: 'enum', default: 'file', values: ['file', 'content'] },
@@ -121,6 +123,7 @@ export const SETTINGS = {
   embeddingEnabled: { type: 'bool', default: false },
   embeddingProfileId: { type: 'string', default: '' },
   embeddingAutoAfterUpdate: { type: 'bool', default: false },
+  rerankEnabled: { type: 'bool', default: false },
   rerankProfileId: { type: 'string', default: '' },
   rerankMode: { type: 'enum', default: 'off', values: ['off', 'manual', 'auto'] },
   embeddingMemoryMiB: { type: 'number', default: 512, min: 64, max: 4096, precision: 0 },

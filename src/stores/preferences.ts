@@ -41,6 +41,8 @@ export const cardExtMode = useSetting('cardExtMode')
 export const favoriteButtonMode = useSetting('cardFavMode')
 /** 搜索命中信息浮层的显示方式：不显示 / 悬停显示 / 一直显示 */
 export const cardMatchMode = useSetting('cardMatchMode')
+/** AI 语义搜索结果相似度分数的显示方式：不显示 / 悬停显示 / 一直显示 */
+export const cardScoreMode = useSetting('cardScoreMode')
 export const animationsEnabled = useSetting('animationsEnabled')
 export const disableBlur = useSetting('disableBlur')
 export const nativeTitlebar = useSetting('nativeTitlebar')

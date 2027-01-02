@@ -8,6 +8,7 @@ import {
   cardExtMode,
   cardMatchMode,
   cardNameMode,
+  cardScoreMode,
   effectiveFavoriteButtonMode,
   imageBufferLazy,
   imagePreload,
@@ -229,6 +230,7 @@ defineExpose({ focusCard })
         `ext-${cardExtMode}`,
         `fav-${effectiveFavoriteButtonMode}`,
         `match-${cardMatchMode}`,
+        `score-${cardScoreMode}`,
       ]"
       :style="{ height: `${layout.totalHeight}px` }"
     >

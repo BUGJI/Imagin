@@ -655,7 +655,7 @@ pub fn local_profile_config(
         max_side: pack.preprocess.crop_size.clamp(224, 2048),
         format: "jpeg".into(),
         quality: 85,
-        min_similarity: None,
+        min_similarity: Some(crate::embedding::profile::DEFAULT_MIN_SIMILARITY),
         local_pack: Some(pack.clone()),
     }
 }

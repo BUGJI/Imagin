@@ -35,6 +35,7 @@ import {
 } from './library'
 import { setSettingValue, useSetting } from './settings'
 import { toast } from './toast'
+import { DEFAULT_MIN_SIMILARITY } from '../utils/minSimilarity'
 
 interface EmbeddingState {
   catalog: EmbeddingCatalog | null
@@ -71,6 +72,7 @@ export const embeddingAutoAfterUpdate = useSetting('embeddingAutoAfterUpdate')
 export const embeddingProfileId = useSetting('embeddingProfileId', {
   onSaved: () => afterProfileChanged(),
 })
+export const rerankEnabled = useSetting('rerankEnabled')
 export const rerankProfileId = useSetting('rerankProfileId')
 export const rerankMode = useSetting('rerankMode')
 export const rerankTopK = useSetting('rerankTopK')
@@ -158,7 +160,7 @@ export function localConfigFromPack(pack: LocalPackInfo): EmbeddingProfileConfig
     maxSide: template.defaults.maxSide,
     format: 'jpeg',
     quality: 85,
-    minSimilarity: null,
+    minSimilarity: DEFAULT_MIN_SIMILARITY,
     localPack,
   }
 }
@@ -174,7 +176,7 @@ export const activeRerankProfile = computed<RerankProfile | null>(() => {
 })
 
 export const rerankReady = computed(() => {
-  if (rerankMode.value === 'off') return false
+  if (!rerankEnabled.value || rerankMode.value === 'off') return false
   const profile = activeRerankProfile.value
   return !!profile && profile.hasApiKey
 })
@@ -260,15 +262,32 @@ export async function refreshAll(): Promise<void> {
 }
 
 export async function saveProfile(input: EmbeddingProfileInput): Promise<SaveProfileResult> {
+  const previous = input.id
+    ? (embedding.catalog?.profiles.find((profile) => profile.id === input.id) ?? null)
+    : null
+  const previousMin = previous?.config.minSimilarity ?? null
+  const nextMin = input.config.minSimilarity ?? null
+  const thresholdChanged = previous !== null && previousMin !== nextMin
   const result = await api.saveEmbeddingProfile(input)
   await refreshAll()
   if (
-    (result.imageKeyChanged || result.textKeyChanged) &&
+    (result.imageKeyChanged || result.textKeyChanged || thresholdChanged) &&
     embeddingProfileId.value === result.profile.id
   ) {
     refreshSemanticSearch()
   }
   return result
+}
+
+export async function setActiveMinSimilarity(value: number | null): Promise<void> {
+  const profile = activeProfile.value
+  if (!profile) return
+  if ((profile.config.minSimilarity ?? null) === (value ?? null)) return
+  await saveProfile({
+    id: profile.id,
+    name: profile.name,
+    config: { ...profile.config, minSimilarity: value },
+  })
 }
 
 export async function deleteProfile(id: string): Promise<void> {

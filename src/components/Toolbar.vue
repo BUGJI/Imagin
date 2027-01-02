@@ -16,6 +16,7 @@ import {
   PanelLeftOpen,
   Search,
   Settings,
+  Sparkles,
   Sun,
 } from 'lucide-vue-next'
 
@@ -41,7 +42,7 @@ import {
   selectRoot,
   setSearchMode,
 } from '../stores/library'
-import { embeddingReady } from '../stores/embedding'
+import { embeddingEnabled, embeddingReady } from '../stores/embedding'
 import { model as ocrModel, ocrEnabled, downloadPercent } from '../stores/ocr'
 import { ZOOM_MIN, itemZoom, viewMode, zoomMax } from '../stores/preferences'
 import { rootManagerOpen } from '../stores/rootManager'
@@ -78,9 +79,10 @@ const searchTitle = computed(() => {
   return t(ocrEnabled.value ? 'ocr.searchHint' : 'toolbar.searchTitle')
 })
 
-const semanticModeTitle = computed(() =>
-  embeddingReady.value ? t('embedding.modeSemantic') : t('embedding.notConfigured'),
-)
+const searchModeSwitchTitle = computed(() => {
+  if (!embeddingReady.value) return t('embedding.notConfigured')
+  return t('embedding.modeSwitchHint')
+})
 
 const totalText = computed(() => {
   const root = activeRoot.value
@@ -140,6 +142,16 @@ function onSearchKeydown(event: Event | KeyboardEvent): void {
 function focusSearch(): void {
   searchRef.value?.focus()
   searchRef.value?.select()
+}
+
+function onSearchModeChange(value: boolean | string | number): void {
+  if (typeof value !== 'boolean') return
+  setSearchMode(value ? 'semantic' : 'keyword')
+}
+
+function toggleSearchMode(): void {
+  if (!embeddingReady.value) return
+  setSearchMode(library.searchMode === 'semantic' ? 'keyword' : 'semantic')
 }
 
 const themeToggleTitle = computed(() => {
@@ -236,30 +248,25 @@ defineExpose({ focusSearch })
         <span v-if="ocrModel?.downloading" class="tb-meta" role="status">
           {{ t('ocr.downloadProgress', { percent: downloadPercent }) }}
         </span>
-        <div class="search-mode" role="group" :aria-label="t('embedding.searchModeAria')">
-          <button
-            type="button"
-            class="search-mode-btn"
-            :class="{ active: library.searchMode === 'keyword' }"
-            :aria-pressed="library.searchMode === 'keyword'"
-            @click="setSearchMode('keyword')"
-          >
-            {{ t('embedding.modeKeyword') }}
-          </button>
-          <button
-            type="button"
-            class="search-mode-btn"
-            :class="{ active: library.searchMode === 'semantic' }"
-            :aria-pressed="library.searchMode === 'semantic'"
+        <div
+          v-if="embeddingEnabled"
+          class="search-mode-switch"
+          :class="{ active: library.searchMode === 'semantic', disabled: !embeddingReady }"
+          :title="searchModeSwitchTitle"
+        >
+          <span class="search-mode-label" @click="toggleSearchMode">
+            {{ t('embedding.modeSwitch') }}
+          </span>
+          <el-switch
+            class="search-mode-toggle"
+            :model-value="library.searchMode === 'semantic'"
             :disabled="!embeddingReady"
-            :title="semanticModeTitle"
-            @click="setSearchMode('semantic')"
-          >
-            {{ t('embedding.modeSemantic') }}
-          </button>
+            :aria-label="t('embedding.modeSwitch')"
+            @change="onSearchModeChange"
+          />
         </div>
         <button
-          v-if="!embeddingReady"
+          v-if="embeddingEnabled && !embeddingReady"
           type="button"
           class="search-mode-hint"
           :title="t('embedding.notConfigured')"
@@ -271,6 +278,7 @@ defineExpose({ focusSearch })
           ref="searchRef"
           v-model="searchText"
           class="search-box"
+          :class="{ 'semantic-mode': library.searchMode === 'semantic' }"
           :disabled="!activeRoot"
           :placeholder="searchPlaceholder"
           :aria-label="searchPlaceholder"
@@ -281,7 +289,9 @@ defineExpose({ focusSearch })
           @keydown="onSearchKeydown"
         >
           <template #prefix>
-            <el-icon><Search :size="15" /></el-icon>
+            <el-icon>
+              <component :is="library.searchMode === 'semantic' ? Sparkles : Search" :size="15" />
+            </el-icon>
           </template>
         </el-input>
 

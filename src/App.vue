@@ -31,7 +31,15 @@ import TitleBar from './components/TitleBar.vue'
 import Toolbar from './components/Toolbar.vue'
 import { addFolderFlow, addingFolder } from './stores/actions'
 import { removeRootAndCleanup } from './stores/coordinator'
-import { disposeEmbedding, initEmbedding, rerankMode, rerankReady } from './stores/embedding'
+import {
+  activeProfile,
+  disposeEmbedding,
+  initEmbedding,
+  rerankEnabled,
+  rerankMode,
+  rerankReady,
+  setActiveMinSimilarity,
+} from './stores/embedding'
 import { disposeJob, enqueue, initJob, job } from './stores/job'
 import {
   activeRoot,
@@ -81,6 +89,36 @@ const semanticCoverage = computed(() => library.semanticCoverage)
 const semanticErrorText = computed(() =>
   library.semanticError ? errorText(library.semanticError) : '',
 )
+const semanticMinSimilarity = computed<number | null>(
+  () => activeProfile.value?.config.minSimilarity ?? null,
+)
+const semanticThresholdLabel = computed(() =>
+  semanticMinSimilarity.value === null ? '' : semanticMinSimilarity.value.toFixed(2),
+)
+const semanticBelowThreshold = computed(
+  () =>
+    library.searchMode === 'semantic' &&
+    library.query !== '' &&
+    !library.semanticError &&
+    library.semanticCoverage !== null &&
+    library.semanticCoverage.usable > 0 &&
+    semanticMinSimilarity.value !== null,
+)
+
+async function changeSemanticThreshold(value: number | null): Promise<void> {
+  try {
+    await setActiveMinSimilarity(value)
+  } catch (err) {
+    toast.error(err)
+  }
+}
+
+function lowerSemanticThreshold(): void {
+  const current = semanticMinSimilarity.value
+  if (current === null || current <= 0) return
+  const next = [0.45, 0.36, 0.25, 0].find((value) => value < current - 1e-6) ?? 0
+  void changeSemanticThreshold(next)
+}
 const showSemanticBanner = computed(
   () =>
     !booting.value &&
@@ -217,6 +255,7 @@ watch(
     library.semanticRerankLoading,
     library.semanticRerankError,
     imageItems.value.length,
+    rerankEnabled.value,
     rerankMode.value,
     rerankReady.value,
   ],
@@ -228,6 +267,7 @@ watch(
       library.semanticError ||
       !library.semanticSearchId ||
       imageItems.value.length === 0 ||
+      !rerankEnabled.value ||
       rerankMode.value !== 'auto' ||
       !rerankReady.value ||
       library.semanticReranked ||
@@ -372,7 +412,7 @@ function onClosePromptClose(remember: boolean): void {
                 <span v-if="library.semanticStale" class="semantic-banner-warn">
                   {{ t('embedding.staleHint') }}
                 </span>
-                <span v-if="library.semanticReranked" class="semantic-banner-warn">
+                <span v-if="rerankEnabled && library.semanticReranked" class="semantic-banner-warn">
                   {{
                     t('embedding.rerankedWith', {
                       profile: library.semanticRerankProfileName,
@@ -380,16 +420,19 @@ function onClosePromptClose(remember: boolean): void {
                     })
                   }}
                 </span>
-                <span v-if="library.semanticRerankError" class="semantic-banner-warn">
+                <span v-if="rerankEnabled && library.semanticRerankError" class="semantic-banner-warn">
                   {{ t('embedding.rerankFailedHint', { reason: errorText(library.semanticRerankError) }) }}
                 </span>
-                <span v-if="rerankMode === 'auto' && library.semanticRerankLoading" class="settings-desc">
+                <span
+                  v-if="rerankEnabled && rerankMode === 'auto' && library.semanticRerankLoading"
+                  class="settings-desc"
+                >
                   {{ t('embedding.reranking') }}
                 </span>
               </div>
               <div class="semantic-banner-actions">
                 <el-button
-                  v-if="rerankMode === 'manual' && library.semanticSearchId"
+                  v-if="rerankEnabled && rerankMode === 'manual' && library.semanticSearchId"
                   size="small"
                   :loading="library.semanticRerankLoading"
                   :disabled="!rerankReady || library.semanticRerankLoading || library.semanticStale"
@@ -462,6 +505,37 @@ function onClosePromptClose(remember: boolean): void {
                   <el-button type="primary" @click="openSettings('embedding')">
                     {{ t('embedding.openSettings') }}
                   </el-button>
+                </template>
+                <template v-else-if="semanticBelowThreshold">
+                  <div class="state-icon">
+                    <ImageOff :size="34" />
+                  </div>
+                  <h3>{{ t('embedding.belowThresholdTitle') }}</h3>
+                  <p>
+                    {{
+                      t('embedding.belowThresholdDesc', {
+                        query: library.query,
+                        usable: library.semanticCoverage?.usable ?? 0,
+                        total: library.semanticCoverage?.total ?? 0,
+                        threshold: semanticThresholdLabel,
+                      })
+                    }}
+                  </p>
+                  <div class="state-actions">
+                    <el-button
+                      v-if="semanticMinSimilarity !== null && semanticMinSimilarity > 0"
+                      type="primary"
+                      @click="lowerSemanticThreshold"
+                    >
+                      {{ t('embedding.lowerThreshold') }}
+                    </el-button>
+                    <el-button @click="changeSemanticThreshold(null)">
+                      {{ t('embedding.disableFilter') }}
+                    </el-button>
+                    <el-button @click="openSettings('embedding')">
+                      {{ t('embedding.openSettings') }}
+                    </el-button>
+                  </div>
                 </template>
                 <template v-else>
                   <div class="state-icon">

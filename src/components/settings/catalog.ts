@@ -59,7 +59,7 @@ type SettingsSearchKey = SettingKey | string
 export type SettingsSearchKeyType = SettingsSearchKey
 
 interface SettingSearchDefinition {
-  key: SettingKey
+  key: SettingKey | 'minSimilarity'
   section: SettingsSection
 }
 
@@ -97,6 +97,7 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'cardExtMode', section: 'card' },
   { key: 'cardFavMode', section: 'card' },
   { key: 'cardMatchMode', section: 'card' },
+  { key: 'cardScoreMode', section: 'card' },
 
   // ---------- 灯箱 ----------
   { key: 'lightboxWheelAction', section: 'lightbox' },
@@ -114,9 +115,11 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'ocrThreads', section: 'ocr' },
   { key: 'embeddingEnabled', section: 'embedding' },
   { key: 'embeddingProfileId', section: 'embedding' },
+  { key: 'minSimilarity', section: 'embedding' },
   { key: 'embeddingAutoAfterUpdate', section: 'embedding' },
-  { key: 'rerankProfileId', section: 'embedding' },
+  { key: 'rerankEnabled', section: 'embedding' },
   { key: 'rerankMode', section: 'embedding' },
+  { key: 'rerankProfileId', section: 'embedding' },
 
   // ---------- 快捷键 ----------
   { key: 'lightboxCopyAction', section: 'shortcuts' },
@@ -134,11 +137,11 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'imageTallCap', section: 'dev-options' },
   { key: 'thumbFilter', section: 'dev-options' },
   { key: 'thumbSkipMaxBytes', section: 'dev-options' },
-  { key: 'embeddingMemoryMiB', section: 'dev-options' },
-  { key: 'embeddingConcurrency', section: 'dev-options' },
+  { key: 'embeddingQueryCacheSize', section: 'dev-options' },
   { key: 'semanticTopK', section: 'dev-options' },
   { key: 'rerankTopK', section: 'dev-options' },
-  { key: 'embeddingQueryCacheSize', section: 'dev-options' },
+  { key: 'embeddingMemoryMiB', section: 'dev-options' },
+  { key: 'embeddingConcurrency', section: 'dev-options' },
 
   // ---------- 关于 / 更新 ----------
   { key: 'autoCheckUpdates', section: 'about' },

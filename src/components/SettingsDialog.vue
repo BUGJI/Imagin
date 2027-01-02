@@ -102,8 +102,9 @@ function revealPendingSetting(): void {
   if (!key) return
   pendingKey.value = null
   const container = contentRef.value
-  const row = container?.querySelector<HTMLElement>(`[data-setting-key="${key}"]`)
-  if (!container || !row) return
+  const marker = container?.querySelector<HTMLElement>(`[data-setting-key="${key}"]`)
+  if (!container || !marker) return
+  const row = marker.closest<HTMLElement>('.settings-row') ?? marker
   clearHighlight()
   const containerRect = container.getBoundingClientRect()
   const rowRect = row.getBoundingClientRect()

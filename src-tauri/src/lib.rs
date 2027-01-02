@@ -111,6 +111,7 @@ pub fn run() {
             commands::get_job_status,
             commands::check_for_update,
             commands::open_release_url,
+            commands::open_web_url,
             tray::resolve_close_request,
             tray::set_tray_language,
         ])

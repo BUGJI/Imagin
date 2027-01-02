@@ -171,6 +171,11 @@ export function openReleaseUrl(url: string): Promise<void> {
   return invoke<void>('open_release_url', { url })
 }
 
+/** 在系统默认浏览器中打开模型文档等 https 链接 */
+export function openWebUrl(url: string): Promise<void> {
+  return invoke<void>('open_web_url', { url })
+}
+
 export type CloseRequestAction = 'minimizeToTray' | 'close'
 
 /** 响应“询问”关闭模式下的用户选择：隐藏到托盘或退出软件 */

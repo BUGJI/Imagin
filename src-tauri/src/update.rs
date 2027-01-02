@@ -59,6 +59,22 @@ pub fn is_release_url(url: &str) -> bool {
     allowed_tail && url.len() <= 2048 && !url.chars().any(|c| c.is_whitespace() || c.is_control())
 }
 
+/// 允许由系统浏览器打开的文档等外部链接：仅限 https，且不能携带用户信息。
+pub fn is_web_url(url: &str) -> bool {
+    if url.len() > 2048 || url.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return false;
+    }
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or("");
+    !host.is_empty() && !host.starts_with('.') && !host.ends_with('.')
+}
+
 fn empty_result(current_version: &str) -> UpdateCheckResult {
     UpdateCheckResult {
         current_version: current_version.to_string(),
@@ -271,5 +287,20 @@ mod tests {
         assert!(!is_release_url(
             "https://github.com/BUGJI/Imagin/releases/tag/v0.2.0\n"
         ));
+    }
+
+    #[test]
+    fn only_allows_https_web_urls() {
+        assert!(is_web_url("https://huggingface.co/example/model"));
+        assert!(is_web_url("https://docs.example.com:8443/guide?x=1#intro"));
+        assert!(!is_web_url("http://example.com"));
+        assert!(!is_web_url("javascript:alert(1)"));
+        assert!(!is_web_url("https://"));
+        assert!(!is_web_url("https:///path"));
+        assert!(!is_web_url("https://user@example.com"));
+        assert!(!is_web_url("https://example.com/a b"));
+        assert!(!is_web_url("https://example.com/\n"));
+        assert!(!is_web_url("https://.example.com"));
+        assert!(!is_web_url("https://example.com."));
     }
 }

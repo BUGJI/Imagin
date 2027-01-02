@@ -173,35 +173,19 @@ const skipText = computed(() =>
       :class="{ 'is-disabled': disabled }"
     >
       <SettingRow
-        :label="t('settings.dev.embeddingMemory')"
-        :desc="t('settings.dev.embeddingMemoryDesc')"
-        setting-key="embeddingMemoryMiB"
-      >
-        <SettingSlider
-          v-model="embeddingMemoryMiB"
-          :min="64"
-          :max="4096"
-          :step="64"
-          :precision="0"
-          suffix="MiB"
-          :disabled="disabled"
-          :aria-label="t('settings.dev.embeddingMemory')"
-        />
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.dev.embeddingConcurrency')"
-        :desc="t('settings.dev.embeddingConcurrencyDesc')"
-        setting-key="embeddingConcurrency"
+        :label="t('settings.dev.embeddingQueryCacheSize')"
+        :desc="t('settings.dev.embeddingQueryCacheSizeDesc')"
+        setting-key="embeddingQueryCacheSize"
       >
         <el-input-number
-          v-model="embeddingConcurrency"
-          :min="1"
-          :max="8"
+          v-model="embeddingQueryCacheSize"
+          :min="0"
+          :max="512"
           :precision="0"
           :disabled="disabled"
           controls-position="right"
           class="num-input dev-number"
-          :aria-label="t('settings.dev.embeddingConcurrency')"
+          :aria-label="t('settings.dev.embeddingQueryCacheSize')"
         />
       </SettingRow>
       <SettingRow
@@ -237,19 +221,35 @@ const skipText = computed(() =>
         />
       </SettingRow>
       <SettingRow
-        :label="t('settings.dev.embeddingQueryCacheSize')"
-        :desc="t('settings.dev.embeddingQueryCacheSizeDesc')"
-        setting-key="embeddingQueryCacheSize"
+        :label="t('settings.dev.embeddingMemory')"
+        :desc="t('settings.dev.embeddingMemoryDesc')"
+        setting-key="embeddingMemoryMiB"
+      >
+        <SettingSlider
+          v-model="embeddingMemoryMiB"
+          :min="64"
+          :max="4096"
+          :step="64"
+          :precision="0"
+          suffix="MiB"
+          :disabled="disabled"
+          :aria-label="t('settings.dev.embeddingMemory')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.dev.embeddingConcurrency')"
+        :desc="t('settings.dev.embeddingConcurrencyDesc')"
+        setting-key="embeddingConcurrency"
       >
         <el-input-number
-          v-model="embeddingQueryCacheSize"
-          :min="0"
-          :max="512"
+          v-model="embeddingConcurrency"
+          :min="1"
+          :max="8"
           :precision="0"
           :disabled="disabled"
           controls-position="right"
           class="num-input dev-number"
-          :aria-label="t('settings.dev.embeddingQueryCacheSize')"
+          :aria-label="t('settings.dev.embeddingConcurrency')"
         />
       </SettingRow>
     </SettingCard>
