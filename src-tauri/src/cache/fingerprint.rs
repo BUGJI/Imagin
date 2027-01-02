@@ -16,11 +16,6 @@ pub struct FileFingerprint {
 }
 
 impl FileFingerprint {
-    pub const ZERO: Self = Self {
-        size: 0,
-        mtime_ns: 0,
-    };
-
     pub fn from_parts(size: u64, mtime_ns: i64) -> Self {
         Self { size, mtime_ns }
     }

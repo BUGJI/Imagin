@@ -22,10 +22,6 @@ export {
 }
 
 export type ViewMode = SettingValue<'viewMode'>
-/** 卡片上的可选显示项：不显示 / 悬停显示 / 一直显示 */
-export type DisplayMode = SettingValue<'cardFavMode'>
-/** 灯箱滚轮行为：缩放图片 / 切换上一张下一张 */
-export type WheelAction = SettingValue<'lightboxWheelAction'>
 
 /**
  * 界面偏好设置：统一通过 useSetting 持久化到后端 settings 表
@@ -46,8 +42,6 @@ export const cardScoreMode = useSetting('cardScoreMode')
 export const animationsEnabled = useSetting('animationsEnabled')
 export const disableBlur = useSetting('disableBlur')
 export const nativeTitlebar = useSetting('nativeTitlebar')
-/** 关闭主窗口时的行为：询问 / 直接关闭 / 最小化到托盘 */
-export type CloseBehavior = SettingValue<'closeBehavior'>
 export const closeBehavior = useSetting('closeBehavior')
 /** 记住窗口大小、位置与最大化状态，下次启动时恢复 */
 export const rememberWindowState = useSetting('rememberWindowState')
@@ -59,8 +53,6 @@ export const effectiveFavoriteButtonMode = computed(() =>
 )
 export const tagsEnabled = useSetting('tagsEnabled')
 export const wheelAction = useSetting('lightboxWheelAction')
-/** 灯箱 Ctrl+C 复制行为：复制原文件 / 复制图片内容（位图） */
-export type LightboxCopyAction = SettingValue<'lightboxCopyAction'>
 export const lightboxCopyAction = useSetting('lightboxCopyAction')
 
 // ---------- 开发者选项中的可调策略 ----------

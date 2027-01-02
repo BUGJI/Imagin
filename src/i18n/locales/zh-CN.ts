@@ -159,12 +159,7 @@ const zhCN = {
     queryGrantAllowed: '已允许发送查询',
     queryGrantMissing: '未允许发送查询',
     autoAfterUpdate: '索引更新后自动补全新增图片',
-    autoAfterUpdateDesc: '仅对已建立索引且已授权的图库，按增量清单补全新增图片。',
     concurrency: '同时索引图片数',
-    concurrencyDesc:
-      '调高可加快索引，但更占用内存、网络或模型服务资源；修改仅对之后开始的任务生效。',
-    concurrencyRange: '可选 1–{max} 张。',
-    concurrencyLocalMax: '本地模型最多 4 张。',
     imagesUnit: '张',
     autoAddMissingGrants: '{count} 个已建立索引的图库尚未允许自动补全新增图片',
     autoAddReview: '去授权',

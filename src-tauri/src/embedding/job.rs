@@ -21,8 +21,7 @@ use crate::embedding::index::{
 use crate::embedding::local::{self, LocalEngine, LocalModels, LocalPackManifest};
 use crate::embedding::preprocess::prepare_image;
 use crate::embedding::profile::{
-    grant_exists, profile_secret_account, root_scope, EmbeddingProfile, EmbeddingProfileConfig,
-    UpdateManifest,
+    profile_secret_account, root_scope, EmbeddingProfile, UpdateManifest,
 };
 use crate::embedding::remote::{self, RemoteFailure};
 use crate::embedding::secrets;
@@ -274,33 +273,36 @@ fn recheck_target(
     revision: i64,
     image_key: &str,
     scope: &str,
-    grant_purpose: Option<&str>,
+    grant: Option<(&str, &str)>,
     manifest_id: Option<&str>,
 ) -> Result<(), AppError> {
     if !crate::embedding::search::embedding_enabled(&state.db) {
         return Err(AppError::new("embeddingDisabled"));
     }
-    let profile = state
+    if !state
         .db
-        .get_embedding_profile(profile_id)
-        .map_err(AppError::internal)?
-        .ok_or_else(|| AppError::new("embeddingTargetChanged"))?;
-    if profile.revision != revision || profile.image_key != image_key {
+        .embedding_profile_matches_target(profile_id, revision, image_key)?
+    {
         return Err(AppError::new("embeddingTargetChanged"));
     }
-    if let Some(purpose) = grant_purpose {
-        if !grant_exists(&state.db, &profile, purpose, scope)? {
+    if let Some((purpose, origin)) = grant {
+        if !state
+            .db
+            .has_embedding_grant(profile_id, revision, purpose, origin, scope)?
+        {
             return Err(AppError::new("embeddingConsentRequired"));
         }
     }
     if let Some(update_id) = manifest_id {
-        let manifest = state
-            .db
-            .get_update_manifest(update_id)
-            .map_err(AppError::internal)?
-            .ok_or_else(|| AppError::new("embeddingUpdateManifestMissing"))?;
-        if manifest.root_id != root_id || manifest.root_scope != scope {
-            return Err(AppError::new("embeddingTargetChanged"));
+        let found = state.db.update_manifest_scope(update_id)?;
+        match found {
+            None => return Err(AppError::new("embeddingUpdateManifestMissing")),
+            Some((manifest_root_id, manifest_scope))
+                if manifest_root_id != root_id || manifest_scope != scope =>
+            {
+                return Err(AppError::new("embeddingTargetChanged"));
+            }
+            Some(_) => {}
         }
     }
     Ok(())
@@ -621,10 +623,22 @@ fn run_embed(
     } else {
         "build"
     };
+    let grant_origin = if is_local {
+        None
+    } else {
+        Some(profile.config.origin()?)
+    };
     let api_key = if is_local {
         String::new()
     } else {
-        if !grant_exists(&state.db, &profile, grant_purpose, &scope)? {
+        let origin = grant_origin.as_deref().unwrap_or_default();
+        if !state.db.has_embedding_grant(
+            &profile.id,
+            profile.revision,
+            grant_purpose,
+            origin,
+            &scope,
+        )? {
             return Err(AppError::new("embeddingConsentRequired"));
         }
         secrets::get(&profile_secret_account(&profile.id))?
@@ -725,6 +739,8 @@ fn run_embed(
             attempts: 0,
         })
         .collect();
+    let remote_config = Arc::new(profile.config.clone());
+    let remote_key = Arc::new(api_key);
     let mut delayed: Vec<(Instant, WorkItem)> = Vec::new();
     let mut batch: Vec<BatchItem> = Vec::new();
     let mut last_flush = Instant::now();
@@ -773,7 +789,9 @@ fn run_embed(
             profile.revision,
             &profile.image_key,
             &scope,
-            Some(grant_purpose),
+            grant_origin
+                .as_deref()
+                .map(|origin| (grant_purpose, origin)),
             auto_manifest_id.as_deref(),
         ) {
             fatal = Some(err);
@@ -826,8 +844,8 @@ fn run_embed(
             spawned += 1;
             prepared.insert(slot, (item.source, item.attempts));
             let tx = tx.clone();
-            let config: EmbeddingProfileConfig = profile.config.clone();
-            let key = api_key.clone();
+            let config = remote_config.clone();
+            let key = remote_key.clone();
             tauri::async_runtime::spawn(async move {
                 let result = remote::embed_image(&config, &key, &image).await;
                 let _ = tx.send((slot, result));

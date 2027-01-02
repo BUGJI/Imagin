@@ -1,6 +1,6 @@
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use anyhow::{bail, Context, Result};
@@ -29,8 +29,9 @@ pub struct RootRow {
 }
 
 /// 应用级数据库：保存已添加的文件夹和用户设置。
+#[derive(Clone)]
 pub struct AppDb {
-    conn: Mutex<Connection>,
+    conn: Arc<Mutex<Connection>>,
 }
 
 const TAG_SELECT: &str = "SELECT t.id, t.name, t.created_at,
@@ -76,7 +77,7 @@ impl AppDb {
         )?;
         crate::embedding::profile::ensure_schema(&conn)?;
         let db = Self {
-            conn: Mutex::new(conn),
+            conn: Arc::new(Mutex::new(conn)),
         };
         db.migrate_legacy_settings()?;
         Ok(db)

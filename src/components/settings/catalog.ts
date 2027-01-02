@@ -53,11 +53,6 @@ export interface SettingsSearchEntry {
   keywords?: readonly string[]
 }
 
-type SettingsSearchKey = SettingKey | string
-
-/** 搜索索引键：界面设置项或快捷键速查条目 */
-export type SettingsSearchKeyType = SettingsSearchKey
-
 interface SettingSearchDefinition {
   key: SettingKey | 'minSimilarity'
   section: SettingsSection

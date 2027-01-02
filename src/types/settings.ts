@@ -201,8 +201,6 @@ export type SettingValue<K extends SettingKey> =
           ? unknown
           : string
 
-export type SettingSpecOf<K extends SettingKey> = SettingSpec<SettingValue<K>>
-
 // ---------- 缩放常量（原位于 stores/preferences.ts） ----------
 
 /** 缩放滑块最小值（对齐 image_browser：0.5×） */

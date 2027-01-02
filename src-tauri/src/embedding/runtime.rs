@@ -47,7 +47,7 @@ struct SearchState {
 
 struct QueryEntry {
     key: (String, String),
-    vector: Vec<f32>,
+    vector: Arc<[f32]>,
     last_used: u64,
 }
 
@@ -75,12 +75,14 @@ struct LocalEntry {
     engine: Arc<LocalEngine>,
 }
 
+const LOCAL_ENGINE_CACHE: usize = 2;
+
 /// Process-wide embedding runtime caches: vector blocks, text query vectors
-/// and the currently loaded local ONNX pack.
+/// and a small LRU of loaded local ONNX packs.
 pub struct EmbeddingRuntime {
     pub vectors: VectorCache,
     query: Mutex<QueryCache>,
-    local: Mutex<Option<LocalEntry>>,
+    local: Mutex<Vec<LocalEntry>>,
     search: Mutex<SearchState>,
 }
 
@@ -95,34 +97,47 @@ impl EmbeddingRuntime {
         Self {
             vectors: VectorCache::new(),
             query: Mutex::new(QueryCache::default()),
-            local: Mutex::new(None),
+            local: Mutex::new(Vec::new()),
             search: Mutex::new(SearchState { current: None }),
         }
     }
 
-    /// Load or reuse the single cached local engine for a pack id/version.
+    /// Load or reuse a cached local engine for a pack id/version. Model loading
+    /// happens outside the lock so concurrent searches are not serialized.
     pub fn local_engine(
         &self,
         pack: &LocalPackManifest,
         dir: &Path,
     ) -> Result<Arc<LocalEngine>, AppError> {
-        let mut guard = self.local.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some(entry) = guard.as_ref() {
-            if entry.pack_id == pack.id && entry.version == pack.version {
-                return Ok(entry.engine.clone());
+        {
+            let mut guard = self.local.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some(index) = guard
+                .iter()
+                .position(|entry| entry.pack_id == pack.id && entry.version == pack.version)
+            {
+                let entry = guard.remove(index);
+                let engine = entry.engine.clone();
+                guard.insert(0, entry);
+                return Ok(engine);
             }
         }
         let engine = Arc::new(LocalEngine::load(pack, dir)?);
-        *guard = Some(LocalEntry {
-            pack_id: pack.id.clone(),
-            version: pack.version.clone(),
-            engine: engine.clone(),
-        });
+        let mut guard = self.local.lock().unwrap_or_else(|e| e.into_inner());
+        guard.retain(|entry| !(entry.pack_id == pack.id && entry.version == pack.version));
+        guard.insert(
+            0,
+            LocalEntry {
+                pack_id: pack.id.clone(),
+                version: pack.version.clone(),
+                engine: engine.clone(),
+            },
+        );
+        guard.truncate(LOCAL_ENGINE_CACHE);
         Ok(engine)
     }
 
     pub fn clear_local_engine(&self) {
-        *self.local.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        self.local.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
     fn query_lock(&self) -> MutexGuard<'_, QueryCache> {
@@ -142,7 +157,7 @@ impl EmbeddingRuntime {
         }
     }
 
-    pub fn query_get(&self, text_key: &str, query: &str) -> Option<Vec<f32>> {
+    pub fn query_get(&self, text_key: &str, query: &str) -> Option<Arc<[f32]>> {
         let mut guard = self.query_lock();
         guard.tick = guard.tick.wrapping_add(1);
         let tick = guard.tick;
@@ -154,7 +169,7 @@ impl EmbeddingRuntime {
         Some(entry.vector.clone())
     }
 
-    pub fn query_put(&self, text_key: &str, query: &str, vector: Vec<f32>) {
+    pub fn query_put(&self, text_key: &str, query: &str, vector: Arc<[f32]>) {
         let mut guard = self.query_lock();
         if !guard.enabled || guard.capacity == 0 {
             return;
@@ -365,15 +380,15 @@ mod tests {
     fn query_cache_respects_capacity_and_key() {
         let runtime = EmbeddingRuntime::new();
         runtime.configure_query_cache(2);
-        runtime.query_put("k1", "a", vec![1.0]);
-        runtime.query_put("k1", "b", vec![2.0]);
-        assert_eq!(runtime.query_get("k1", "a"), Some(vec![1.0]));
-        runtime.query_put("k1", "c", vec![3.0]);
+        runtime.query_put("k1", "a", vec![1.0].into());
+        runtime.query_put("k1", "b", vec![2.0].into());
+        assert_eq!(runtime.query_get("k1", "a").as_deref(), Some(&[1.0][..]));
+        runtime.query_put("k1", "c", vec![3.0].into());
         assert_eq!(runtime.query_cache_len(), 2);
         assert_eq!(runtime.query_get("k1", "b"), None);
         assert_eq!(runtime.query_get("k2", "a"), None);
         runtime.configure_query_cache(0);
-        runtime.query_put("k1", "d", vec![4.0]);
+        runtime.query_put("k1", "d", vec![4.0].into());
         assert_eq!(runtime.query_get("k1", "d"), None);
         runtime.clear_query_cache();
         assert_eq!(runtime.query_cache_len(), 0);

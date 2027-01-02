@@ -140,10 +140,6 @@ impl Dataset {
         })
     }
 
-    pub fn image_ids(&self) -> HashSet<&str> {
-        self.manifest.images.iter().map(|i| i.id.as_str()).collect()
-    }
-
     pub fn version(&self) -> String {
         self.manifest
             .dataset_version

@@ -256,18 +256,24 @@ export async function refreshCatalog(): Promise<void> {
   embedding.error = ''
 }
 
+let statsRequestSeq = 0
+
 export async function refreshStats(profileId?: string | null): Promise<void> {
   const targetProfile = profileId ?? (embeddingProfileId.value || null)
+  const seq = ++statsRequestSeq
   embedding.statsLoading = true
   try {
     const stats = await api.embeddingStats(targetProfile)
-    // Ignore stale responses for a different profile.
-    if ((targetProfile ?? '') === (embeddingProfileId.value || '')) {
+    // Ignore stale or out-of-order responses.
+    if (
+      seq === statsRequestSeq &&
+      (targetProfile ?? '') === (embeddingProfileId.value || '')
+    ) {
       embedding.stats = stats
       syncCoverageFromStats(stats)
     }
   } finally {
-    embedding.statsLoading = false
+    if (seq === statsRequestSeq) embedding.statsLoading = false
   }
 }
 
@@ -293,9 +299,32 @@ function syncCoverageFromStats(stats: EmbeddingStats): void {
   updateSemanticCoverage(coverage)
 }
 
-export async function refreshAll(): Promise<void> {
-  await refreshCatalog()
-  await refreshStats()
+let refreshAllPromise: Promise<void> | null = null
+let refreshAllQueued = false
+
+export function refreshAll(): Promise<void> {
+  if (refreshAllPromise) {
+    refreshAllQueued = true
+    return refreshAllPromise
+  }
+  const run = async (): Promise<void> => {
+    try {
+      do {
+        refreshAllQueued = false
+        await Promise.all([refreshCatalog(), refreshStats()])
+        // Sync coverage once catalog (and thus activeProfile) is fresh.
+        if (embedding.stats) syncCoverageFromStats(embedding.stats)
+      } while (refreshAllQueued)
+    } finally {
+      refreshAllPromise = null
+      if (refreshAllQueued) {
+        refreshAllQueued = false
+        void refreshAll().catch(() => {})
+      }
+    }
+  }
+  refreshAllPromise = run()
+  return refreshAllPromise
 }
 
 export async function saveProfile(input: EmbeddingProfileInput): Promise<SaveProfileResult> {
@@ -353,10 +382,6 @@ export async function testProfile(
   apiKey?: string,
 ): Promise<EmbeddingTestResult> {
   return api.testEmbeddingProfile(input, apiKey)
-}
-
-export async function refreshVerification(profileId: string): Promise<ProfileVerification | null> {
-  return api.getEmbeddingVerification(profileId)
 }
 
 export async function importVerification(
@@ -476,10 +501,6 @@ export async function useLocalPack(pack: LocalPackInfo): Promise<SaveProfileResu
 
 export async function setActiveProfile(id: string): Promise<void> {
   await setSettingValue('embeddingProfileId', id)
-}
-
-export async function setEnabled(value: boolean): Promise<void> {
-  await setSettingValue('embeddingEnabled', value)
 }
 
 export function targetFor(profile: EmbeddingProfile, rel?: string | null): EmbeddingJobTarget {
@@ -645,10 +666,6 @@ export function disposeEmbedding(): void {
   const offs = unlisteners
   unlisteners = []
   for (const off of offs) void off()
-}
-
-export function embeddingErrorTitle(): string {
-  return embedding.error || t('embedding.loadFailed')
 }
 
 export function notifySessionOnlyKey(): void {

@@ -28,11 +28,6 @@ export async function loadTags(rootId: number | null): Promise<void> {
   }
 }
 
-export function findTag(id: number | null): TagInfo | null {
-  if (id === null) return null
-  return tagState.tags.find((tag) => tag.id === id) ?? null
-}
-
 export async function createTag(rootId: number, name: string): Promise<TagInfo | null> {
   try {
     const tag = await api.createTag(rootId, name)

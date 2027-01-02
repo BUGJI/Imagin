@@ -1315,6 +1315,40 @@ impl AppDb {
         Ok(())
     }
 
+    /// Cheap target check used before every embed dispatch: verifies the profile
+    /// still exists with the frozen revision/image key without parsing config or
+    /// touching the OS keyring.
+    pub fn embedding_profile_matches_target(
+        &self,
+        profile_id: &str,
+        revision: i64,
+        image_key: &str,
+    ) -> Result<bool, AppError> {
+        let conn = self.lock();
+        let found = conn
+            .query_row(
+                "SELECT revision, image_key FROM embedding_profiles WHERE id=?1",
+                [profile_id],
+                |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+            )
+            .optional()
+            .map_err(AppError::internal)?;
+        Ok(matches!(found, Some((r, key)) if r == revision && key == image_key))
+    }
+
+    /// Cheap update-manifest identity check: verifies existence and root scope
+    /// without deserializing the manifest entries array.
+    pub fn update_manifest_scope(&self, id: &str) -> Result<Option<(i64, String)>, AppError> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT root_id, root_scope FROM update_manifests WHERE id=?1",
+            [id],
+            |row| Ok((row.get::<_, i64>(0)?, row.get::<_, String>(1)?)),
+        )
+        .optional()
+        .map_err(AppError::internal)
+    }
+
     pub fn has_embedding_grant(
         &self,
         profile_id: &str,

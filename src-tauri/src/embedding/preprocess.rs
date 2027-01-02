@@ -17,15 +17,19 @@ pub const MAX_UPLOAD_BYTES: usize = 8 * 1024 * 1024;
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreparedImage {
-    pub bytes: Vec<u8>,
     pub mime: String,
     pub base64: String,
-    pub data_url: String,
     pub width: u32,
     pub height: u32,
+    #[cfg(test)]
+    pub bytes: Vec<u8>,
 }
 
 impl PreparedImage {
+    pub fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.base64)
+    }
+
     #[cfg(test)]
     pub fn upload_len(&self) -> usize {
         self.bytes.len()
@@ -124,19 +128,18 @@ pub fn prepare_image(
         return Err(AppError::new("embeddingImageTooLarge"));
     }
     let base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    let data_url = format!("data:{mime};base64,{base64}");
     Ok(PreparedImage {
-        bytes,
         mime: mime.to_string(),
         base64,
-        data_url,
         width,
         height,
+        #[cfg(test)]
+        bytes,
     })
 }
 
 /// Program-generated probe image (no user data) used by profile tests.
-pub fn probe_image() -> Result<PreparedImage, AppError> {
+pub(crate) fn probe_image_bytes() -> Result<Vec<u8>, AppError> {
     let (w, h) = (64u32, 64u32);
     let mut raw = Vec::with_capacity((w * h * 3) as usize);
     for y in 0..h {
@@ -151,14 +154,20 @@ pub fn probe_image() -> Result<PreparedImage, AppError> {
     encoder
         .write_image(&raw, w, h, image::ExtendedColorType::Rgb8)
         .map_err(|e| AppError::with_detail("embeddingUnsupportedImage", e))?;
+    Ok(bytes)
+}
+
+pub fn probe_image() -> Result<PreparedImage, AppError> {
+    let (w, h) = (64u32, 64u32);
+    let bytes = probe_image_bytes()?;
     let base64 = base64::engine::general_purpose::STANDARD.encode(&bytes);
     Ok(PreparedImage {
-        data_url: format!("data:image/jpeg;base64,{base64}"),
-        bytes,
         mime: "image/jpeg".into(),
         base64,
         width: w,
         height: h,
+        #[cfg(test)]
+        bytes,
     })
 }
 
@@ -171,7 +180,7 @@ mod tests {
     fn probe_image_is_decodable_jpeg() {
         let probe = probe_image().unwrap();
         assert_eq!(probe.mime, "image/jpeg");
-        assert!(probe.data_url.starts_with("data:image/jpeg;base64,"));
+        assert!(probe.data_url().starts_with("data:image/jpeg;base64,"));
         let decoded = image::load_from_memory_with_format(&probe.bytes, Fmt::Jpeg).unwrap();
         assert_eq!(decoded.dimensions(), (64, 64));
         assert!(probe.upload_len() <= MAX_UPLOAD_BYTES);
@@ -200,7 +209,7 @@ mod tests {
         let pixel = decoded.to_rgb8().get_pixel(2, 10).0;
         assert!(pixel.iter().all(|c| *c > 200), "pixel: {pixel:?}");
         assert_eq!(
-            prepared.data_url,
+            prepared.data_url(),
             format!("data:image/jpeg;base64,{}", prepared.base64)
         );
     }

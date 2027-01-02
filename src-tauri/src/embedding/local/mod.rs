@@ -7,7 +7,7 @@ pub mod tokenizer;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use image::imageops::FilterType;
@@ -17,7 +17,7 @@ use tauri::{AppHandle, Emitter};
 
 use crate::cache::budget::DecodeBudget;
 use crate::cache::thumb;
-use crate::embedding::preprocess::{composite_white, probe_image};
+use crate::embedding::preprocess::{composite_white, probe_image_bytes};
 use crate::error::AppError;
 use crate::model_pack::{self, PackFile};
 
@@ -366,13 +366,14 @@ pub struct LocalModelProgress {
 }
 
 /// Global single-download manager for built-in local embedding packs.
+#[derive(Clone)]
 pub struct LocalModels {
     root: PathBuf,
     staging: PathBuf,
-    busy: Mutex<Option<String>>,
-    cancel: AtomicBool,
-    downloaded: AtomicU64,
-    total: AtomicU64,
+    busy: Arc<Mutex<Option<String>>>,
+    cancel: Arc<AtomicBool>,
+    downloaded: Arc<AtomicU64>,
+    total: Arc<AtomicU64>,
 }
 
 impl LocalModels {
@@ -383,10 +384,10 @@ impl LocalModels {
         Self {
             root,
             staging,
-            busy: Mutex::new(None),
-            cancel: AtomicBool::new(false),
-            downloaded: AtomicU64::new(0),
-            total: AtomicU64::new(0),
+            busy: Arc::new(Mutex::new(None)),
+            cancel: Arc::new(AtomicBool::new(false)),
+            downloaded: Arc::new(AtomicU64::new(0)),
+            total: Arc::new(AtomicU64::new(0)),
         }
     }
 
@@ -650,8 +651,8 @@ pub fn prepare_local_image(
 }
 
 pub fn probe_local_tensor(pre: &LocalPreprocess) -> Result<Vec<f32>, AppError> {
-    let probe = probe_image()?;
-    let image = image::load_from_memory_with_format(&probe.bytes, image::ImageFormat::Jpeg)
+    let bytes = probe_image_bytes()?;
+    let image = image::load_from_memory_with_format(&bytes, image::ImageFormat::Jpeg)
         .map_err(|e| AppError::with_detail("embeddingUnsupportedImage", e))?;
     prepare_dynamic_image_tensor(&image, pre)
 }

@@ -246,11 +246,6 @@ async function loadFolders(rootId: number): Promise<void> {
   }
 }
 
-export async function refreshFolders(): Promise<void> {
-  const rootId = library.activeRootId
-  if (rootId !== null) await loadFolders(rootId)
-}
-
 function resetSearchImmediately(): void {
   library.query = ''
   searchText.value = ''

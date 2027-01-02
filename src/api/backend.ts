@@ -32,7 +32,6 @@ import type {
   RunningJob,
   SaveProfileResult,
   SaveRerankProfileResult,
-  SavedTemplate,
   SemanticRerankResult,
   SemanticResult,
   TagInfo,
@@ -268,12 +267,6 @@ export function clearSemanticSearch(searchId?: string | null): Promise<void> {
   return invoke<void>('clear_semantic_search', { searchId: searchId ?? null })
 }
 
-export function getEmbeddingVerification(
-  profileId: string,
-): Promise<ProfileVerification | null> {
-  return invoke<ProfileVerification | null>('get_embedding_verification', { profileId })
-}
-
 export function importEmbeddingVerification(
   profileId: string,
   artifact: QualityVerificationArtifact,
@@ -329,19 +322,6 @@ export function testRerankProfile(
   apiKey?: string,
 ): Promise<RerankTestResult> {
   return invoke<RerankTestResult>('test_rerank_profile', { input, apiKey: apiKey ?? null })
-}
-
-export function saveEmbeddingTemplate(
-  id: string | null,
-  kind: string,
-  name: string,
-  templateJson: string,
-): Promise<SavedTemplate> {
-  return invoke<SavedTemplate>('save_embedding_template', { id, kind, name, templateJson })
-}
-
-export function deleteEmbeddingTemplate(id: string): Promise<void> {
-  return invoke<void>('delete_embedding_template', { id })
 }
 
 export async function onEmbeddingIndexChanged(

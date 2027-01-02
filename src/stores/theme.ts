@@ -172,7 +172,6 @@ export const theme = useSetting('theme', { default: systemTheme() })
 export const darkDefaultBlack = useSetting('darkDefaultBlack')
 export const isDark = computed(() => theme.value !== 'light')
 export const accentColor = useSetting('accentColor', { normalize: normalizeAccentSelection })
-export const isCustomAccent = computed(() => normalizeHex(accentColor.value) !== null)
 
 /** 设置页取色器当前显示的颜色：预设跟随明暗主题，自定义颜色保留原始选择 */
 export const currentAccentHex = computed(() => {

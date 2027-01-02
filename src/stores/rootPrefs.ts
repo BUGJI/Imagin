@@ -52,10 +52,6 @@ export function rootDisplayName(root: RootInfo): string {
   return rootAliases.value[root.path] ?? root.name
 }
 
-export function rootAliasOf(path: string): string {
-  return rootAliases.value[path] ?? ''
-}
-
 /** 设置别名；传空字符串恢复原名称 */
 export function setRootAlias(path: string, alias: string): void {
   const trimmed = alias.trim()

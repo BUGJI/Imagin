@@ -110,12 +110,6 @@ pub struct ThresholdCalibration {
     pub summary: Option<String>,
 }
 
-impl ThresholdCalibration {
-    pub fn is_evaluated(&self) -> bool {
-        self.source.eq_ignore_ascii_case("evaluated")
-    }
-}
-
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddingTemplate {
@@ -693,8 +687,13 @@ pub fn render_headers(
 #[derive(Clone, Debug)]
 pub struct ImagePayload<'a> {
     pub base64: &'a str,
-    pub data_url: &'a str,
     pub mime: &'a str,
+}
+
+impl ImagePayload<'_> {
+    fn data_url(&self) -> String {
+        format!("data:{};base64,{}", self.mime, self.base64)
+    }
 }
 
 pub fn render_embedding_image_body(
@@ -704,28 +703,26 @@ pub fn render_embedding_image_body(
     instruction: &str,
     image: &ImagePayload<'_>,
 ) -> Result<String, AppError> {
-    let allowed: HashSet<String> = [
-        MODEL,
-        IMAGE_BASE64,
-        IMAGE_DATA_URL,
-        IMAGE_MIME,
-        INSTRUCTION,
-        DIMENSIONS,
-    ]
-    .into_iter()
-    .map(String::from)
-    .collect();
-    let values = vec![
-        (MODEL.to_string(), model.to_string()),
-        (IMAGE_BASE64.to_string(), image.base64.to_string()),
-        (IMAGE_DATA_URL.to_string(), image.data_url.to_string()),
-        (IMAGE_MIME.to_string(), image.mime.to_string()),
-        (INSTRUCTION.to_string(), instruction.to_string()),
-        (DIMENSIONS.to_string(), dim.to_string()),
-    ];
-    let body = render_body(&request.image_body, &values, &allowed)
-        .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
-    serde_json::from_str::<Value>(&body).map_err(|_| AppError::new("invalidEmbeddingTemplate"))?;
+    let dim_text = dim.to_string();
+    let data_url = request
+        .image_body
+        .contains(IMAGE_DATA_URL)
+        .then(|| image.data_url());
+    let body = render_body_core(
+        &request.image_body,
+        |name| match name {
+            MODEL => Some(model),
+            IMAGE_BASE64 => Some(image.base64),
+            IMAGE_DATA_URL => data_url.as_deref(),
+            IMAGE_MIME => Some(image.mime),
+            INSTRUCTION => Some(instruction),
+            DIMENSIONS => Some(dim_text.as_str()),
+            _ => None,
+        },
+        IMAGE_BODY_ALLOWED,
+        None,
+    )
+    .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
     Ok(body)
 }
 
@@ -736,40 +733,63 @@ pub fn render_embedding_text_body(
     instruction: &str,
     text: &str,
 ) -> Result<String, AppError> {
-    let allowed: HashSet<String> = [MODEL, TEXT, INSTRUCTION, DIMENSIONS]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    let values = vec![
-        (MODEL.to_string(), model.to_string()),
-        (TEXT.to_string(), text.to_string()),
-        (INSTRUCTION.to_string(), instruction.to_string()),
-        (DIMENSIONS.to_string(), dim.to_string()),
-    ];
-    let body = render_body(&request.text_body, &values, &allowed)
-        .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
-    serde_json::from_str::<Value>(&body).map_err(|_| AppError::new("invalidEmbeddingTemplate"))?;
+    let dim_text = dim.to_string();
+    let body = render_body_core(
+        &request.text_body,
+        |name| match name {
+            MODEL => Some(model),
+            TEXT => Some(text),
+            INSTRUCTION => Some(instruction),
+            DIMENSIONS => Some(dim_text.as_str()),
+            _ => None,
+        },
+        TEXT_BODY_ALLOWED,
+        None,
+    )
+    .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
     Ok(body)
 }
 
-fn render_body(
+fn raw_placeholder(name: &str) -> bool {
+    matches!(
+        name,
+        DIMENSIONS | DOCUMENTS | IMAGE_BASE64 | IMAGE_DATA_URL | IMAGE_MIME
+    )
+}
+
+fn render_body_core<'a, F>(
     template: &str,
-    values: &[(String, String)],
-    allowed: &HashSet<String>,
-) -> Result<String, String> {
-    let raw: HashSet<&str> = [DIMENSIONS, DOCUMENTS].into_iter().collect();
-    let mut out = String::with_capacity(template.len());
+    lookup: F,
+    allowed: &[&str],
+    documents: Option<&[String]>,
+) -> Result<String, String>
+where
+    F: Fn(&str) -> Option<&'a str>,
+{
+    let extra = documents.map_or(0, |docs| docs.iter().map(|d| d.len() + 1).sum());
+    let mut out = String::with_capacity(template.len().saturating_add(extra));
     for token in tokenize(template)? {
         match token {
             Token::Literal(text) => out.push_str(&text),
             Token::Placeholder(name) => {
-                if !allowed.contains(&name) {
+                if !allowed.contains(&name.as_str()) {
                     return Err(format!("placeholderNotAllowed:{name}"));
                 }
-                let Some((_, value)) = values.iter().find(|(key, _)| key == &name) else {
+                if name == DOCUMENTS {
+                    if let Some(documents) = documents {
+                        for (index, doc) in documents.iter().enumerate() {
+                            if index > 0 {
+                                out.push(',');
+                            }
+                            out.push_str(doc);
+                        }
+                        continue;
+                    }
+                }
+                let Some(value) = lookup(&name) else {
                     return Err(format!("placeholderMissing:{name}"));
                 };
-                if raw.contains(name.as_str()) {
+                if raw_placeholder(&name) {
                     out.push_str(value);
                 } else {
                     out.push_str(&json_escape(value));
@@ -779,6 +799,37 @@ fn render_body(
     }
     Ok(out)
 }
+
+fn render_body(
+    template: &str,
+    values: &[(String, String)],
+    allowed: &HashSet<String>,
+) -> Result<String, String> {
+    let allowed: Vec<&str> = allowed.iter().map(String::as_str).collect();
+    render_body_core(
+        template,
+        |name| {
+            values
+                .iter()
+                .find(|(key, _)| key == name)
+                .map(|(_, value)| value.as_str())
+        },
+        &allowed,
+        None,
+    )
+}
+
+const IMAGE_BODY_ALLOWED: &[&str] = &[
+    MODEL,
+    IMAGE_BASE64,
+    IMAGE_DATA_URL,
+    IMAGE_MIME,
+    INSTRUCTION,
+    DIMENSIONS,
+];
+const TEXT_BODY_ALLOWED: &[&str] = &[MODEL, TEXT, INSTRUCTION, DIMENSIONS];
+const DOCUMENT_ALLOWED: &[&str] = &[IMAGE_BASE64, IMAGE_DATA_URL, IMAGE_MIME];
+const RERANK_BODY_ALLOWED: &[&str] = &[MODEL, QUERY, DOCUMENTS, INSTRUCTION];
 
 fn sample_values(
     model: &str,
@@ -901,7 +952,6 @@ impl RerankTemplate {
             &self.request.document_template,
             &ImagePayload {
                 base64: "AA==",
-                data_url: "data:image/jpeg;base64,AA==",
                 mime: "image/jpeg",
             },
         )
@@ -933,18 +983,19 @@ impl RerankTemplate {
 }
 
 pub fn render_document(template: &str, image: &ImagePayload<'_>) -> Result<String, AppError> {
-    let allowed: HashSet<String> = [IMAGE_BASE64, IMAGE_DATA_URL, IMAGE_MIME]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    let values = vec![
-        (IMAGE_BASE64.to_string(), image.base64.to_string()),
-        (IMAGE_DATA_URL.to_string(), image.data_url.to_string()),
-        (IMAGE_MIME.to_string(), image.mime.to_string()),
-    ];
-    let doc = render_body(template, &values, &allowed)
-        .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
-    serde_json::from_str::<Value>(&doc).map_err(|_| AppError::new("invalidEmbeddingTemplate"))?;
+    let data_url = template.contains(IMAGE_DATA_URL).then(|| image.data_url());
+    let doc = render_body_core(
+        template,
+        |name| match name {
+            IMAGE_BASE64 => Some(image.base64),
+            IMAGE_DATA_URL => data_url.as_deref(),
+            IMAGE_MIME => Some(image.mime),
+            _ => None,
+        },
+        DOCUMENT_ALLOWED,
+        None,
+    )
+    .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
     Ok(doc)
 }
 
@@ -966,22 +1017,21 @@ pub fn render_rerank_body(
             "noCandidates",
         ));
     }
-    let allowed: HashSet<String> = [MODEL, QUERY, DOCUMENTS, INSTRUCTION]
-        .into_iter()
-        .map(String::from)
-        .collect();
-    let values = vec![
-        (MODEL.to_string(), model.to_string()),
-        (QUERY.to_string(), query.to_string()),
-        (INSTRUCTION.to_string(), instruction.to_string()),
-        (DOCUMENTS.to_string(), documents.join(",")),
-    ];
-    let body = render_body(&template.request.body, &values, &allowed)
-        .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
+    let body = render_body_core(
+        &template.request.body,
+        |name| match name {
+            MODEL => Some(model),
+            QUERY => Some(query),
+            INSTRUCTION => Some(instruction),
+            _ => None,
+        },
+        RERANK_BODY_ALLOWED,
+        Some(documents),
+    )
+    .map_err(|e| AppError::with_detail("invalidEmbeddingTemplate", e))?;
     if body.len() > MAX_RERANK_REQUEST_BYTES {
         return Err(AppError::new("rerankRequestTooLarge"));
     }
-    serde_json::from_str::<Value>(&body).map_err(|_| AppError::new("rerankInvalidResponse"))?;
     Ok(body)
 }
 
@@ -1337,7 +1387,6 @@ mod tests {
             "doc",
             &ImagePayload {
                 base64: "AA==",
-                data_url: "data:image/jpeg;base64,AA==",
                 mime: "image/jpeg",
             },
         )
@@ -1431,7 +1480,6 @@ mod tests {
             &template.request.document_template,
             &ImagePayload {
                 base64: "AA==",
-                data_url: "data:image/jpeg;base64,AA==",
                 mime: "image/jpeg",
             },
         )

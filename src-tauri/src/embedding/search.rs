@@ -1,6 +1,8 @@
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
+use rayon::prelude::*;
 use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 
@@ -10,13 +12,13 @@ use crate::cache::fingerprint::FileFingerprint;
 use crate::db::AppDb;
 use crate::embedding::index::{coverage_readonly, Coverage};
 use crate::embedding::local::{self, LocalModels};
-use crate::embedding::preprocess::prepare_image;
+use crate::embedding::preprocess::{prepare_image, PreparedImage};
 use crate::embedding::profile::{
     grant_exists, profile_secret_account, rerank_grant_max_items, rerank_profile_secret_account,
-    root_scope, EmbeddingProfile, RerankProfile,
+    root_scope, EmbeddingProfile, RerankProfile, RerankProfileConfig,
 };
 use crate::embedding::remote;
-use crate::embedding::runtime::SnapshotCandidate;
+use crate::embedding::runtime::{SearchSnapshotView, SnapshotCandidate};
 use crate::embedding::secrets;
 use crate::embedding::vector_cache::{recall_root, VectorHit};
 use crate::error::AppError;
@@ -126,29 +128,25 @@ struct AssembledHit {
 }
 
 fn assemble_hits(roots: &HashMap<i64, PathBuf>, hits: &[VectorHit]) -> Vec<AssembledHit> {
-    let mut conns: HashMap<i64, rusqlite::Connection> = HashMap::new();
-    let mut columns: HashMap<i64, String> = HashMap::new();
+    let mut conns: HashMap<i64, Option<(rusqlite::Connection, String)>> = HashMap::new();
     let mut out = Vec::with_capacity(hits.len());
     for hit in hits {
         let Some(path) = roots.get(&hit.root_id) else {
             continue;
         };
-        if let std::collections::hash_map::Entry::Vacant(slot) = conns.entry(hit.root_id) {
-            let Some(conn) = open_readonly(path) else {
-                continue;
-            };
-            let cols = image_columns(&conn);
-            columns.insert(hit.root_id, cols);
-            slot.insert(conn);
-        }
-        let Some(conn) = conns.get(&hit.root_id) else {
+        let entry = conns.entry(hit.root_id).or_insert_with(|| {
+            open_readonly(path).map(|conn| {
+                let cols = image_columns(&conn);
+                let sql =
+                    format!("SELECT {cols} FROM files WHERE rel=?1 AND size=?2 AND mtime_ns=?3");
+                (conn, sql)
+            })
+        });
+        let Some((conn, sql)) = entry else {
             continue;
         };
-        let cols = columns.get(&hit.root_id).map(String::as_str).unwrap_or("");
-        let sql = format!("SELECT {cols} FROM files WHERE rel=?1 AND size=?2 AND mtime_ns=?3");
-        let item = conn
-            .query_row(
-                &sql,
+        let item = conn.prepare_cached(sql).ok().and_then(|mut stmt| {
+            stmt.query_row(
                 params![
                     hit.rel.as_str(),
                     i64::try_from(hit.size).unwrap_or(i64::MAX),
@@ -156,8 +154,11 @@ fn assemble_hits(roots: &HashMap<i64, PathBuf>, hits: &[VectorHit]) -> Vec<Assem
                 ],
                 |row| map_image(row, hit.root_id),
             )
-            .optional();
-        if let Ok(Some(item)) = item {
+            .optional()
+            .ok()
+            .flatten()
+        });
+        if let Some(item) = item {
             out.push(AssembledHit {
                 root_id: hit.root_id,
                 rel: hit.rel.clone(),
@@ -178,18 +179,39 @@ fn hit_from(candidate: &SnapshotCandidate, score: f32) -> SemanticHit {
     }
 }
 
-/// Semantic search command implementation: validate config, check coverage
-/// before any network request, obtain query vector (cache or remote), recall
-/// read-only vectors and reassemble verified image metadata.
-pub async fn search_semantic(
+async fn blocking<T, F>(f: F) -> Result<T, AppError>
+where
+    T: Send + 'static,
+    F: FnOnce() -> Result<T, AppError> + Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(f)
+        .await
+        .map_err(AppError::internal)?
+}
+
+struct SearchContext {
+    query: String,
+    profile: EmbeddingProfile,
+    text_key: String,
+    dim: u32,
+    online: Vec<(i64, PathBuf)>,
+    usable_by_root: HashMap<i64, u64>,
+    skipped_roots: Vec<i64>,
+    scope_by_root: HashMap<i64, String>,
+    coverage: SemanticCoverage,
+}
+
+enum SearchPrep {
+    Empty(SemanticResult),
+    Ready(SearchContext, Arc<[f32]>),
+    Remote(SearchContext, String),
+}
+
+fn prepare_search(
     state: &AppState,
     models: &LocalModels,
-    query: String,
-) -> Result<SemanticResult, AppError> {
-    let query = query.trim().to_string();
-    if query.is_empty() {
-        return Err(AppError::new("embeddingQueryEmpty"));
-    }
+    query: &str,
+) -> Result<SearchPrep, AppError> {
     if !embedding_enabled(&state.db) {
         return Err(AppError::new("embeddingDisabled"));
     }
@@ -242,65 +264,82 @@ pub async fn search_semantic(
             64,
             4096,
         ));
-        return Ok(SemanticResult {
+        return Ok(SearchPrep::Empty(SemanticResult {
             items: Vec::new(),
-            image_key: profile.image_key.clone(),
+            image_key: profile.image_key,
             search_id: None,
-            profile_name: profile.name.clone(),
+            profile_name: profile.name,
             coverage,
             skipped_roots,
-        });
+        }));
     }
 
-    // Step 2: query vector cache or one remote request.
-    let cache_capacity = setting_usize(&state.db, "embeddingQueryCacheSize", 128, 0, 512);
-    state.embedding.configure_query_cache(cache_capacity);
-    let vector = if let Some(cached) = state.embedding.query_get(&text_key, &query) {
-        cached
-    } else {
-        let vector = if profile.config.is_local() {
-            let pack = profile.config.local_pack.as_ref().ok_or_else(|| {
-                AppError::with_detail("invalidEmbeddingTemplate", "localPackRequired")
-            })?;
-            let dir = models
-                .installed_dir(pack)
-                .ok_or_else(|| AppError::new("embeddingModelNotInstalled"))?;
-            let engine = state.embedding.local_engine(pack, &dir)?;
-            let query_text =
-                local::local_query_text(pack, &profile.config.query_instruction, &query);
-            engine.embed_text(&query_text)?
-        } else {
-            if !grant_exists(&state.db, &profile, "query", "")? {
-                return Err(AppError::new("embeddingConsentRequired"));
-            }
-            let api_key = secrets::get(&profile_secret_account(&profile.id))?
-                .ok_or_else(|| AppError::new("embeddingApiKeyMissing"))?;
-            remote::embed_text(&profile.config, &api_key, &query)
-                .await
-                .map_err(|failure| failure.error)?
-        };
-        state.embedding.query_put(&text_key, &query, vector.clone());
-        vector
+    let ctx = SearchContext {
+        query: query.to_string(),
+        profile,
+        text_key,
+        dim,
+        online,
+        usable_by_root,
+        skipped_roots,
+        scope_by_root,
+        coverage,
     };
 
+    // Step 2: query vector cache or prepare one remote/local request.
+    let cache_capacity = setting_usize(&state.db, "embeddingQueryCacheSize", 128, 0, 512);
+    state.embedding.configure_query_cache(cache_capacity);
+    if let Some(cached) = state.embedding.query_get(&ctx.text_key, query) {
+        return Ok(SearchPrep::Ready(ctx, cached));
+    }
+    if ctx.profile.config.is_local() {
+        let pack = ctx.profile.config.local_pack.as_ref().ok_or_else(|| {
+            AppError::with_detail("invalidEmbeddingTemplate", "localPackRequired")
+        })?;
+        let dir = models
+            .installed_dir(pack)
+            .ok_or_else(|| AppError::new("embeddingModelNotInstalled"))?;
+        let engine = state.embedding.local_engine(pack, &dir)?;
+        let query_text =
+            local::local_query_text(pack, &ctx.profile.config.query_instruction, &ctx.query);
+        let vector: Arc<[f32]> = engine.embed_text(&query_text)?.into();
+        state
+            .embedding
+            .query_put(&ctx.text_key, query, vector.clone());
+        Ok(SearchPrep::Ready(ctx, vector))
+    } else {
+        if !grant_exists(&state.db, &ctx.profile, "query", "")? {
+            return Err(AppError::new("embeddingConsentRequired"));
+        }
+        let api_key = secrets::get(&profile_secret_account(&ctx.profile.id))?
+            .ok_or_else(|| AppError::new("embeddingApiKeyMissing"))?;
+        Ok(SearchPrep::Remote(ctx, api_key))
+    }
+}
+
+fn finish_search(
+    state: &AppState,
+    ctx: SearchContext,
+    vector: Arc<[f32]>,
+) -> Result<SemanticResult, AppError> {
     // Step 3: read-only recall across roots with a bounded vector cache.
     let memory_mib = setting_u32(&state.db, "embeddingMemoryMiB", 512, 64, 4096);
     state.embedding.vectors.set_budget_mib(memory_mib);
     let top_k = setting_usize(&state.db, "semanticTopK", 60, 10, 200);
     let mut all_hits: Vec<VectorHit> = Vec::new();
-    for (root_id, path) in &online {
-        if usable_by_root.get(root_id).copied().unwrap_or(0) == 0 {
+    for (root_id, path) in &ctx.online {
+        if ctx.usable_by_root.get(root_id).copied().unwrap_or(0) == 0 {
             continue;
         }
         let hits = recall_root(
             &state.embedding.vectors,
             *root_id,
             path,
-            &profile.image_key,
-            dim,
+            &ctx.profile.image_key,
+            ctx.dim,
             &vector,
             top_k,
-            min_similarity(&profile),
+            min_similarity(&ctx.profile),
         );
         all_hits.extend(hits);
     }
@@ -308,12 +347,12 @@ pub async fn search_semantic(
     all_hits.truncate(top_k);
 
     // Step 4: reassemble metadata with fingerprint verification.
-    let root_paths: HashMap<i64, std::path::PathBuf> = online.into_iter().collect();
+    let root_paths: HashMap<i64, std::path::PathBuf> = ctx.online.iter().cloned().collect();
     let assembled = assemble_hits(&root_paths, &all_hits);
     let mut candidates = Vec::with_capacity(assembled.len());
     let mut items = Vec::with_capacity(assembled.len());
     for hit in assembled {
-        let Some(scope) = scope_by_root.get(&hit.root_id).cloned() else {
+        let Some(scope) = ctx.scope_by_root.get(&hit.root_id).cloned() else {
             continue;
         };
         items.push(SemanticHit {
@@ -334,21 +373,61 @@ pub async fn search_semantic(
         None
     } else {
         Some(state.embedding.set_search_snapshot(
-            query.clone(),
-            profile.id.clone(),
-            profile.revision,
-            profile.image_key.clone(),
+            ctx.query.clone(),
+            ctx.profile.id.clone(),
+            ctx.profile.revision,
+            ctx.profile.image_key.clone(),
             candidates,
         ))
     };
     Ok(SemanticResult {
         items,
-        image_key: profile.image_key.clone(),
+        image_key: ctx.profile.image_key.clone(),
         search_id,
-        profile_name: profile.name.clone(),
-        coverage,
-        skipped_roots,
+        profile_name: ctx.profile.name.clone(),
+        coverage: ctx.coverage,
+        skipped_roots: ctx.skipped_roots,
     })
+}
+
+/// Semantic search command implementation: validate config, check coverage
+/// before any network request, obtain query vector (cache or remote), recall
+/// read-only vectors and reassemble verified image metadata.
+pub async fn search_semantic(
+    state: &AppState,
+    models: &LocalModels,
+    query: String,
+) -> Result<SemanticResult, AppError> {
+    let query = query.trim().to_string();
+    if query.is_empty() {
+        return Err(AppError::new("embeddingQueryEmpty"));
+    }
+    let state = state.clone();
+    let models = models.clone();
+    let prep_query = query.clone();
+    let prep_state = state.clone();
+    let prep = blocking(move || prepare_search(&prep_state, &models, &prep_query)).await?;
+    match prep {
+        SearchPrep::Empty(result) => Ok(result),
+        SearchPrep::Ready(ctx, vector) => {
+            let state_finish = state.clone();
+            blocking(move || finish_search(&state_finish, ctx, vector)).await
+        }
+        SearchPrep::Remote(ctx, api_key) => {
+            let vector: Arc<[f32]> = remote::embed_text(&ctx.profile.config, &api_key, &ctx.query)
+                .await
+                .map_err(|failure| failure.error)?
+                .into();
+            let state_finish = state.clone();
+            blocking(move || {
+                state_finish
+                    .embedding
+                    .query_put(&ctx.text_key, &ctx.query, vector.clone());
+                finish_search(&state_finish, ctx, vector)
+            })
+            .await
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -449,16 +528,23 @@ fn active_embedding_matches(
         && profile.image_key == snapshot.image_key)
 }
 
-/// Rerank the current short-lived search snapshot. Only backend-issued search
-/// ids are accepted; candidates are re-authorized, re-verified and re-read
-/// after grants pass. On any failure the caller keeps the recall order.
-pub async fn rerank_semantic(
-    state: &AppState,
-    search_id: String,
-) -> Result<SemanticRerankResult, AppError> {
+struct RerankPrep {
+    snapshot: SearchSnapshotView,
+    count: usize,
+    rerank_id: String,
+    rerank_config: RerankProfileConfig,
+    rerank_name: String,
+    revision: i64,
+    origin: String,
+    api_key: String,
+    images: Vec<PreparedImage>,
+    roots: HashMap<i64, (String, PathBuf)>,
+}
+
+fn prepare_rerank(state: &AppState, search_id: &str) -> Result<RerankPrep, AppError> {
     let snapshot = state
         .embedding
-        .search_snapshot(&search_id)
+        .search_snapshot(search_id)
         .ok_or_else(|| AppError::new("embeddingSearchExpired"))?;
     if !active_embedding_matches(state, &snapshot)? {
         return Err(AppError::new("embeddingSearchExpired"));
@@ -531,29 +617,28 @@ pub async fn rerank_semantic(
         .unwrap_or(1024)
         .max(64);
     let budget = DecodeBudget::new(u64::from(budget_mb) * 1024 * 1024);
-    let mut images = Vec::with_capacity(count);
-    for (index, candidate) in snapshot.candidates[..count].iter().enumerate() {
-        let path = &paths[index];
-        let image = prepare_image(
-            path,
-            &budget,
-            effective.defaults.max_side,
-            &effective.defaults.format,
-            effective.defaults.quality,
-        )?;
-        // Re-verify after reading: the file must not have changed while preparing.
-        let Some((_, root_canonical)) = roots.get(&candidate.root_id) else {
-            return Err(AppError::new("embeddingSearchExpired"));
-        };
-        if verify_candidate(root_canonical, candidate).is_none() {
-            return Err(AppError::new("embeddingSearchExpired"));
-        }
-        images.push(image);
-    }
+    let max_side = effective.defaults.max_side;
+    let format = effective.defaults.format.clone();
+    let quality = effective.defaults.quality;
+    let images: Vec<PreparedImage> = snapshot.candidates[..count]
+        .par_iter()
+        .enumerate()
+        .map(|(index, candidate)| -> Result<PreparedImage, AppError> {
+            let image = prepare_image(&paths[index], &budget, max_side, &format, quality)?;
+            // Re-verify after reading: the file must not have changed while preparing.
+            let Some((_, root_canonical)) = roots.get(&candidate.root_id) else {
+                return Err(AppError::new("embeddingSearchExpired"));
+            };
+            if verify_candidate(root_canonical, candidate).is_none() {
+                return Err(AppError::new("embeddingSearchExpired"));
+            }
+            Ok(image)
+        })
+        .collect::<Result<Vec<_>, AppError>>()?;
 
     // Re-check snapshot, active embedding profile, rerank profile and grants
     // immediately before sending. Unauthorized or stale requests send nothing.
-    if state.embedding.search_snapshot(&search_id).is_none()
+    if !state.embedding.search_snapshot_exists(search_id)
         || !active_embedding_matches(state, &snapshot)?
     {
         return Err(AppError::new("embeddingSearchExpired"));
@@ -579,39 +664,61 @@ pub async fn rerank_semantic(
         .filter(|key| !key.is_empty())
         .ok_or_else(|| AppError::new("embeddingApiKeyMissing"))?;
 
-    if mode == "auto" && !state.embedding.mark_auto_rerank(&search_id) {
-        return if state.embedding.search_snapshot_exists(&search_id) {
+    if mode == "auto" && !state.embedding.mark_auto_rerank(search_id) {
+        return if state.embedding.search_snapshot_exists(search_id) {
             Err(AppError::new("rerankAlreadyAttempted"))
         } else {
             Err(AppError::new("embeddingSearchExpired"))
         };
     }
 
-    let scores = remote::rerank_images(&current_rerank.config, &api_key, &snapshot.query, &images)
-        .await
-        .map_err(|failure| failure.error)?;
+    Ok(RerankPrep {
+        snapshot,
+        count,
+        rerank_id: rerank_id.to_string(),
+        rerank_config: current_rerank.config,
+        rerank_name: rerank_profile.name,
+        revision,
+        origin,
+        api_key,
+        images,
+        roots,
+    })
+}
 
+fn rerank_finish(
+    state: &AppState,
+    search_id: &str,
+    prep: RerankPrep,
+    scores: Vec<f32>,
+) -> Result<SemanticRerankResult, AppError> {
     // Discard late responses after a new query, revoke or target change.
-    if state.embedding.search_snapshot(&search_id).is_none()
-        || !active_embedding_matches(state, &snapshot)?
+    if !state.embedding.search_snapshot_exists(search_id)
+        || !active_embedding_matches(state, &prep.snapshot)?
     {
         return Err(AppError::new("embeddingSearchExpired"));
     }
     let latest_rerank = state
         .db
-        .get_rerank_profile(rerank_id)
+        .get_rerank_profile(&prep.rerank_id)
         .map_err(AppError::internal)?
         .ok_or_else(|| AppError::new("embeddingTargetChanged"))?;
-    if latest_rerank.revision != revision || latest_rerank.config.origin()? != origin {
+    if latest_rerank.revision != prep.revision || latest_rerank.config.origin()? != prep.origin {
         return Err(AppError::new("embeddingTargetChanged"));
     }
     validate_rerank_profile_and_grants(
         state,
         &latest_rerank,
-        &snapshot.candidates[..count],
-        &roots,
+        &prep.snapshot.candidates[..prep.count],
+        &prep.roots,
     )?;
 
+    let RerankPrep {
+        snapshot,
+        count,
+        rerank_name,
+        ..
+    } = prep;
     let mut ranked: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
     ranked.sort_by(|(ia, sa), (ib, sb)| {
         sb.partial_cmp(sa)
@@ -626,12 +733,35 @@ pub async fn rerank_semantic(
         items.push(hit_from(candidate, candidate.score));
     }
     Ok(SemanticRerankResult {
-        search_id,
+        search_id: search_id.to_string(),
         items,
         reranked_count: count,
-        rerank_profile_name: rerank_profile.name,
+        rerank_profile_name: rerank_name,
         image_key: snapshot.image_key,
     })
+}
+
+/// Rerank the current short-lived search snapshot. Only backend-issued search
+/// ids are accepted; candidates are re-authorized, re-verified and re-read
+/// after grants pass. On any failure the caller keeps the recall order.
+pub async fn rerank_semantic(
+    state: &AppState,
+    search_id: String,
+) -> Result<SemanticRerankResult, AppError> {
+    let state = state.clone();
+    let prepare_state = state.clone();
+    let prepare_id = search_id.clone();
+    let prep = blocking(move || prepare_rerank(&prepare_state, &prepare_id)).await?;
+    let scores = remote::rerank_images(
+        &prep.rerank_config,
+        &prep.api_key,
+        &prep.snapshot.query,
+        &prep.images,
+    )
+    .await
+    .map_err(|failure| failure.error)?;
+    let finish_state = state;
+    blocking(move || rerank_finish(&finish_state, &search_id, prep, scores)).await
 }
 
 #[cfg(test)]

@@ -92,22 +92,6 @@ const advancedMode = computed(() => setupMode.value === 'advanced')
 // 本地模型后端固定限制为最多 4 并发，界面最大值与提示跟随当前配置。
 const concurrencyMax = computed(() => (isLocalProfile(activeProfile.value) ? 4 : 8))
 
-const autoAfterUpdateDescText = computed(() => {
-  const desc = t('embedding.autoAfterUpdateDesc')
-  return embeddingEnabled.value ? desc : `${desc} ${t('embedding.disabledHint')}`
-})
-
-const concurrencyDescText = computed(() => {
-  const parts = [t('embedding.concurrencyDesc')]
-  parts.push(
-    isLocalProfile(activeProfile.value)
-      ? t('embedding.concurrencyLocalMax')
-      : t('embedding.concurrencyRange', { max: concurrencyMax.value }),
-  )
-  if (!embeddingEnabled.value) parts.push(t('embedding.disabledHint'))
-  return parts.join(' ')
-})
-
 function setConcurrency(next: number): void {
   const clamped = Math.min(concurrencyMax.value, Math.max(1, Math.round(next)))
   embeddingConcurrency.value = clamped
@@ -1435,7 +1419,6 @@ function shortKey(key: string): string {
       <SettingRow
         class="embedding-auto-row"
         :label="t('embedding.autoAfterUpdate')"
-        :desc="autoAfterUpdateDescText"
         setting-key="embeddingAutoAfterUpdate"
       >
         <el-switch
@@ -1446,7 +1429,6 @@ function shortKey(key: string): string {
       </SettingRow>
       <SettingRow
         :label="t('embedding.concurrency')"
-        :desc="concurrencyDescText"
         setting-key="embeddingConcurrency"
       >
         <div class="setting-inline">

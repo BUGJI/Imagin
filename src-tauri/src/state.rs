@@ -80,15 +80,16 @@ impl RootEntry {
     }
 }
 
+#[derive(Clone)]
 pub struct AppState {
     pub db: AppDb,
     /// 已注册文件夹。离线时保留 id，移除后连同 id 一起删除。
-    roots: RwLock<HashMap<i64, Option<Arc<RootEntry>>>>,
-    pub jobs: JobManager,
+    roots: Arc<RwLock<HashMap<i64, Option<Arc<RootEntry>>>>>,
+    pub jobs: Arc<JobManager>,
     /// 语义搜图的向量块缓存与查询向量缓存。
-    pub embedding: EmbeddingRuntime,
+    pub embedding: Arc<EmbeddingRuntime>,
     /// 复制图片内容等非缓存任务解码共享的内存预算（按启动时的「解码内存预算」设置初始化）。
-    pub(crate) copy_budget: DecodeBudget,
+    pub(crate) copy_budget: Arc<DecodeBudget>,
 }
 
 impl AppState {
@@ -104,10 +105,10 @@ impl AppState {
             .unwrap_or(CacheSettings::default().decode_memory_budget_mb);
         Ok(Self {
             db,
-            roots: RwLock::new(roots),
-            jobs: JobManager::new(),
-            embedding: EmbeddingRuntime::new(),
-            copy_budget: DecodeBudget::new(u64::from(decode_budget_mb) * 1024 * 1024),
+            roots: Arc::new(RwLock::new(roots)),
+            jobs: Arc::new(JobManager::new()),
+            embedding: Arc::new(EmbeddingRuntime::new()),
+            copy_budget: Arc::new(DecodeBudget::new(u64::from(decode_budget_mb) * 1024 * 1024)),
         })
     }
 

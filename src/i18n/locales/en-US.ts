@@ -161,13 +161,7 @@ const enUS: MessageSchema = {
     queryGrantAllowed: 'Queries allowed',
     queryGrantMissing: 'Queries not allowed',
     autoAfterUpdate: 'Add new images after index updates',
-    autoAfterUpdateDesc:
-      'Only for indexed folders with consent; adds newly detected images from the incremental manifest.',
     concurrency: 'Images indexed at a time',
-    concurrencyDesc:
-      'Higher values speed up indexing but use more memory, network, or model service resources; changes apply only to jobs started afterward.',
-    concurrencyRange: 'Choose 1–{max}.',
-    concurrencyLocalMax: 'Local models support up to 4.',
     imagesUnit: 'images',
     autoAddMissingGrants: '{count} indexed folder(s) have not allowed auto-add yet',
     autoAddReview: 'Review',

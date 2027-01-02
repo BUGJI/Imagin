@@ -180,15 +180,14 @@ async fn send_http(
 }
 
 async fn send(
-    profile: &EmbeddingProfileConfig,
+    effective: &crate::embedding::template::EmbeddingTemplate,
     api_key: &str,
     body: String,
     timeout: Duration,
 ) -> Result<Value, RemoteFailure> {
-    let effective = profile.effective_template();
     send_http(
         &effective.request.url,
-        &profile.model,
+        &effective.model,
         &effective.request.headers,
         api_key,
         body,
@@ -197,12 +196,8 @@ async fn send(
     .await
 }
 
-fn parse_embedding(
-    profile: &EmbeddingProfileConfig,
-    response: &Value,
-) -> Result<Vec<f32>, AppError> {
-    let effective = profile.effective_template();
-    let mut vector = extract_embedding(response, &effective.response.embedding_path, profile.dim)?;
+fn parse_embedding(dim: u32, embedding_path: &str, response: &Value) -> Result<Vec<f32>, AppError> {
+    let mut vector = extract_embedding(response, embedding_path, dim)?;
     l2_normalize(&mut vector)?;
     Ok(vector)
 }
@@ -215,12 +210,11 @@ pub async fn embed_image(
     let effective = profile.effective_template();
     let body = render_embedding_image_body(
         &effective.request,
-        &profile.model,
+        &effective.model,
         profile.dim,
         &profile.doc_instruction,
         &ImagePayload {
             base64: &image.base64,
-            data_url: &image.data_url,
             mime: &image.mime,
         },
     )
@@ -229,11 +223,13 @@ pub async fn embed_image(
         transient: false,
         retry_after: None,
     })?;
-    let response = send(profile, api_key, body, IMAGE_TIMEOUT).await?;
-    parse_embedding(profile, &response).map_err(|error| RemoteFailure {
-        error,
-        transient: false,
-        retry_after: None,
+    let response = send(&effective, api_key, body, IMAGE_TIMEOUT).await?;
+    parse_embedding(profile.dim, &effective.response.embedding_path, &response).map_err(|error| {
+        RemoteFailure {
+            error,
+            transient: false,
+            retry_after: None,
+        }
     })
 }
 
@@ -245,7 +241,7 @@ pub async fn embed_text(
     let effective = profile.effective_template();
     let body = render_embedding_text_body(
         &effective.request,
-        &profile.model,
+        &effective.model,
         profile.dim,
         &profile.query_instruction,
         text,
@@ -255,11 +251,13 @@ pub async fn embed_text(
         transient: false,
         retry_after: None,
     })?;
-    let response = send(profile, api_key, body, QUERY_TIMEOUT).await?;
-    parse_embedding(profile, &response).map_err(|error| RemoteFailure {
-        error,
-        transient: false,
-        retry_after: None,
+    let response = send(&effective, api_key, body, QUERY_TIMEOUT).await?;
+    parse_embedding(profile.dim, &effective.response.embedding_path, &response).map_err(|error| {
+        RemoteFailure {
+            error,
+            transient: false,
+            retry_after: None,
+        }
     })
 }
 
@@ -281,7 +279,6 @@ pub async fn rerank_images(
     for image in images {
         let payload = ImagePayload {
             base64: &image.base64,
-            data_url: &image.data_url,
             mime: &image.mime,
         };
         let doc =

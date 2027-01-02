@@ -130,52 +130,54 @@ pub fn coverage_conn(conn: &Connection, image_key: &str, dim: u32) -> Result<Cov
         });
     }
     let has_attempts = table_exists(conn, "embedding_attempts");
-    // Validate shape and length inside SQLite instead of reading and decoding
-    // every vector blob. Full numeric validation still happens on recall, but
-    // coverage can stay O(rows) on the index without touching vector payloads.
+    // Validate shape and length and aggregate all counters inside SQLite
+    // instead of streaming one row per file through Rust. Full numeric
+    // validation still happens on recall, but coverage never decodes payloads.
     let sql = if has_attempts {
-        "SELECT f.rel,
-                CASE WHEN v.rel IS NOT NULL AND v.dim=?2
-                          AND v.codec IN ('f16','f32')
-                          AND length(v.vector)=v.dim*CASE v.codec WHEN 'f16' THEN 2 ELSE 4 END
-                     THEN 1 ELSE 0 END AS valid,
-                a.state
-         FROM files f
-         LEFT JOIN embedding_vectors v ON v.image_key=?1 AND v.rel=f.rel
-         LEFT JOIN embedding_attempts a ON a.image_key=?1 AND a.rel=f.rel
-         ORDER BY f.rel"
+        "SELECT count(*),
+                coalesce(sum(valid), 0),
+                coalesce(sum(CASE WHEN valid=0 AND state='failed' THEN 1 ELSE 0 END), 0),
+                coalesce(sum(CASE WHEN valid=1 AND state='failed' THEN 1 ELSE 0 END), 0)
+         FROM (
+             SELECT CASE WHEN v.rel IS NOT NULL AND v.dim=?2
+                               AND v.codec IN ('f16','f32')
+                               AND length(v.vector)=v.dim*CASE v.codec WHEN 'f16' THEN 2 ELSE 4 END
+                          THEN 1 ELSE 0 END AS valid,
+                    a.state AS state
+             FROM files f
+             LEFT JOIN embedding_vectors v ON v.image_key=?1 AND v.rel=f.rel
+             LEFT JOIN embedding_attempts a ON a.image_key=?1 AND a.rel=f.rel
+         )"
     } else {
-        "SELECT f.rel,
-                CASE WHEN v.rel IS NOT NULL AND v.dim=?2
-                          AND v.codec IN ('f16','f32')
-                          AND length(v.vector)=v.dim*CASE v.codec WHEN 'f16' THEN 2 ELSE 4 END
-                     THEN 1 ELSE 0 END AS valid,
-                NULL AS state
-         FROM files f
-         LEFT JOIN embedding_vectors v ON v.image_key=?1 AND v.rel=f.rel
-         ORDER BY f.rel"
+        "SELECT count(*),
+                coalesce(sum(valid), 0),
+                0,
+                0
+         FROM (
+             SELECT CASE WHEN v.rel IS NOT NULL AND v.dim=?2
+                               AND v.codec IN ('f16','f32')
+                               AND length(v.vector)=v.dim*CASE v.codec WHEN 'f16' THEN 2 ELSE 4 END
+                          THEN 1 ELSE 0 END AS valid
+             FROM files f
+             LEFT JOIN embedding_vectors v ON v.image_key=?1 AND v.rel=f.rel
+         )"
     };
-    let mut stmt = conn.prepare(sql)?;
-    let mut rows = stmt.query(rusqlite::params![image_key, i64::from(dim)])?;
-    let mut coverage = Coverage {
+    let (total, usable, failed, refresh_failed) =
+        conn.query_row(sql, rusqlite::params![image_key, i64::from(dim)], |row| {
+            Ok((
+                row.get::<_, i64>(0)?.max(0) as u64,
+                row.get::<_, i64>(1)?.max(0) as u64,
+                row.get::<_, i64>(2)?.max(0) as u64,
+                row.get::<_, i64>(3)?.max(0) as u64,
+            ))
+        })?;
+    Ok(Coverage {
         total,
-        ..Coverage::default()
-    };
-    while let Some(row) = rows.next()? {
-        let valid: i64 = row.get(1)?;
-        let state: Option<String> = row.get(2)?;
-        if valid != 0 {
-            coverage.usable += 1;
-            if state.as_deref() == Some("failed") {
-                coverage.refresh_failed += 1;
-            }
-        } else if state.as_deref() == Some("failed") {
-            coverage.failed += 1;
-        } else {
-            coverage.pending += 1;
-        }
-    }
-    Ok(coverage)
+        usable,
+        pending: total.saturating_sub(usable).saturating_sub(failed),
+        failed,
+        refresh_failed,
+    })
 }
 
 pub fn space_list(root: &Path) -> Vec<SpaceInfo> {
@@ -518,43 +520,81 @@ pub fn encode_vector(vector: &[f32], dim: u32, codec: &str) -> Result<Vec<u8>> {
     Ok(bytes)
 }
 
-/// Decode and validate a stored vector: length, f16/f32, finite values and
-/// nonzero norm. Corrupted records are ignored and treated as pending.
-pub fn decode_vector(blob: &[u8], dim: u32, codec: &str) -> Option<Vec<f32>> {
+/// Decode, validate and L2-normalize a stored vector into `out` in a single
+/// decode pass followed by one scale pass. Returns false for corrupted records
+/// (wrong length/codec, non-finite values, zero norm); `out` is then cleared.
+pub fn decode_vector_into(blob: &[u8], dim: u32, codec: &str, out: &mut Vec<f32>) -> bool {
+    out.clear();
     let dim = dim as usize;
     if dim == 0 || dim > 8192 {
-        return None;
+        return false;
     }
     let expected = match codec {
-        CODEC_F16 => dim.checked_mul(2)?,
-        CODEC_F32 => dim.checked_mul(4)?,
-        _ => return None,
+        CODEC_F16 => match dim.checked_mul(2) {
+            Some(n) => n,
+            None => return false,
+        },
+        CODEC_F32 => match dim.checked_mul(4) {
+            Some(n) => n,
+            None => return false,
+        },
+        _ => return false,
     };
     if blob.len() != expected {
-        return None;
+        return false;
     }
-    let mut out = Vec::with_capacity(dim);
+    out.reserve(dim);
+    let mut norm_sq = 0f32;
     match codec {
         CODEC_F16 => {
             for chunk in blob.chunks_exact(2) {
-                out.push(f16_to_f32(u16::from_le_bytes([chunk[0], chunk[1]])));
+                let value = f16_to_f32(u16::from_le_bytes([chunk[0], chunk[1]]));
+                if !value.is_finite() {
+                    out.clear();
+                    return false;
+                }
+                norm_sq += value * value;
+                out.push(value);
             }
         }
         CODEC_F32 => {
             for chunk in blob.chunks_exact(4) {
-                out.push(f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]));
+                let value = f32::from_le_bytes([chunk[0], chunk[1], chunk[2], chunk[3]]);
+                if !value.is_finite() {
+                    out.clear();
+                    return false;
+                }
+                norm_sq += value * value;
+                out.push(value);
             }
         }
-        _ => return None,
+        _ => {
+            out.clear();
+            return false;
+        }
     }
-    if out.iter().any(|v| !v.is_finite()) {
-        return None;
-    }
-    let norm = out.iter().map(|v| v * v).sum::<f32>().sqrt();
+    let norm = norm_sq.sqrt();
     if !norm.is_finite() || norm <= 1e-12 {
-        return None;
+        out.clear();
+        return false;
     }
-    Some(out)
+    let inv = 1.0 / norm;
+    for value in out.iter_mut() {
+        *value *= inv;
+    }
+    true
+}
+
+/// Decode and validate a stored vector: length, f16/f32, finite values and
+/// nonzero norm. Returns an L2-normalized vector; corrupted records are
+/// ignored and treated as pending.
+pub fn decode_vector(blob: &[u8], dim: u32, codec: &str) -> Option<Vec<f32>> {
+    let mut out = Vec::new();
+    if decode_vector_into(blob, dim, codec, &mut out) {
+        Some(out)
+    } else {
+        None
+    }
 }
 
 #[cfg(test)]

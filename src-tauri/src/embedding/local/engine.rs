@@ -265,18 +265,22 @@ impl LocalEngine {
         pooling: &str,
         dim: u32,
         projection: &Option<Projection>,
+        attention_mask: Option<&[i64]>,
     ) -> Result<Vec<f32>, AppError> {
         let view = output.to_plain_array_view::<f32>().map_err(short_error)?;
         let shape = view.shape().to_vec();
-        let values: Vec<f32> = view.iter().copied().collect();
-        if values.iter().any(|v| !v.is_finite()) {
-            return Err(AppError::new("embeddingLocalInferenceFailed"));
-        }
         let dim_usize = dim as usize;
-        let pooled = if values.len() == dim_usize
+        let pooled = if view.len() == dim_usize
             && (pooling == "none" || shape.len() == 1 || (shape.len() == 2 && shape[0] == 1))
         {
-            values
+            let mut out = Vec::with_capacity(dim_usize);
+            for &value in view.iter() {
+                if !value.is_finite() {
+                    return Err(AppError::new("embeddingLocalInferenceFailed"));
+                }
+                out.push(value);
+            }
+            out
         } else {
             let (seq, hidden) = match shape.as_slice() {
                 [1, seq, hidden] => (*seq, *hidden),
@@ -296,18 +300,47 @@ impl LocalEngine {
             }
             match pooling {
                 "mean" => {
-                    let mut out = vec![0f32; hidden];
-                    for token in 0..seq {
-                        for h in 0..hidden {
-                            out[h] += values[token * hidden + h];
-                        }
+                    // Mask-weighted mean: padding tokens must not dilute the embedding.
+                    let mask = attention_mask.filter(|mask| mask.len() == seq);
+                    let weight_sum = match mask {
+                        Some(mask) => mask.iter().filter(|value| **value != 0).count(),
+                        None => seq,
+                    };
+                    if weight_sum == 0 {
+                        return Err(AppError::with_detail(
+                            "embeddingLocalInferenceFailed",
+                            "emptyAttentionMask",
+                        ));
                     }
+                    let mut out = vec![0f32; hidden];
+                    for (index, &value) in view.iter().enumerate() {
+                        if !value.is_finite() {
+                            return Err(AppError::new("embeddingLocalInferenceFailed"));
+                        }
+                        let token = index / hidden;
+                        if matches!(mask, Some(mask) if mask[token] == 0) {
+                            continue;
+                        }
+                        out[index % hidden] += value;
+                    }
+                    let inv = 1.0 / weight_sum as f32;
                     for value in &mut out {
-                        *value /= seq as f32;
+                        *value *= inv;
                     }
                     out
                 }
-                "cls" => values[..hidden].to_vec(),
+                "cls" => {
+                    let mut out = Vec::with_capacity(hidden);
+                    for (index, &value) in view.iter().enumerate() {
+                        if !value.is_finite() {
+                            return Err(AppError::new("embeddingLocalInferenceFailed"));
+                        }
+                        if index < hidden {
+                            out.push(value);
+                        }
+                    }
+                    out
+                }
                 _ => {
                     return Err(AppError::with_detail(
                         "embeddingLocalInferenceFailed",
@@ -324,12 +357,12 @@ impl LocalEngine {
                 ));
             }
             let mut out = projection.bias.clone();
+            let out_dim = projection.out_dim;
             for (i, x) in pooled.iter().enumerate() {
                 if *x != 0.0 {
-                    let row =
-                        &projection.weights[i * projection.out_dim..(i + 1) * projection.out_dim];
-                    for (j, value) in row.iter().enumerate() {
-                        out[j] += *x * value;
+                    let row = &projection.weights[i * out_dim..(i + 1) * out_dim];
+                    for (o, w) in out.iter_mut().zip(row) {
+                        *o += *x * *w;
                     }
                 }
             }
@@ -364,6 +397,7 @@ impl LocalEngine {
             &self.pack.vision.pooling,
             self.pack.dim,
             &self.vision_projection,
+            None,
         )
     }
 
@@ -414,6 +448,7 @@ impl LocalEngine {
             &self.pack.text.pooling,
             self.pack.dim,
             &self.text_projection,
+            Some(&tokenized.attention_mask),
         )
     }
 }

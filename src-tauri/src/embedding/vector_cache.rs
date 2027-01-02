@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use crate::cache::db::open_readonly;
-use crate::embedding::index::decode_vector;
+use crate::embedding::index::decode_vector_into;
 
 #[derive(Debug, Clone)]
 pub struct CachedVector {
@@ -56,6 +56,27 @@ impl Default for Inner {
     }
 }
 
+impl Inner {
+    /// Drop least-recently-used blocks until an incoming block of `incoming`
+    /// bytes fits within the budget.
+    fn evict_to_budget(&mut self, incoming: u64) {
+        while self.used_bytes.saturating_add(incoming) > self.budget_bytes
+            && !self.blocks.is_empty()
+        {
+            let Some((index, _)) = self
+                .blocks
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, block)| block.last_used)
+            else {
+                break;
+            };
+            let removed = self.blocks.swap_remove(index);
+            self.used_bytes = self.used_bytes.saturating_sub(removed.bytes);
+        }
+    }
+}
+
 /// Bounded in-memory cache shared by all libraries. Entries are full vector
 /// blocks keyed by root, space, root generation and dimension. Oversized
 /// libraries skip caching and are streamed read-only by the caller.
@@ -77,18 +98,7 @@ impl VectorCache {
         let mib = mib.clamp(64, 4096);
         let mut guard = self.lock();
         guard.budget_bytes = u64::from(mib) * 1024 * 1024;
-        while guard.used_bytes > guard.budget_bytes && !guard.blocks.is_empty() {
-            let Some((index, _)) = guard
-                .blocks
-                .iter()
-                .enumerate()
-                .min_by_key(|(_, block)| block.last_used)
-            else {
-                break;
-            };
-            let removed = guard.blocks.swap_remove(index);
-            guard.used_bytes = guard.used_bytes.saturating_sub(removed.bytes);
-        }
+        guard.evict_to_budget(0);
     }
 
     pub fn invalidate_root(&self, root_id: i64) {
@@ -113,6 +123,28 @@ impl VectorCache {
 
     fn generation(&self, root_id: i64) -> u64 {
         *self.lock().generations.get(&root_id).unwrap_or(&0)
+    }
+
+    /// Cache-only lookup. Search calls this before running any estimate SQL so
+    /// warm cache hits stay O(blocks) with no database scan.
+    fn get_cached(
+        &self,
+        root_id: i64,
+        image_key: &str,
+        dim: u32,
+    ) -> Option<Arc<Vec<CachedVector>>> {
+        let mut guard = self.lock();
+        let generation = *guard.generations.get(&root_id).unwrap_or(&0);
+        guard.tick = guard.tick.wrapping_add(1);
+        let tick = guard.tick;
+        let block = guard.blocks.iter_mut().find(|block| {
+            block.key.root_id == root_id
+                && block.key.dim == dim
+                && block.key.generation == generation
+                && block.key.image_key == image_key
+        })?;
+        block.last_used = tick;
+        Some(block.vectors.clone())
     }
 
     fn get_or_load(
@@ -152,20 +184,7 @@ impl VectorCache {
             return None;
         }
         if bytes <= guard.budget_bytes {
-            while guard.used_bytes.saturating_add(bytes) > guard.budget_bytes
-                && !guard.blocks.is_empty()
-            {
-                let Some((index, _)) = guard
-                    .blocks
-                    .iter()
-                    .enumerate()
-                    .min_by_key(|(_, block)| block.last_used)
-                else {
-                    break;
-                };
-                let removed = guard.blocks.swap_remove(index);
-                guard.used_bytes = guard.used_bytes.saturating_sub(removed.bytes);
-            }
+            guard.evict_to_budget(bytes);
             guard.tick = guard.tick.wrapping_add(1);
             let tick = guard.tick;
             guard.blocks.push(Block {
@@ -204,10 +223,10 @@ fn load_all_vectors(root: &Path, image_key: &str, dim: u32) -> Option<Vec<Cached
     let mut out = Vec::new();
     for row in rows.flatten() {
         let (rel, codec, blob, size, mtime_ns) = row;
-        let Some(mut vector) = decode_vector(&blob, dim, &codec) else {
+        let mut vector = Vec::with_capacity(dim as usize);
+        if !decode_vector_into(&blob, dim, &codec, &mut vector) {
             continue;
-        };
-        normalize(&mut vector);
+        }
         out.push(CachedVector {
             rel,
             size: size.max(0) as u64,
@@ -216,15 +235,6 @@ fn load_all_vectors(root: &Path, image_key: &str, dim: u32) -> Option<Vec<Cached
         });
     }
     Some(out)
-}
-
-fn normalize(vector: &mut [f32]) {
-    let norm = vector.iter().map(|v| v * v).sum::<f32>().sqrt();
-    if norm > 1e-12 && norm.is_finite() {
-        for value in vector.iter_mut() {
-            *value /= norm;
-        }
-    }
 }
 
 fn dot(a: &[f32], b: &[f32]) -> f32 {
@@ -245,12 +255,16 @@ pub struct VectorHit {
 struct RankedHit(VectorHit);
 
 fn is_better(a: &VectorHit, b: &VectorHit) -> bool {
-    if a.score != b.score {
-        a.score > b.score
-    } else if a.root_id != b.root_id {
-        a.root_id < b.root_id
+    candidate_is_better(a.score, a.root_id, &a.rel, b)
+}
+
+fn candidate_is_better(score: f32, root_id: i64, rel: &str, other: &VectorHit) -> bool {
+    if score != other.score {
+        score > other.score
+    } else if root_id != other.root_id {
+        root_id < other.root_id
     } else {
-        a.rel < b.rel
+        rel < other.rel.as_str()
     }
 }
 
@@ -270,16 +284,12 @@ impl PartialOrd for RankedHit {
 impl Ord for RankedHit {
     fn cmp(&self, other: &Self) -> Ordering {
         // Greater = worse, so peek() is the worst kept hit.
-        if self.0.score != other.0.score {
-            other
-                .0
-                .score
-                .partial_cmp(&self.0.score)
-                .unwrap_or(Ordering::Equal)
-        } else if self.0.root_id != other.0.root_id {
-            self.0.root_id.cmp(&other.0.root_id)
+        if self.eq(other) {
+            Ordering::Equal
+        } else if is_better(&self.0, &other.0) {
+            Ordering::Less
         } else {
-            self.0.rel.cmp(&other.0.rel)
+            Ordering::Greater
         }
     }
 }
@@ -295,6 +305,20 @@ impl TopK {
             limit,
             heap: BinaryHeap::new(),
         }
+    }
+
+    /// Cheap pre-check so callers can avoid allocating a `VectorHit` (notably
+    /// cloning `rel`) for candidates that would be discarded immediately.
+    fn accepts(&self, score: f32, root_id: i64, rel: &str) -> bool {
+        if self.limit == 0 {
+            return false;
+        }
+        if self.heap.len() < self.limit {
+            return true;
+        }
+        self.heap
+            .peek()
+            .is_some_and(|worst| candidate_is_better(score, root_id, rel, &worst.0))
     }
 
     fn push(&mut self, hit: VectorHit) {
@@ -318,12 +342,12 @@ impl TopK {
     fn into_sorted(self) -> Vec<VectorHit> {
         let mut hits: Vec<VectorHit> = self.heap.into_iter().map(|h| h.0).collect();
         hits.sort_by(|a, b| {
-            if a.score != b.score {
-                b.score.partial_cmp(&a.score).unwrap_or(Ordering::Equal)
-            } else if a.root_id != b.root_id {
-                a.root_id.cmp(&b.root_id)
+            if is_better(a, b) {
+                Ordering::Less
+            } else if is_better(b, a) {
+                Ordering::Greater
             } else {
-                a.rel.cmp(&b.rel)
+                Ordering::Equal
             }
         });
         hits
@@ -349,30 +373,17 @@ pub fn recall_root(
     if !table_exists(&conn, "embedding_vectors") {
         return Vec::new();
     }
-    let estimate: Option<(i64, i64)> = conn
-        .query_row(
-            "SELECT count(*), coalesce(sum(length(v.vector) + length(v.rel) + 64), 0)
-             FROM embedding_vectors v JOIN files f ON f.rel=v.rel
-             WHERE v.image_key=?1 AND v.dim=?2",
-            rusqlite::params![image_key, i64::from(dim)],
-            |row| Ok((row.get(0)?, row.get(1)?)),
-        )
-        .ok();
-    let estimated_bytes = estimate
-        .map(|(_, bytes)| {
-            // Cached vectors are decoded to f32 and kept normalized.
-            let count = estimate.map(|(c, _)| c).unwrap_or(0).max(0) as u64;
-            bytes.max(0) as u64 + count * (u64::from(dim) * 2)
-        })
-        .unwrap_or(u64::MAX);
     let mut top = TopK::new(top_k);
-    if let Some(vectors) = cache.get_or_load(root_id, root, image_key, dim, estimated_bytes) {
-        for item in vectors.iter() {
+    let rank_cached = |top: &mut TopK, vectors: &[CachedVector]| {
+        for item in vectors {
             if item.vector.len() != query.len() {
                 continue;
             }
             let score = dot(query, &item.vector);
             if !score.is_finite() || min_similarity.is_some_and(|min| score < min) {
+                continue;
+            }
+            if !top.accepts(score, root_id, &item.rel) {
                 continue;
             }
             top.push(VectorHit {
@@ -383,6 +394,30 @@ pub fn recall_root(
                 score,
             });
         }
+    };
+    // Warm cache hits skip the estimate SQL entirely.
+    if let Some(vectors) = cache.get_cached(root_id, image_key, dim) {
+        rank_cached(&mut top, &vectors);
+        return top.into_sorted();
+    }
+    let estimate: Option<(i64, i64)> = conn
+        .query_row(
+            "SELECT count(*), coalesce(sum(length(v.vector) + length(v.rel) + 64), 0)
+             FROM embedding_vectors v JOIN files f ON f.rel=v.rel
+             WHERE v.image_key=?1 AND v.dim=?2",
+            rusqlite::params![image_key, i64::from(dim)],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .ok();
+    let estimated_bytes = estimate
+        .map(|(count, bytes)| {
+            // Cached vectors are decoded to f32 and kept normalized.
+            bytes.max(0) as u64 + count.max(0) as u64 * (u64::from(dim) * 2)
+        })
+        .unwrap_or(u64::MAX);
+    if let Some(vectors) = cache.get_or_load(root_id, root, image_key, dim, estimated_bytes) {
+        // Another thread may have populated the cache while we estimated.
+        rank_cached(&mut top, &vectors);
         return top.into_sorted();
     }
     // Streaming fallback: rows are ordered by rel and processed one at a time.
@@ -406,20 +441,23 @@ pub fn recall_root(
     }) else {
         return Vec::new();
     };
+    let mut buffer = Vec::with_capacity(dim as usize);
     for row in rows.flatten() {
         let (rel, stored_dim, codec, blob, size, mtime_ns) = row;
         if stored_dim != i64::from(dim) {
             continue;
         }
-        let Some(mut vector) = decode_vector(&blob, dim, &codec) else {
-            continue;
-        };
-        if vector.len() != query.len() {
+        if !decode_vector_into(&blob, dim, &codec, &mut buffer) {
             continue;
         }
-        normalize(&mut vector);
-        let score = dot(query, &vector);
+        if buffer.len() != query.len() {
+            continue;
+        }
+        let score = dot(query, &buffer);
         if !score.is_finite() || min_similarity.is_some_and(|min| score < min) {
+            continue;
+        }
+        if !top.accepts(score, root_id, &rel) {
             continue;
         }
         top.push(VectorHit {
