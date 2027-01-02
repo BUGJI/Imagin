@@ -22,6 +22,7 @@ import { t, tp } from './i18n'
 import CloseConfirmDialog from './components/CloseConfirmDialog.vue'
 import ConfirmDialog from './components/ConfirmDialog.vue'
 import ImageGrid from './components/ImageGrid.vue'
+import JobDock from './components/JobDock.vue'
 import JobOverlay from './components/JobOverlay.vue'
 import Lightbox from './components/Lightbox.vue'
 import RemoveRootDialog from './components/RemoveRootDialog.vue'
@@ -40,7 +41,7 @@ import {
   rerankReady,
   setActiveMinSimilarity,
 } from './stores/embedding'
-import { disposeJob, enqueue, initJob, job } from './stores/job'
+import { disposeJob, enqueue, initJob, overlayJob } from './stores/job'
 import {
   activeRoot,
   bootLibrary,
@@ -184,7 +185,7 @@ function onGlobalKeydown(event: KeyboardEvent): void {
     settingsOpen.value ||
     rebuildTarget.value ||
     rootToRemove.value ||
-    job.running !== null ||
+    overlayJob.value !== null ||
     !library.booted ||
     !activeRoot.value
   ) {
@@ -306,7 +307,7 @@ function onRebuildFromSettings(root?: RootInfo): void {
   settingsOpen.value = false
   rootManagerOpen.value = false
   const target = root ?? activeRoot.value
-  if (target && !job.running) rebuildTarget.value = target
+  if (target && !overlayJob.value) rebuildTarget.value = target
 }
 
 function openSettings(section: SettingsSection = 'theme'): void {
@@ -348,7 +349,7 @@ async function confirmRemove(deleteCache: boolean): Promise<void> {
 
 function startActiveScan(): void {
   const root = activeRoot.value
-  if (root?.available && !job.running) enqueue(root.id, 'update')
+  if (root?.available && !overlayJob.value) enqueue(root.id, 'update')
 }
 
 function onClosePromptMinimize(remember: boolean): void {
@@ -560,7 +561,7 @@ function onClosePromptClose(remember: boolean): void {
                       <FolderOpen :size="15" />
                       <span>{{ t('common.viewAllImages') }}</span>
                     </el-button>
-                    <el-button type="primary" :disabled="!!job.running" @click="startActiveScan">
+                    <el-button type="primary" :disabled="!!overlayJob" @click="startActiveScan">
                       <RefreshCw :size="15" />
                       <span>{{ t('common.scanAndCache') }}</span>
                     </el-button>
@@ -568,8 +569,8 @@ function onClosePromptClose(remember: boolean): void {
                 </template>
                 <template v-else>
                   <h3>{{ t('app.emptyTitle') }}</h3>
-                  <el-button type="primary" :loading="!!job.running" @click="startActiveScan">
-                    <RefreshCw v-if="!job.running" :size="15" />
+                  <el-button type="primary" :loading="!!overlayJob" @click="startActiveScan">
+                    <RefreshCw v-if="!overlayJob" :size="15" />
                     <span>{{ t('common.scanAndCache') }}</span>
                   </el-button>
                 </template>
@@ -603,7 +604,7 @@ function onClosePromptClose(remember: boolean): void {
     </div>
 
     <Lightbox
-      v-if="lightboxOpen && activeRoot && !job.running"
+      v-if="lightboxOpen && activeRoot && !overlayJob"
       :items="imageItems"
       :root-id="activeRoot.id"
       :index="lightboxIndex"
@@ -654,6 +655,7 @@ function onClosePromptClose(remember: boolean): void {
       @rebuild="onRebuildFromSettings"
     />
 
+    <JobDock @open-settings="openSettings" />
     <JobOverlay />
   </div>
   </el-config-provider>

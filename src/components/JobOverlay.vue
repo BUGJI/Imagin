@@ -1,108 +1,35 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { LoaderCircle, Pause, Play, Square } from 'lucide-vue-next'
+import { LoaderCircle, Minus, Pause, Play, Square } from 'lucide-vue-next'
 
 import { t, tp } from '../i18n'
-import { cancelJob, job, pauseJob, resumeJob } from '../stores/job'
-import { library } from '../stores/library'
-import { rootDisplayName } from '../stores/rootPrefs'
+import { useJobView } from '../composables/useJobView'
+import { cancelJob, job, minimizeJob, overlayJob, pauseJob, resumeJob } from '../stores/job'
 
 const dialogRef = ref<HTMLDivElement | null>(null)
 let previouslyFocused: HTMLElement | null = null
 let wasVisible = false
 
-const visible = computed(() => job.running !== null)
-const phase = computed(() => job.progress?.phase ?? job.running?.phase ?? 'scan')
-const paused = computed(() => job.running?.paused === true || job.progress?.paused === true)
-const canPause = computed(
-  () =>
-    !!job.running &&
-    job.running.mode !== 'ocr-clear' &&
-    job.running.mode !== 'embed-clear' &&
-    phase.value !== 'refresh',
-)
+const visible = computed(() => overlayJob.value !== null)
+const {
+  paused,
+  canPause,
+  canCancel,
+  canMinimize,
+  percent,
+  modeLabel,
+  rootName,
+  indeterminate,
+  statusText,
+  detailText,
+  queuedCount,
+  nextQueuedLabel,
+} = useJobView()
 
-const percent = computed(() => {
-  const progress = job.progress
-  if (!progress || progress.phase === 'scan' || progress.total <= 0) return 0
-  return Math.min(100, Math.max(0, Math.round((progress.processed / progress.total) * 100)))
-})
-
-const modeLabel = computed(() => {
-  const mode = job.running?.mode
-  if (!mode) return ''
-  return t(`jobs.modes.${mode}`)
-})
-
-const rootName = computed(() => {
-  const rootId = job.running?.rootId
-  if (rootId === undefined) return ''
-  const root = library.roots.find((item) => item.id === rootId)
-  return root ? rootDisplayName(root) : ''
-})
-
-const indeterminate = computed(() =>
-  phase.value === 'scan' ||
-  phase.value === 'refresh' ||
-  (phase.value === 'ocr' && !job.progress?.total) ||
-  (phase.value === 'embed' && (!job.progress?.total || job.running?.mode === 'embed-clear')),
-)
-
-const statusText = computed(() => {
-  if (!job.running) return ''
+const liveAnnouncement = computed(() => {
+  if (job.cancelling) return t('jobOverlay.cancelling')
   if (paused.value) return t('jobOverlay.paused')
-  const p = job.progress
-  if (phase.value === 'refresh') {
-    return t('jobOverlay.refreshing')
-  }
-  if (phase.value === 'ocr') {
-    if (job.running.mode === 'ocr-clear') return t('jobs.modes.ocr-clear')
-    return p?.total ? t('ocr.progress', { processed: p.processed, total: p.total }) : t('ocr.preparing')
-  }
-  if (phase.value === 'embed') {
-    if (job.running.mode === 'embed-clear') return t('jobs.modes.embed-clear')
-    return p?.total
-      ? t('embedding.progress', { processed: p.processed, total: p.total })
-      : t('embedding.preparingJob')
-  }
-  if (phase.value === 'scan') {
-    const errors = p?.scanErrors ? tp('jobOverlay.scanErrors', p.scanErrors) : ''
-    return `${t('jobOverlay.scanning', { found: p?.processed ?? 0 })}${errors}`
-  }
-  if (phase.value === 'scan-cache' || phase.value === 'clean') {
-    const label =
-      phase.value === 'scan-cache'
-        ? t('jobOverlay.scanningCache')
-        : t('jobOverlay.cleaningCache')
-    const errors = p?.scanErrors ? tp('jobOverlay.scanErrorsCache', p.scanErrors) : ''
-    return `${label} · ${p?.processed ?? 0} / ${p?.total ?? 0}${errors}`
-  }
-  return t('jobOverlay.generating', {
-    processed: p?.processed ?? 0,
-    total: p?.total ?? 0,
-    percent: percent.value,
-  })
-})
-
-const detailText = computed(() => {
-  const p = job.progress
-  if (p && phase.value === 'ocr') return t('ocr.details', {
-    found: p.succeeded, empty: p.processed - p.succeeded - p.failed, failed: p.failed,
-  })
-  if (p && phase.value === 'embed') {
-    if (paused.value) return t('jobOverlay.pauseHint')
-    const parts: string[] = []
-    if (p.succeeded > 0) parts.push(t('jobOverlay.succeeded', { count: p.succeeded }))
-    if (p.failed > 0) parts.push(t('jobOverlay.failed', { count: p.failed }))
-    if ((p.skipped ?? 0) > 0) parts.push(t('jobOverlay.embedSkipped', { count: p.skipped }))
-    return parts.join(' · ')
-  }
-  if (phase.value !== 'thumb' || !p) return ''
-  const parts: string[] = []
-  if (p.succeeded > 0) parts.push(t('jobOverlay.succeeded', { count: p.succeeded }))
-  if (p.failed > 0) parts.push(t('jobOverlay.failed', { count: p.failed }))
-  if (p.thumbSkipped > 0) parts.push(t('jobOverlay.skipped', { count: p.thumbSkipped }))
-  return parts.join(' · ')
+  return modeLabel.value
 })
 
 watch(
@@ -155,6 +82,7 @@ function onDialogKeydown(event: KeyboardEvent): void {
       <div
         ref="dialogRef"
         class="job-dialog"
+        :class="{ paused }"
         role="dialog"
         aria-modal="true"
         aria-labelledby="job-overlay-title"
@@ -162,6 +90,7 @@ function onDialogKeydown(event: KeyboardEvent): void {
         tabindex="-1"
         @keydown="onDialogKeydown"
       >
+        <p class="sr-only" role="status" aria-live="polite">{{ liveAnnouncement }}</p>
         <div class="job-dialog-head">
           <span class="job-dialog-icon" aria-hidden="true">
             <Pause v-if="paused" :size="18" />
@@ -173,10 +102,24 @@ function onDialogKeydown(event: KeyboardEvent): void {
               {{ rootName ? t('jobOverlay.folderLabel', { name: rootName }) : t('jobOverlay.libraryCache') }}
             </p>
           </div>
+          <el-button
+            text
+            circle
+            size="small"
+            class="job-dialog-minimize"
+            :title="t('jobOverlay.minimizeTask')"
+            :aria-label="t('jobOverlay.minimizeTask')"
+            @click="minimizeJob"
+          >
+            <Minus :size="16" />
+          </el-button>
         </div>
 
         <div class="job-dialog-body">
-          <div class="job-dialog-status" role="status" aria-live="polite">{{ statusText }}</div>
+          <div class="job-dialog-status-row">
+            <div class="job-dialog-status">{{ statusText }}</div>
+            <span v-if="!indeterminate" class="job-dialog-percent">{{ percent }}%</span>
+          </div>
           <div
             class="job-progress"
             :class="{ indeterminate, paused }"
@@ -184,20 +127,39 @@ function onDialogKeydown(event: KeyboardEvent): void {
             aria-valuemin="0"
             aria-valuemax="100"
             :aria-valuenow="indeterminate ? undefined : percent"
+            :aria-valuetext="indeterminate ? undefined : `${percent}%`"
           >
-            <i :style="{ width: indeterminate ? undefined : `${percent}%` }"></i>
+            <i
+              :style="{
+                width: indeterminate ? undefined : percent > 0 ? `max(${percent}%, 6px)` : '0%',
+              }"
+            ></i>
           </div>
-          <div v-if="detailText || job.queue.length > 0" class="job-dialog-meta">
+          <div v-if="detailText || queuedCount > 0" class="job-dialog-meta">
             <span v-if="detailText">{{ detailText }}</span>
-            <span v-if="job.queue.length > 0">
-              {{ tp('jobOverlay.queued', job.queue.length) }}
+            <span v-if="queuedCount > 0" class="job-dialog-meta-queued">
+              {{ t('jobDock.queuedNext', { label: nextQueuedLabel }) }}
+              <template v-if="queuedCount > 1"> · {{ tp('jobOverlay.queued', queuedCount) }}</template>
             </span>
           </div>
         </div>
 
         <div class="job-dialog-actions">
+          <el-button v-if="canMinimize" @click="minimizeJob">
+            <Minus :size="13" />
+            <span>{{ t('jobOverlay.minimizeTask') }}</span>
+          </el-button>
+          <el-tooltip v-else :content="t('jobOverlay.minimizeDisabled')" placement="top">
+            <span class="job-dialog-action-wrap">
+              <el-button disabled>
+                <Minus :size="13" />
+                <span>{{ t('jobOverlay.minimizeTask') }}</span>
+              </el-button>
+            </span>
+          </el-tooltip>
           <el-button
             v-if="canPause"
+            type="primary"
             :loading="job.pauseBusy"
             :disabled="job.cancelling"
             @click="paused ? resumeJob() : pauseJob()"
@@ -217,7 +179,7 @@ function onDialogKeydown(event: KeyboardEvent): void {
             </span>
           </el-button>
           <el-button
-            v-if="job.running?.mode !== 'ocr-clear' && job.running?.mode !== 'embed-clear'"
+            v-if="canCancel"
             type="danger"
             plain
             :loading="job.cancelling"

@@ -1893,6 +1893,20 @@ code {
   font-variant-numeric: tabular-nums;
 }
 
+.notice-active {
+  padding: var(--s2) 0 var(--s3);
+  margin-bottom: var(--s1);
+  border-bottom: 1px solid var(--border);
+}
+
+.notice-section-title {
+  margin-bottom: var(--s2);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  color: var(--text-3);
+}
+
 /* ============================ 状态页 ============================ */
 .spinner {
   width: 20px;
@@ -2041,7 +2055,9 @@ code {
 }
 
 .job-dialog {
-  width: min(420px, 100%);
+  width: min(440px, 100%);
+  max-height: calc(100dvh - 2 * var(--s5));
+  overflow: auto;
   padding: var(--s5);
   border: 1px solid var(--border);
   border-radius: var(--r-lg);
@@ -2066,40 +2082,79 @@ code {
   border-radius: var(--r-md);
   background: var(--accent-soft);
   color: var(--accent);
+  transition:
+    background-color 0.15s ease,
+    color 0.15s ease;
+}
+
+.job-dialog.paused .job-dialog-icon {
+  background: var(--panel-2);
+  color: var(--text-2);
 }
 
 .job-dialog-titles {
+  flex: 1;
   min-width: 0;
 }
 
 .job-dialog-titles h2 {
   margin: 0;
+  overflow: hidden;
   font-size: 15px;
   font-weight: 600;
   line-height: 1.4;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .job-dialog-titles p {
   margin: var(--s1) 0 0;
+  overflow: hidden;
   font-size: 12px;
   line-height: 1.5;
   color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-dialog-minimize {
+  flex-shrink: 0;
+  margin: -4px -4px 0 0;
 }
 
 .job-dialog-body {
   margin-top: var(--s4);
 }
 
+.job-dialog-status-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+
 .job-dialog-status {
+  flex: 1;
+  min-width: 0;
   font-size: 13px;
+  line-height: 1.5;
   color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.job-dialog-percent {
+  flex-shrink: 0;
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.4;
+  color: var(--text);
   font-variant-numeric: tabular-nums;
 }
 
 .job-progress {
   position: relative;
-  height: 6px;
-  margin-top: var(--s3);
+  height: 8px;
+  margin-top: 12px;
   border-radius: 999px;
   background: var(--panel-2);
   overflow: hidden;
@@ -2126,18 +2181,219 @@ code {
 .job-dialog-meta {
   display: flex;
   flex-wrap: wrap;
-  justify-content: space-between;
-  gap: var(--s2);
+  align-items: center;
+  gap: var(--s1) var(--s3);
   margin-top: var(--s2);
   font-size: 12px;
   color: var(--text-3);
   font-variant-numeric: tabular-nums;
 }
 
+.job-dialog-meta-queued {
+  margin-left: auto;
+  padding: 1px var(--s2);
+  border-radius: 999px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  line-height: 1.6;
+}
+
 .job-dialog-actions {
   display: flex;
+  flex-wrap: wrap;
   justify-content: flex-end;
+  gap: var(--s2);
   margin-top: var(--s4);
+}
+
+.job-dialog-actions .el-button,
+.job-dialog-actions .el-button + .el-button {
+  margin: 0;
+}
+
+.job-dialog-action-wrap {
+  display: inline-flex;
+}
+
+/* ============================ 后台任务卡片 ============================ */
+.job-card {
+  padding: var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-md);
+  background: var(--panel);
+  color: var(--text);
+}
+
+.job-card.embedded {
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+}
+
+.job-card-head {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--s2);
+}
+
+.job-card-icon {
+  flex-shrink: 0;
+  width: 28px;
+  height: 28px;
+  display: grid;
+  place-items: center;
+  border-radius: var(--r-sm);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.job-card-titles {
+  flex: 1;
+  min-width: 0;
+}
+
+.job-card-titles h3 {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.4;
+}
+
+.job-card-titles p {
+  margin: 2px 0 0;
+  overflow: hidden;
+  font-size: 11px;
+  line-height: 1.4;
+  color: var(--text-3);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-card-body {
+  margin-top: var(--s2);
+}
+
+.job-card-status {
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.job-card .job-progress {
+  height: 5px;
+  margin-top: var(--s2);
+}
+
+.job-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--s1) var(--s2);
+  margin-top: var(--s1);
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.job-card-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  margin-top: var(--s2);
+}
+
+.job-card-actions .el-button {
+  margin: 0;
+}
+
+.job-card-spacer {
+  flex: 1;
+}
+
+.job-card-settings {
+  padding: 0;
+}
+
+.job-dock {
+  position: fixed;
+  right: var(--s5);
+  bottom: var(--s5);
+  z-index: 3000;
+  width: min(340px, calc(100vw - var(--s5) * 2));
+}
+
+.job-dock .job-card {
+  border-radius: var(--r-lg);
+  box-shadow: var(--shadow);
+}
+
+.job-card-icon-btn {
+  flex-shrink: 0;
+  margin: -4px 0 0 0;
+}
+
+.job-dock-collapse {
+  flex-shrink: 0;
+  margin: -4px -4px 0 0;
+}
+
+.job-dock-pill {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: var(--shadow);
+  cursor: pointer;
+  font: inherit;
+  font-size: 12px;
+}
+
+.job-dock-pill:hover {
+  border-color: var(--panel-3);
+}
+
+.job-dock-pill:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.job-dock-pill-icon {
+  flex-shrink: 0;
+  color: var(--accent);
+}
+
+.job-dock-pill-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.job-dock-pill-percent {
+  flex-shrink: 0;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.job-dock-enter-active,
+.job-dock-leave-active {
+  transition: opacity 0.18s ease, transform 0.18s ease;
+}
+
+.job-dock-enter-from,
+.job-dock-leave-to {
+  opacity: 0;
+  transform: translateY(8px);
 }
 
 /* ============================ 虚拟网格 / 卡片 ============================ */

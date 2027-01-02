@@ -22,7 +22,7 @@ import RootContextMenu from './RootContextMenu.vue'
 import RootListPanel from './RootListPanel.vue'
 import { addFolderFlow, addingFolder } from '../stores/actions'
 import { favorites } from '../stores/favorites'
-import { job } from '../stores/job'
+import { blockingJob } from '../stores/job'
 import {
   activeRoot,
   enterFavorites,
@@ -222,7 +222,7 @@ const rootListCollapsed = computed(() => {
 })
 
 const activeRootCaching = computed(
-  () => !!activeRoot.value && job.running?.rootId === activeRoot.value.id && activeRoot.value.imageCount > 0,
+  () => !!activeRoot.value && blockingJob.value?.rootId === activeRoot.value.id && activeRoot.value.imageCount > 0,
 )
 
 const activeRootPercent = computed(() =>
@@ -504,7 +504,7 @@ watch(folderSectionVisible, (visible) => {
                   <span>{{ t('common.pathUnavailable') }}</span>
                 </template>
                 <template v-else>
-                  {{ tp('common.imageCount', root.imageCount) }}<template v-if="job.running?.rootId === root.id && root.imageCount > 0"> · {{ t('common.cachingPercent', { percent: cachePercentForRoot(root) }) }}</template>
+                  {{ tp('common.imageCount', root.imageCount) }}<template v-if="blockingJob?.rootId === root.id && root.imageCount > 0"> · {{ t('common.cachingPercent', { percent: cachePercentForRoot(root) }) }}</template>
                 </template>
                 <template v-if="duplicatePaths.has(root.path)">
                   <span class="root-path-hint"> · {{ shortRootPath(root.path) }}</span>
@@ -525,7 +525,7 @@ watch(folderSectionVisible, (visible) => {
             </el-button>
           </el-tooltip>
           <div
-            v-if="job.running?.rootId === root.id && root.imageCount > 0"
+            v-if="blockingJob?.rootId === root.id && root.imageCount > 0"
             class="root-progress"
             aria-hidden="true"
           >

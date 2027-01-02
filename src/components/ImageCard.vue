@@ -7,7 +7,7 @@ import { t } from '../i18n'
 import { toggleFavoriteAndSync } from '../stores/coordinator'
 import { isFavorite } from '../stores/favorites'
 import { copyImageFile, copyImagePath } from '../stores/imageActions'
-import { job } from '../stores/job'
+import { blockingJob, job } from '../stores/job'
 import { ocrEnabled } from '../stores/ocr'
 import { effectiveFavoriteButtonMode } from '../stores/preferences'
 import { origImageVersion } from '../utils/imageKey'
@@ -38,8 +38,9 @@ const mode = ref<Mode>(props.item.hasThumb ? 'thumb' : 'orig')
 const loaded = ref(false)
 // 进入视口（或停止滚动后的缓冲区）才开始请求图片，滚动中缓冲卡片不抢解码资源
 const started = ref(props.eager)
-// 后台缓存任务进行期间临时关闭预览，避免原图/缩略图解码与任务争抢资源
-const previewSuppressed = computed(() => job.running !== null)
+// 阻塞型任务弹窗未最小化时临时关闭预览，避免原图/缩略图解码与任务争抢资源；
+// 最小化后或 OCR / 向量任务进行期间不影响前台预览
+const previewSuppressed = computed(() => blockingJob.value !== null && !job.minimized)
 
 watch(
   () => props.eager,

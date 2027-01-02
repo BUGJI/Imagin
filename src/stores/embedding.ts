@@ -616,7 +616,7 @@ async function maybeAutoAddAfterUpdate(done: JobDone): Promise<void> {
     trigger: 'auto',
     updateId: done.updateId,
   }
-  if (enqueue(done.rootId, 'embed', target)) {
+  if (enqueue(done.rootId, 'embed', target, { background: true })) {
     toast.info(t('embedding.autoAddQueued'))
   }
 }

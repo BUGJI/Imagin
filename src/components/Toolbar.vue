@@ -23,6 +23,7 @@ import {
 import type { RootInfo } from '../api/types'
 import type { SettingsSection } from '../types/settings'
 import { t, tp } from '../i18n'
+import JobStatusCard from './JobStatusCard.vue'
 import RootListPanel from './RootListPanel.vue'
 import { addFolderFlow } from '../stores/actions'
 import type { NoticeKind } from '../stores/notifications'
@@ -51,6 +52,7 @@ import {
   rerankMode,
   rerankReady,
 } from '../stores/embedding'
+import { job } from '../stores/job'
 import { model as ocrModel, ocrEnabled, downloadPercent } from '../stores/ocr'
 import { ZOOM_MIN, itemZoom, viewMode, zoomMax } from '../stores/preferences'
 import { rootManagerOpen } from '../stores/rootManager'
@@ -264,6 +266,10 @@ function formatNoticeTime(ts: number): string {
   const d = new Date(ts)
   const pad = (n: number) => String(n).padStart(2, '0')
   return `${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
+}
+
+function onJobOpenSettings(section: SettingsSection): void {
+  emit('open-settings', section)
 }
 
 defineExpose({ focusSearch })
@@ -606,6 +612,10 @@ defineExpose({ focusSearch })
               <el-button v-if="notices.length" link type="primary" size="small" @click="clearNotices">
                 {{ t('common.clear') }}
               </el-button>
+            </div>
+            <div v-if="job.running" class="notice-active">
+              <div class="notice-section-title">{{ t('jobDock.inProgress') }}</div>
+              <JobStatusCard embedded @open-settings="onJobOpenSettings" />
             </div>
             <el-scrollbar max-height="340px">
               <div v-if="notices.length === 0" class="notice-empty">

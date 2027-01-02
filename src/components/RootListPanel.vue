@@ -13,7 +13,7 @@ import {
 import type { RootInfo } from '../api/types'
 import { t, tp } from '../i18n'
 import { addingFolder } from '../stores/actions'
-import { job } from '../stores/job'
+import { blockingJob } from '../stores/job'
 import { library } from '../stores/library'
 import {
   cachePercentForRoot,
@@ -51,7 +51,7 @@ const filteredRoots = computed(() => {
 function rootCountText(root: RootInfo): string {
   if (root.available === false) return t('common.unavailable')
   const count = tp('common.imageCount', root.imageCount)
-  if (job.running?.rootId === root.id && root.imageCount > 0) {
+  if (blockingJob.value?.rootId === root.id && root.imageCount > 0) {
     return `${count} · ${t('common.cachingPercent', { percent: cachePercentForRoot(root) })}`
   }
   return count

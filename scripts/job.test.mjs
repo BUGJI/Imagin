@@ -8,8 +8,23 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: { getItem: () => null, setItem() {} },
 })
-const { initJob, disposeJob, enqueue, isJobPaused, job, pauseJob, resumeJob } =
-  await import('../src/stores/job.ts')
+const {
+  initJob,
+  disposeJob,
+  enqueue,
+  isJobPaused,
+  job,
+  pauseJob,
+  resumeJob,
+  isBackgroundMode,
+  isBlockingMode,
+  blockingJob,
+  overlayJob,
+  minimizedJob,
+  canMinimizeMode,
+  minimizeJob,
+  restoreJob,
+} = await import('../src/stores/job.ts')
 const running = { rootId: 1, mode: 'update', phase: 'scan' }
 const tick = () => new Promise(setImmediate)
 
@@ -36,6 +51,7 @@ function setup(t, { listen, status, start, listRoots, pause, resume } = {}) {
   t.after(() => {
     disposeJob()
     job.running = job.progress = job.lastDone = null
+    job.minimized = false
   })
   return {
     events: () => [...listeners.values()].sort(),
@@ -191,6 +207,53 @@ test('查询期间收到进度时保留新进度，离线期间结束的任务�
   await initJob()
   assert.equal(job.running, null)
   assert.equal(job.progress, null)
+})
+
+test('OCR 与向量任务不视为阻塞型，弹窗最小化后切换为后台任务卡', () => {
+  const previous = job.running
+  const previousMinimized = job.minimized
+  try {
+    for (const mode of ['ocr', 'ocr-rebuild', 'ocr-clear', 'embed', 'embed-retry', 'embed-rebuild', 'embed-clear']) {
+      assert.equal(isBackgroundMode(mode), true)
+      assert.equal(isBlockingMode(mode), false)
+    }
+    for (const mode of ['update', 'rebuild', 'scan-cache', 'clean']) {
+      assert.equal(isBackgroundMode(mode), false)
+      assert.equal(isBlockingMode(mode), true)
+    }
+
+    job.running = { rootId: 1, mode: 'ocr', phase: 'ocr' }
+    job.minimized = false
+    assert.equal(blockingJob.value, null)
+    assert.equal(overlayJob.value?.mode, 'ocr')
+
+    minimizeJob()
+    assert.equal(job.minimized, true)
+    assert.equal(overlayJob.value, null)
+
+    restoreJob()
+    assert.equal(job.minimized, false)
+    assert.equal(overlayJob.value?.mode, 'ocr')
+
+    job.running = { rootId: 1, mode: 'rebuild', phase: 'scan' }
+    assert.equal(blockingJob.value?.mode, 'rebuild')
+    assert.equal(overlayJob.value?.mode, 'rebuild')
+    assert.equal(canMinimizeMode('update'), false)
+    assert.equal(canMinimizeMode('rebuild'), false)
+    assert.equal(canMinimizeMode('scan-cache'), true)
+    minimizeJob()
+    assert.equal(job.minimized, false)
+    assert.equal(overlayJob.value?.mode, 'rebuild')
+    assert.equal(minimizedJob.value, null)
+
+    // 即使状态里残留最小化标记，缩略图任务也必须保持弹窗
+    job.minimized = true
+    assert.equal(overlayJob.value?.mode, 'rebuild')
+    assert.equal(minimizedJob.value, null)
+  } finally {
+    job.running = previous
+    job.minimized = previousMinimized
+  }
 })
 
 test('旧任务的图库刷新迟到时不能清掉重新挂载后的同目录任务', async (t) => {

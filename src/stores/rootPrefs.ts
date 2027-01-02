@@ -2,7 +2,7 @@ import { computed } from 'vue'
 
 import type { RootInfo } from '../api/types'
 import type { SettingValue } from '../types/settings'
-import { job } from './job'
+import { blockingJob, job } from './job'
 import { library } from './library'
 import { useSetting } from './settings'
 
@@ -241,7 +241,7 @@ export function moveRootRelative(
 /** 根目录缓存进度百分比（生成阶段在已缓存基数上叠加本次任务成功数） */
 export function cachePercentForRoot(root: RootInfo): number {
   if (root.imageCount <= 0) return 0
-  const progress = job.running?.rootId === root.id ? job.progress : null
+  const progress = blockingJob.value?.rootId === root.id ? job.progress : null
   const extra = progress?.phase === 'thumb' ? progress.succeeded : 0
   return Math.min(100, Math.round(((root.thumbCount + extra) / root.imageCount) * 100))
 }

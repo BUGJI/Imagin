@@ -1,4 +1,4 @@
-import { reactive } from 'vue'
+import { computed, reactive } from 'vue'
 
 import * as api from '../api/backend'
 import type {
@@ -31,7 +31,38 @@ export const job = reactive({
   cancelling: false,
   pauseBusy: false,
   lastDone: null as JobDone | null,
+  /** 用户是否把任务弹窗最小化到后台任务卡 */
+  minimized: false,
 })
+
+/** OCR 与向量任务只写入缓存数据库，不改变索引/缩略图 */
+export function isBackgroundMode(mode: CacheJobMode | null | undefined): boolean {
+  return typeof mode === 'string' && (mode.startsWith('ocr') || mode.startsWith('embed'))
+}
+
+export function isBlockingMode(mode: CacheJobMode | null | undefined): boolean {
+  return !!mode && !isBackgroundMode(mode)
+}
+
+/** 当前运行的阻塞型任务（缩略图/索引任务） */
+export const blockingJob = computed(() =>
+  job.running && isBlockingMode(job.running.mode) ? job.running : null,
+)
+
+/** 更新索引与重建缓存可能生成缩略图，必须保持弹窗避免前台加载影响缓存性能 */
+export function canMinimizeMode(mode: CacheJobMode | null | undefined): boolean {
+  return !!mode && mode !== 'update' && mode !== 'rebuild'
+}
+
+/** 当前显示为模态遮罩的任务；用户最小化后切换为后台任务卡 */
+export const overlayJob = computed(() =>
+  job.running && !(job.minimized && canMinimizeMode(job.running.mode)) ? job.running : null,
+)
+
+/** 当前最小化到后台任务卡的任务 */
+export const minimizedJob = computed(() =>
+  job.running && job.minimized && canMinimizeMode(job.running.mode) ? job.running : null,
+)
 
 let startInFlight = false
 type Unlisten = () => void
@@ -210,6 +241,7 @@ async function pump(): Promise<void> {
     phase,
     ...(next.target ? { target: next.target } : {}),
   }
+  if (!canMinimizeMode(next.mode)) job.minimized = false
   job.progress = zeroProgress(next.rootId, next.mode, phase)
   job.cancelling = false
   job.pauseBusy = false
@@ -294,6 +326,7 @@ async function subscribeJob(listeners: Unlisten[]): Promise<void> {
     if (!active() || job.progress !== progress || job.lastDone !== lastDone || startInFlight) return
     if (status) {
       job.running = status
+      if (!canMinimizeMode(status.mode)) job.minimized = false
       job.progress = {
         ...zeroProgress(status.rootId, status.mode, status.phase),
         paused: status.paused ?? false,
@@ -329,15 +362,28 @@ export function dropQueuedJob(rootId: number): void {
  * 将维护任务加入本地队列并尽快开始。
  * 返回是否已加入队列（同一文件夹的增量任务正在运行或已排队时返回 false，
  * 但 rebuild 可以排队覆盖正在进行的增量任务）。
+ * 自动补图等后台入队可传 `{ background: true }`，不重新打开已最小化的弹窗。
  */
 export function enqueue(
   rootId: number,
   mode: CacheJobMode = 'update',
   target?: EmbeddingJobTarget | null,
+  options?: { background?: boolean },
 ): boolean {
   if (!queueJob(job.queue, job.running, rootId, mode, target)) return false
+  if (!options?.background) job.minimized = false
   void pump()
   return true
+}
+
+/** 把任务弹窗最小化为后台任务卡，继续使用主界面 */
+export function minimizeJob(): void {
+  if (job.running && canMinimizeMode(job.running.mode)) job.minimized = true
+}
+
+/** 从后台任务卡恢复任务弹窗 */
+export function restoreJob(): void {
+  if (job.running) job.minimized = false
 }
 
 export async function cancelJob(): Promise<void> {
