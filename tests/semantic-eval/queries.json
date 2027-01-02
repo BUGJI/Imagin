@@ -1,0 +1,813 @@
+{
+  "schemaVersion": 1,
+  "queries": [
+    {
+      "id": "q01",
+      "query": "黄色的香蕉特写",
+      "kind": "match",
+      "scenario": "single_object",
+      "relevant": [
+        {
+          "imageId": "001-banana",
+          "grade": 2
+        },
+        {
+          "imageId": "002-banana",
+          "grade": 1
+        },
+        {
+          "imageId": "003-banana",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "028-apple",
+        "029-apple"
+      ],
+      "note": "近景水果，苹果为颜色/形状干扰项"
+    },
+    {
+      "id": "q02",
+      "query": "一只在野外活动的红狐狸",
+      "kind": "match",
+      "scenario": "animal",
+      "relevant": [
+        {
+          "imageId": "004-fox",
+          "grade": 2
+        },
+        {
+          "imageId": "005-fox",
+          "grade": 1
+        },
+        {
+          "imageId": "006-fox",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "031-cat",
+        "032-cat"
+      ],
+      "note": "动物类目，猫为相似四足动物干扰项"
+    },
+    {
+      "id": "q03",
+      "query": "水墨风格的雪山风景画",
+      "kind": "match",
+      "scenario": "art_scene",
+      "relevant": [
+        {
+          "imageId": "007-mountain",
+          "grade": 2
+        },
+        {
+          "imageId": "008-mountain",
+          "grade": 1
+        },
+        {
+          "imageId": "009-mountain",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "010-sunset",
+        "011-sunset"
+      ],
+      "note": "东方绘画风格山景"
+    },
+    {
+      "id": "q04",
+      "query": "日落时分火红的晚霞和云彩",
+      "kind": "match",
+      "scenario": "scene",
+      "relevant": [
+        {
+          "imageId": "010-sunset",
+          "grade": 2
+        },
+        {
+          "imageId": "011-sunset",
+          "grade": 1
+        },
+        {
+          "imageId": "012-sunset",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "007-mountain",
+        "008-mountain"
+      ],
+      "note": "天空与水面反射"
+    },
+    {
+      "id": "q05",
+      "query": "茂密树林里的林间小路",
+      "kind": "match",
+      "scenario": "scene",
+      "relevant": [
+        {
+          "imageId": "013-forest",
+          "grade": 2
+        },
+        {
+          "imageId": "014-forest",
+          "grade": 1
+        },
+        {
+          "imageId": "015-forest",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "048-flower",
+        "049-flower"
+      ],
+      "note": "森林植被场景，花田为干扰项"
+    },
+    {
+      "id": "q06",
+      "query": "停在路边的红色自行车",
+      "kind": "match",
+      "scenario": "object_color",
+      "relevant": [
+        {
+          "imageId": "016-bicycle",
+          "grade": 2
+        },
+        {
+          "imageId": "017-bicycle",
+          "grade": 1
+        },
+        {
+          "imageId": "018-bicycle",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "054-boat",
+        "055-boat"
+      ],
+      "note": "红色物体与交通工具双重语义"
+    },
+    {
+      "id": "q07",
+      "query": "刚烤好的披萨饼和披萨片",
+      "kind": "match",
+      "scenario": "food",
+      "relevant": [
+        {
+          "imageId": "019-pizza",
+          "grade": 2
+        },
+        {
+          "imageId": "020-pizza",
+          "grade": 1
+        },
+        {
+          "imageId": "021-pizza",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "039-cake",
+        "040-cake"
+      ],
+      "note": "烘焙食物，蛋糕为干扰项"
+    },
+    {
+      "id": "q08",
+      "query": "欧洲中世纪的石头古堡",
+      "kind": "match",
+      "scenario": "landmark",
+      "relevant": [
+        {
+          "imageId": "022-castle",
+          "grade": 2
+        },
+        {
+          "imageId": "023-castle",
+          "grade": 1
+        },
+        {
+          "imageId": "024-castle",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "042-tower",
+        "043-tower"
+      ],
+      "note": "历史建筑，铁塔为干扰项"
+    },
+    {
+      "id": "q09",
+      "query": "一把木吉他",
+      "kind": "match",
+      "scenario": "instrument",
+      "relevant": [
+        {
+          "imageId": "025-guitar",
+          "grade": 2
+        },
+        {
+          "imageId": "026-guitar",
+          "grade": 1
+        },
+        {
+          "imageId": "027-guitar",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "036-coffee",
+        "037-coffee"
+      ],
+      "note": "乐器特写"
+    },
+    {
+      "id": "q10",
+      "query": "新鲜的红苹果",
+      "kind": "match",
+      "scenario": "food",
+      "relevant": [
+        {
+          "imageId": "028-apple",
+          "grade": 2
+        },
+        {
+          "imageId": "029-apple",
+          "grade": 1
+        },
+        {
+          "imageId": "030-apple",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "060-strawberry",
+        "061-strawberry"
+      ],
+      "note": "水果类目，草莓为干扰项"
+    },
+    {
+      "id": "q11",
+      "query": "一只注视镜头的猫",
+      "kind": "match",
+      "scenario": "animal",
+      "relevant": [
+        {
+          "imageId": "031-cat",
+          "grade": 2
+        },
+        {
+          "imageId": "032-cat",
+          "grade": 1
+        },
+        {
+          "imageId": "033-cat",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "004-fox",
+        "005-fox"
+      ],
+      "note": "猫与狐狸的区分"
+    },
+    {
+      "id": "q12",
+      "query": "客机在云层中飞行",
+      "kind": "match",
+      "scenario": "vehicle",
+      "relevant": [
+        {
+          "imageId": "034-airplane",
+          "grade": 2
+        }
+      ],
+      "distractors": [
+        "055-boat",
+        "056-boat"
+      ],
+      "note": "单图相关查询"
+    },
+    {
+      "id": "q13",
+      "query": "一只咖啡杯和茶具静物",
+      "kind": "match",
+      "scenario": "object",
+      "relevant": [
+        {
+          "imageId": "036-coffee",
+          "grade": 2
+        }
+      ],
+      "distractors": [
+        "037-coffee",
+        "038-coffee"
+      ],
+      "note": "咖啡杯相关，后两张为同批次干扰项"
+    },
+    {
+      "id": "q14",
+      "query": "精致的奶油蛋糕甜点",
+      "kind": "match",
+      "scenario": "food",
+      "relevant": [
+        {
+          "imageId": "039-cake",
+          "grade": 2
+        },
+        {
+          "imageId": "040-cake",
+          "grade": 1
+        },
+        {
+          "imageId": "041-cake",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "019-pizza",
+        "020-pizza"
+      ],
+      "note": "甜点与披萨的区分"
+    },
+    {
+      "id": "q15",
+      "query": "巴黎埃菲尔铁塔",
+      "kind": "match",
+      "scenario": "landmark",
+      "relevant": [
+        {
+          "imageId": "042-tower",
+          "grade": 2
+        },
+        {
+          "imageId": "043-tower",
+          "grade": 1
+        },
+        {
+          "imageId": "044-tower",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "022-castle",
+        "023-castle"
+      ],
+      "note": "著名地标"
+    },
+    {
+      "id": "q16",
+      "query": "横跨河流的钢铁大桥",
+      "kind": "match",
+      "scenario": "landmark",
+      "relevant": [
+        {
+          "imageId": "045-bridge",
+          "grade": 2
+        },
+        {
+          "imageId": "046-bridge",
+          "grade": 1
+        },
+        {
+          "imageId": "047-bridge",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "054-boat",
+        "055-boat"
+      ],
+      "note": "桥梁结构"
+    },
+    {
+      "id": "q17",
+      "query": "阳光下的向日葵花田",
+      "kind": "match",
+      "scenario": "nature",
+      "relevant": [
+        {
+          "imageId": "048-flower",
+          "grade": 2
+        },
+        {
+          "imageId": "049-flower",
+          "grade": 1
+        },
+        {
+          "imageId": "050-flower",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "013-forest",
+        "014-forest"
+      ],
+      "note": "黄色花田"
+    },
+    {
+      "id": "q18",
+      "query": "一望无际的沙漠沙丘",
+      "kind": "match",
+      "scenario": "nature",
+      "relevant": [
+        {
+          "imageId": "051-desert",
+          "grade": 2
+        },
+        {
+          "imageId": "052-desert",
+          "grade": 1
+        },
+        {
+          "imageId": "053-desert",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "007-mountain",
+        "008-mountain"
+      ],
+      "note": "干旱地貌"
+    },
+    {
+      "id": "q19",
+      "query": "水面上行驶的小船",
+      "kind": "match",
+      "scenario": "vehicle",
+      "relevant": [
+        {
+          "imageId": "054-boat",
+          "grade": 2
+        },
+        {
+          "imageId": "055-boat",
+          "grade": 1
+        },
+        {
+          "imageId": "056-boat",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "045-bridge",
+        "046-bridge"
+      ],
+      "note": "船只与水面"
+    },
+    {
+      "id": "q20",
+      "query": "一本翻开的旧书",
+      "kind": "match",
+      "scenario": "object",
+      "relevant": [
+        {
+          "imageId": "057-book",
+          "grade": 2
+        },
+        {
+          "imageId": "058-book",
+          "grade": 1
+        },
+        {
+          "imageId": "059-book",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "039-cake",
+        "040-cake"
+      ],
+      "note": "书籍纸张特写"
+    },
+    {
+      "id": "q21",
+      "query": "一篮子新鲜草莓",
+      "kind": "match",
+      "scenario": "food",
+      "relevant": [
+        {
+          "imageId": "060-strawberry",
+          "grade": 2
+        },
+        {
+          "imageId": "061-strawberry",
+          "grade": 1
+        },
+        {
+          "imageId": "062-strawberry",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "028-apple",
+        "029-apple"
+      ],
+      "note": "红色浆果"
+    },
+    {
+      "id": "q22",
+      "query": "香蕉和苹果组成的水果拼盘",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "001-banana",
+          "grade": 2
+        },
+        {
+          "imageId": "002-banana",
+          "grade": 1
+        },
+        {
+          "imageId": "028-apple",
+          "grade": 2
+        },
+        {
+          "imageId": "029-apple",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "060-strawberry",
+        "061-strawberry"
+      ],
+      "note": "多图相关查询"
+    },
+    {
+      "id": "q23",
+      "query": "飞机、轮船和自行车等交通工具",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "034-airplane",
+          "grade": 2
+        },
+        {
+          "imageId": "016-bicycle",
+          "grade": 1
+        },
+        {
+          "imageId": "054-boat",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "035-train"
+      ],
+      "note": "多主体交通工具查询，火车历史照片为干扰项"
+    },
+    {
+      "id": "q24",
+      "query": "古堡、铁塔和桥梁等著名建筑",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "022-castle",
+          "grade": 2
+        },
+        {
+          "imageId": "043-tower",
+          "grade": 1
+        },
+        {
+          "imageId": "045-bridge",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "013-forest"
+      ],
+      "note": "多图建筑查询"
+    },
+    {
+      "id": "q25",
+      "query": "高山、森林、大海和沙漠等自然风光",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "007-mountain",
+          "grade": 2
+        },
+        {
+          "imageId": "013-forest",
+          "grade": 1
+        },
+        {
+          "imageId": "051-desert",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "042-tower"
+      ],
+      "note": "多图自然风景查询"
+    },
+    {
+      "id": "q26",
+      "query": "红色的水果和红色自行车",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "016-bicycle",
+          "grade": 2
+        },
+        {
+          "imageId": "028-apple",
+          "grade": 1
+        },
+        {
+          "imageId": "060-strawberry",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "004-fox"
+      ],
+      "note": "颜色与物体组合查询"
+    },
+    {
+      "id": "q27",
+      "query": "小猫和狐狸等毛茸茸的动物",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "004-fox",
+          "grade": 1
+        },
+        {
+          "imageId": "005-fox",
+          "grade": 1
+        },
+        {
+          "imageId": "006-fox",
+          "grade": 1
+        },
+        {
+          "imageId": "031-cat",
+          "grade": 1
+        },
+        {
+          "imageId": "032-cat",
+          "grade": 1
+        },
+        {
+          "imageId": "033-cat",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "016-bicycle"
+      ],
+      "note": "多图动物查询"
+    },
+    {
+      "id": "q28",
+      "query": "披萨、蛋糕、香蕉和草莓等美食",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "019-pizza",
+          "grade": 2
+        },
+        {
+          "imageId": "040-cake",
+          "grade": 1
+        },
+        {
+          "imageId": "001-banana",
+          "grade": 1
+        },
+        {
+          "imageId": "061-strawberry",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "058-book"
+      ],
+      "note": "多图美食查询"
+    },
+    {
+      "id": "q29",
+      "query": "吉他、咖啡杯和书本的静物组合",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "026-guitar",
+          "grade": 2
+        },
+        {
+          "imageId": "036-coffee",
+          "grade": 1
+        },
+        {
+          "imageId": "058-book",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "039-cake"
+      ],
+      "note": "室内静物组合"
+    },
+    {
+      "id": "q30",
+      "query": "夕阳下的水面、小船和跨河大桥",
+      "kind": "match",
+      "scenario": "multi_image",
+      "relevant": [
+        {
+          "imageId": "011-sunset",
+          "grade": 2
+        },
+        {
+          "imageId": "055-boat",
+          "grade": 1
+        },
+        {
+          "imageId": "046-bridge",
+          "grade": 1
+        }
+      ],
+      "distractors": [
+        "013-forest"
+      ],
+      "note": "水景组合查询"
+    },
+    {
+      "id": "q31",
+      "query": "宇宙飞船降落在火星表面",
+      "kind": "no_match",
+      "scenario": "no_match",
+      "relevant": [],
+      "distractors": [],
+      "note": "数据集中没有太空或火星图片"
+    },
+    {
+      "id": "q32",
+      "query": "宇航员在月球上行走",
+      "kind": "no_match",
+      "scenario": "no_match",
+      "relevant": [],
+      "distractors": [],
+      "note": "无匹配主题"
+    },
+    {
+      "id": "q33",
+      "query": "霓虹灯闪烁的赛博朋克城市夜景",
+      "kind": "no_match",
+      "scenario": "no_match",
+      "relevant": [],
+      "distractors": [
+        "042-tower",
+        "043-tower"
+      ],
+      "note": "城市建筑干扰项下仍应判定无匹配"
+    },
+    {
+      "id": "q34",
+      "query": "一群企鹅站在南极冰原上",
+      "kind": "no_match",
+      "scenario": "no_match",
+      "relevant": [],
+      "distractors": [
+        "004-fox",
+        "031-cat"
+      ],
+      "note": "动物干扰项下应判定无匹配"
+    },
+    {
+      "id": "q35",
+      "query": "一辆呼啸而过的红色消防车",
+      "kind": "no_match",
+      "scenario": "no_match",
+      "relevant": [],
+      "distractors": [
+        "016-bicycle"
+      ],
+      "note": "红色车辆干扰项"
+    },
+    {
+      "id": "q36",
+      "query": "芯片内部的电子电路板微距特写",
+      "kind": "no_match",
+      "scenario": "no_match",
+      "relevant": [],
+      "distractors": [],
+      "note": "无匹配主题"
+    }
+  ]
+}

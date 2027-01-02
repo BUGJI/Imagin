@@ -123,6 +123,8 @@ export const SETTINGS = {
   embeddingEnabled: { type: 'bool', default: false },
   embeddingProfileId: { type: 'string', default: '' },
   embeddingAutoAfterUpdate: { type: 'bool', default: false },
+  // 语义搜图设置页的展示模式：simple = 只显示首次配置必要项；advanced = 全部参数与授权
+  embeddingSetupMode: { type: 'enum', default: 'simple', values: ['simple', 'advanced'] },
   rerankEnabled: { type: 'bool', default: false },
   rerankProfileId: { type: 'string', default: '' },
   rerankMode: { type: 'enum', default: 'off', values: ['off', 'manual', 'auto'] },
@@ -140,6 +142,8 @@ export const SETTINGS = {
 
   // ---------- 开发者选项 ----------
   devOptions: { type: 'bool', default: false },
+  // 语义搜图质量验证工具：显示验证状态与「导入质量验证」入口（开启开发者选项时默认启用）
+  embeddingVerificationTools: { type: 'bool', default: false },
   // 灯箱缩放：默认与原写死的常量一致（0.5 / 8 / 1.2）
   lightboxZoomMin: { type: 'number', default: 0.5, min: 0.1, max: 100, precision: 1 },
   lightboxZoomMax: { type: 'number', default: 8, min: 0.1, max: 100, precision: 1 },

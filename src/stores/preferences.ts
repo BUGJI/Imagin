@@ -65,6 +65,7 @@ export const lightboxCopyAction = useSetting('lightboxCopyAction')
 
 // ---------- 开发者选项中的可调策略 ----------
 export const devOptions = useSetting('devOptions')
+export const embeddingVerificationTools = useSetting('embeddingVerificationTools')
 export const lightboxZoomMin = useSetting('lightboxZoomMin')
 export const lightboxZoomMax = useSetting('lightboxZoomMax')
 export const lightboxZoomStep = useSetting('lightboxZoomStep')
@@ -94,16 +95,13 @@ export const updateMode = useSetting('updateMode')
 export const DEV_OPTION_KEYS = [
   'imageBufferLazy',
   'imagePreload',
-  'imageTallCap',
-  'lightboxPreloadRadius',
-  'lightboxDeferPreload',
   'thumbFilter',
   'thumbSkipMaxBytes',
   'embeddingMemoryMiB',
-  'embeddingConcurrency',
   'semanticTopK',
   'rerankTopK',
   'embeddingQueryCacheSize',
+  'embeddingVerificationTools',
 ] as const satisfies readonly SettingKey[]
 
 // 关闭开发者选项时把内部策略恢复默认，避免高级参数在关闭后残留

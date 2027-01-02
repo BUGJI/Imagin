@@ -9,9 +9,30 @@ use serde::Serialize;
 
 use crate::cache::db::{cache_db_path, open_readonly};
 use crate::cache::fingerprint::FileFingerprint;
+use crate::embedding::diagnostics::FailureDetail;
 
 pub const CODEC_F16: &str = "f16";
 pub const CODEC_F32: &str = "f32";
+
+fn ensure_attempt_detail_columns(tx: &Transaction<'_>) -> Result<()> {
+    let columns: Vec<String> = {
+        let mut stmt = tx.prepare("PRAGMA table_info(embedding_attempts)")?;
+        let rows = stmt.query_map([], |row| row.get::<_, String>(1))?;
+        rows.collect::<rusqlite::Result<Vec<_>>>()?
+    };
+    for (name, decl) in [
+        ("error_kind", "TEXT"),
+        ("error_message", "TEXT"),
+        ("stage", "TEXT"),
+    ] {
+        if !columns.iter().any(|column| column == name) {
+            tx.execute_batch(&format!(
+                "ALTER TABLE embedding_attempts ADD COLUMN {name} {decl}"
+            ))?;
+        }
+    }
+    Ok(())
+}
 
 pub fn ensure_schema(conn: &mut Connection) -> Result<()> {
     let tx = conn.transaction()?;
@@ -33,6 +54,9 @@ pub fn ensure_schema(conn: &mut Connection) -> Result<()> {
             rel TEXT NOT NULL,
             state TEXT NOT NULL CHECK (state IN ('ok','failed')),
             error_code TEXT,
+            error_kind TEXT,
+            error_message TEXT,
+            stage TEXT,
             updated_at INTEGER NOT NULL,
             PRIMARY KEY (image_key, rel)
         );
@@ -47,6 +71,7 @@ pub fn ensure_schema(conn: &mut Connection) -> Result<()> {
             DELETE FROM embedding_attempts WHERE rel=OLD.rel;
         END;",
     )?;
+    ensure_attempt_detail_columns(&tx)?;
     tx.commit()?;
     Ok(())
 }
@@ -105,36 +130,41 @@ pub fn coverage_conn(conn: &Connection, image_key: &str, dim: u32) -> Result<Cov
         });
     }
     let has_attempts = table_exists(conn, "embedding_attempts");
+    // Validate shape and length inside SQLite instead of reading and decoding
+    // every vector blob. Full numeric validation still happens on recall, but
+    // coverage can stay O(rows) on the index without touching vector payloads.
     let sql = if has_attempts {
-        "SELECT f.rel, v.dim, v.codec, v.vector, a.state
+        "SELECT f.rel,
+                CASE WHEN v.rel IS NOT NULL AND v.dim=?2
+                          AND v.codec IN ('f16','f32')
+                          AND length(v.vector)=v.dim*CASE v.codec WHEN 'f16' THEN 2 ELSE 4 END
+                     THEN 1 ELSE 0 END AS valid,
+                a.state
          FROM files f
          LEFT JOIN embedding_vectors v ON v.image_key=?1 AND v.rel=f.rel
          LEFT JOIN embedding_attempts a ON a.image_key=?1 AND a.rel=f.rel
          ORDER BY f.rel"
     } else {
-        "SELECT f.rel, v.dim, v.codec, v.vector, NULL AS state
+        "SELECT f.rel,
+                CASE WHEN v.rel IS NOT NULL AND v.dim=?2
+                          AND v.codec IN ('f16','f32')
+                          AND length(v.vector)=v.dim*CASE v.codec WHEN 'f16' THEN 2 ELSE 4 END
+                     THEN 1 ELSE 0 END AS valid,
+                NULL AS state
          FROM files f
          LEFT JOIN embedding_vectors v ON v.image_key=?1 AND v.rel=f.rel
          ORDER BY f.rel"
     };
     let mut stmt = conn.prepare(sql)?;
-    let mut rows = stmt.query([image_key])?;
+    let mut rows = stmt.query(rusqlite::params![image_key, i64::from(dim)])?;
     let mut coverage = Coverage {
         total,
         ..Coverage::default()
     };
     while let Some(row) = rows.next()? {
-        let dim_value: Option<i64> = row.get(1)?;
-        let codec: Option<String> = row.get(2)?;
-        let vector: Option<Vec<u8>> = row.get(3)?;
-        let state: Option<String> = row.get(4)?;
-        let valid = match (dim_value, codec.as_deref(), vector.as_deref()) {
-            (Some(d), Some(c), Some(bytes)) if d == i64::from(dim) => {
-                decode_vector(bytes, dim, c).is_some()
-            }
-            _ => false,
-        };
-        if valid {
+        let valid: i64 = row.get(1)?;
+        let state: Option<String> = row.get(2)?;
+        if valid != 0 {
             coverage.usable += 1;
             if state.as_deref() == Some("failed") {
                 coverage.refresh_failed += 1;
@@ -289,30 +319,25 @@ pub fn select_sources(
         let rows = stmt.query_map([image_key], map_source)?;
         return Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?);
     }
-    let total_sql = "SELECT f.rel, f.size, f.mtime_ns, v.dim, v.codec, v.vector, a.state
+    let total_sql = "SELECT f.rel, f.size, f.mtime_ns,
+            CASE WHEN v.rel IS NOT NULL AND v.dim=?2
+                      AND v.codec IN ('f16','f32')
+                      AND length(v.vector)=v.dim*CASE v.codec WHEN 'f16' THEN 2 ELSE 4 END
+                 THEN 1 ELSE 0 END AS valid,
+            a.state
          FROM files f
          LEFT JOIN embedding_vectors v ON v.image_key=?1 AND v.rel=f.rel
          LEFT JOIN embedding_attempts a ON a.image_key=?1 AND a.rel=f.rel
          ORDER BY f.rel";
     let mut stmt = conn.prepare(total_sql)?;
-    let mut rows = stmt.query([image_key])?;
+    let mut rows = stmt.query(rusqlite::params![image_key, i64::from(dim)])?;
     let mut out = Vec::new();
     while let Some(row) = rows.next()? {
-        let valid = {
-            let dim_value: Option<i64> = row.get(3)?;
-            let codec: Option<String> = row.get(4)?;
-            let vector: Option<Vec<u8>> = row.get(5)?;
-            match (dim_value, codec.as_deref(), vector.as_deref()) {
-                (Some(d), Some(c), Some(bytes)) if d == i64::from(dim) => {
-                    decode_vector(bytes, dim, c).is_some()
-                }
-                _ => false,
-            }
-        };
-        if valid {
+        let valid: i64 = row.get(3)?;
+        if valid != 0 {
             continue;
         }
-        let state: Option<String> = row.get(6)?;
+        let state: Option<String> = row.get(4)?;
         if state.as_deref() == Some("failed") {
             continue;
         }
@@ -334,6 +359,8 @@ pub enum StoreOutcome {
 }
 
 /// Conditional write sharing the fingerprint check for success and failure.
+/// Legacy wrapper kept for existing callers/tests; new jobs pass a detailed
+/// failure (classification, sanitized message, stage).
 pub fn store_result(
     tx: &Transaction<'_>,
     image_key: &str,
@@ -343,25 +370,55 @@ pub fn store_result(
     codec: &str,
     result: &Result<Vec<f32>, String>,
 ) -> Result<StoreOutcome> {
+    let detailed = match result {
+        Ok(vector) => Ok(vector.clone()),
+        Err(code) => Err(FailureDetail::from_code(code.clone())),
+    };
+    store_result_detailed(tx, image_key, source, now, dim, codec, &detailed)
+}
+
+/// Conditional write with detailed failure metadata. A stale file (size or
+/// mtime changed) is skipped atomically so interrupted or concurrent jobs can
+/// never leave a mismatched attempt/vector for the new file version.
+pub fn store_result_detailed(
+    tx: &Transaction<'_>,
+    image_key: &str,
+    source: &Source,
+    now: i64,
+    dim: u32,
+    codec: &str,
+    result: &Result<Vec<f32>, FailureDetail>,
+) -> Result<StoreOutcome> {
     let rel = &source.rel;
     let fp = source.fingerprint;
-    let (state, error_code) = match result {
-        Ok(_) => ("ok", None),
-        Err(code) => ("failed", Some(code.as_str())),
+    let (state, error_code, error_kind, error_message, stage) = match result {
+        Ok(_) => ("ok", None, None, None, None),
+        Err(detail) => (
+            "failed",
+            Some(detail.error_code.as_str()),
+            Some(detail.error_kind.as_str()),
+            detail.error_message.as_deref(),
+            Some(detail.stage.as_str()),
+        ),
     };
     let affected = tx
         .prepare_cached(
-            "INSERT INTO embedding_attempts(image_key, rel, state, error_code, updated_at)
-             SELECT ?1, rel, ?3, ?4, ?5 FROM files
-             WHERE rel=?2 AND size=?6 AND mtime_ns=?7
+            "INSERT INTO embedding_attempts(image_key, rel, state, error_code, error_kind, error_message, stage, updated_at)
+             SELECT ?1, rel, ?3, ?4, ?5, ?6, ?7, ?8 FROM files
+             WHERE rel=?2 AND size=?9 AND mtime_ns=?10
              ON CONFLICT(image_key, rel) DO UPDATE SET
-               state=excluded.state, error_code=excluded.error_code, updated_at=excluded.updated_at",
+               state=excluded.state, error_code=excluded.error_code,
+               error_kind=excluded.error_kind, error_message=excluded.error_message,
+               stage=excluded.stage, updated_at=excluded.updated_at",
         )?
         .execute(params![
             image_key,
             rel,
             state,
             error_code,
+            error_kind,
+            error_message,
+            stage,
             now,
             i64::try_from(fp.size)?,
             fp.mtime_ns
@@ -707,7 +764,8 @@ mod tests {
         let mut conn = open_job_conn(root).unwrap();
         ensure_schema(&mut conn).unwrap();
         conn.execute(
-            "INSERT INTO embedding_attempts VALUES ('k','orphan','ok',NULL,1)",
+            "INSERT INTO embedding_attempts(image_key, rel, state, error_code, updated_at)
+             VALUES ('k','orphan','ok',NULL,1)",
             [],
         )
         .unwrap();

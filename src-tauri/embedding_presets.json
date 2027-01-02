@@ -28,7 +28,20 @@
         "embeddingPath": "data[0].embedding"
       },
       "docsUrl": "https://docs.siliconflow.cn/cn/api-reference/embeddings/create-embeddings",
-      "verifiedAt": null
+      "verifiedAt": null,
+      "endpointVerifiedAt": null,
+      "qualityVerifiedAt": null,
+      "verificationSummary": null,
+      "thresholdCalibration": {
+        "recommended": 0.42,
+        "source": "provisional",
+        "evaluatedAt": null,
+        "datasetVersion": null,
+        "model": "Qwen/Qwen3-VL-Embedding-8B",
+        "deploymentRevision": "siliconflow-qwen3-vl-embedding-8b-2026-01",
+        "strategy": "threshold",
+        "summary": "临时建议值：尚未在有效 API Key 环境下运行 tests/semantic-eval 校准；请用 semantic-eval calibrate 产出实测阈值后更新。"
+      }
     }
   ],
   "rerankPresets": [
@@ -61,7 +74,10 @@
         "scoreTransform": "none"
       },
       "docsUrl": "https://docs.siliconflow.cn/cn/api-reference/rerank/create-rerank",
-      "verifiedAt": null
+      "verifiedAt": null,
+      "endpointVerifiedAt": null,
+      "qualityVerifiedAt": null,
+      "verificationSummary": null
     }
   ],
   "localPacks": [
@@ -129,7 +145,20 @@
         "url": "https://github.com/OFA-Sys/Chinese-CLIP/blob/master/LICENSE"
       },
       "docsUrl": "https://huggingface.co/i-dj/chinese-clip-onnx",
-      "verifiedAt": null
+      "verifiedAt": null,
+      "endpointVerifiedAt": null,
+      "qualityVerifiedAt": null,
+      "verificationSummary": null,
+      "thresholdCalibration": {
+        "recommended": 0.30,
+        "source": "provisional",
+        "evaluatedAt": null,
+        "datasetVersion": null,
+        "model": "chinese-clip-vit-b-16-onnx",
+        "deploymentRevision": "1.0.0",
+        "strategy": "threshold",
+        "summary": "临时建议值：尚未在已安装本地 ONNX 模型环境下运行 tests/semantic-eval 校准；请用 semantic-eval calibrate 产出实测阈值后更新。"
+      }
     }
   ]
 }

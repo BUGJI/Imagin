@@ -78,10 +78,12 @@ pub(super) fn failure_done(
         update_id: None,
         cancelled: false,
         error: Some(error),
+        outcome: crate::models::JobOutcome::Failed,
         total: 0,
         processed: 0,
         succeeded: 0,
         failed: 0,
+        skipped: 0,
         thumb_skipped: 0,
         unchanged: 0,
         added: 0,
@@ -103,6 +105,7 @@ pub(super) fn run_job(
     mode: CacheJobMode,
     settings: &CacheSettings,
     cancel: &AtomicBool,
+    pause: &AtomicBool,
     started: Instant,
     target: Option<&EmbeddingJobTarget>,
 ) -> Result<JobDone, AppError> {
@@ -119,7 +122,7 @@ pub(super) fn run_job(
     }
     if member_embed_mode(mode) {
         return crate::embedding::job::run(
-            app, root_id, root, mode, settings, cancel, started, target,
+            app, root_id, root, mode, settings, cancel, pause, started, target,
         );
     }
     if mode == CacheJobMode::ScanCache {
@@ -144,6 +147,7 @@ pub(super) fn run_job(
         processed: found,
         succeeded: 0,
         failed: 0,
+        skipped: 0,
         thumb_skipped: 0,
         unchanged: 0,
         added: 0,
@@ -151,6 +155,7 @@ pub(super) fn run_job(
         removed: 0,
         cleaned_thumbs: 0,
         scan_errors,
+        paused: false,
         elapsed_ms: started.elapsed().as_millis() as u64,
     };
     let _ = app.emit(EVENT_JOB_PROGRESS, scan_payload(0, 0));
@@ -182,10 +187,12 @@ pub(super) fn run_job(
         update_id: None,
         cancelled: true,
         error: None,
+        outcome: crate::models::JobOutcome::Cancelled,
         total: 0,
         processed: 0,
         succeeded: 0,
         failed: 0,
+        skipped: 0,
         thumb_skipped: 0,
         unchanged: 0,
         added: 0,
@@ -298,6 +305,7 @@ pub(super) fn run_job(
                 processed,
                 succeeded,
                 failed,
+                skipped: 0,
                 thumb_skipped: thumb_skipped_total,
                 unchanged,
                 added: diff.added,
@@ -305,6 +313,7 @@ pub(super) fn run_job(
                 removed: diff.removed,
                 cleaned_thumbs: 0,
                 scan_errors,
+                paused: false,
                 elapsed_ms: started.elapsed().as_millis() as u64,
             }
         };
@@ -318,10 +327,12 @@ pub(super) fn run_job(
             update_id,
             cancelled: cancel.load(Ordering::SeqCst),
             error: None,
+            outcome: crate::models::JobOutcome::for_counts(cancel.load(Ordering::SeqCst), 0, 0),
             total,
             processed: 0,
             succeeded: 0,
             failed: 0,
+            skipped: 0,
             thumb_skipped: 0,
             unchanged,
             added: diff.added,
@@ -374,10 +385,12 @@ pub(super) fn run_job(
         update_id,
         cancelled,
         error: None,
+        outcome: crate::models::JobOutcome::for_counts(cancelled, succeeded, failed),
         total,
         processed,
         succeeded,
         failed,
+        skipped: 0,
         thumb_skipped,
         unchanged,
         added: diff.added,
@@ -403,10 +416,12 @@ mod tests {
             update_id: None,
             cancelled: false,
             error: None,
+            outcome: Default::default(),
             total: 0,
             processed: 0,
             succeeded: 0,
             failed: 0,
+            skipped: 0,
             thumb_skipped: 0,
             unchanged: 0,
             added: 0,

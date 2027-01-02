@@ -88,6 +88,7 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
 
   // ---------- 网格 ----------
   { key: 'viewMode', section: 'grid' },
+  { key: 'imageTallCap', section: 'grid' },
   { key: 'itemZoom', section: 'grid' },
   { key: 'zoomMax', section: 'grid' },
   { key: 'rememberZoom', section: 'grid' },
@@ -101,6 +102,8 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
 
   // ---------- 灯箱 ----------
   { key: 'lightboxWheelAction', section: 'lightbox' },
+  { key: 'lightboxPreloadRadius', section: 'lightbox' },
+  { key: 'lightboxDeferPreload', section: 'lightbox' },
   { key: 'lightboxZoomMin', section: 'lightbox' },
   { key: 'lightboxZoomMax', section: 'lightbox' },
   { key: 'lightboxZoomStep', section: 'lightbox' },
@@ -114,9 +117,11 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'ocrMinConfidence', section: 'ocr' },
   { key: 'ocrThreads', section: 'ocr' },
   { key: 'embeddingEnabled', section: 'embedding' },
+  { key: 'embeddingSetupMode', section: 'embedding' },
   { key: 'embeddingProfileId', section: 'embedding' },
   { key: 'minSimilarity', section: 'embedding' },
   { key: 'embeddingAutoAfterUpdate', section: 'embedding' },
+  { key: 'embeddingConcurrency', section: 'embedding' },
   { key: 'rerankEnabled', section: 'embedding' },
   { key: 'rerankMode', section: 'embedding' },
   { key: 'rerankProfileId', section: 'embedding' },
@@ -130,18 +135,15 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
 
   // ---------- 开发者选项 ----------
   { key: 'devOptions', section: 'dev-options' },
-  { key: 'lightboxPreloadRadius', section: 'dev-options' },
-  { key: 'lightboxDeferPreload', section: 'dev-options' },
+  { key: 'embeddingVerificationTools', section: 'dev-options' },
   { key: 'imageBufferLazy', section: 'dev-options' },
   { key: 'imagePreload', section: 'dev-options' },
-  { key: 'imageTallCap', section: 'dev-options' },
   { key: 'thumbFilter', section: 'dev-options' },
   { key: 'thumbSkipMaxBytes', section: 'dev-options' },
   { key: 'embeddingQueryCacheSize', section: 'dev-options' },
   { key: 'semanticTopK', section: 'dev-options' },
   { key: 'rerankTopK', section: 'dev-options' },
   { key: 'embeddingMemoryMiB', section: 'dev-options' },
-  { key: 'embeddingConcurrency', section: 'dev-options' },
 
   // ---------- 关于 / 更新 ----------
   { key: 'autoCheckUpdates', section: 'about' },

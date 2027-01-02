@@ -5,6 +5,7 @@ import {
   ZOOM_MAX_MAX,
   ZOOM_MAX_MIN,
   ZOOM_MIN,
+  imageTallCap,
   itemZoom,
   rememberZoom,
   viewMode,
@@ -20,7 +21,7 @@ import SettingSlider from './SettingSlider.vue'
   <div class="settings-section">
     <SettingPageHeader
       :title="t('settings.pages.grid')"
-      :keys="['viewMode', 'itemZoom', 'zoomMax', 'rememberZoom']"
+      :keys="['viewMode', 'imageTallCap', 'itemZoom', 'zoomMax', 'rememberZoom']"
     />
 
     <SettingCard :title="t('settings.grid.cardTitle')">
@@ -29,6 +30,13 @@ import SettingSlider from './SettingSlider.vue'
           <el-radio-button value="masonry">{{ t('settings.grid.masonry') }}</el-radio-button>
           <el-radio-button value="grid">{{ t('settings.grid.grid') }}</el-radio-button>
         </el-radio-group>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.grid.tallCap')"
+        :desc="t('settings.grid.tallCapDesc')"
+        setting-key="imageTallCap"
+      >
+        <el-switch v-model="imageTallCap" :aria-label="t('settings.grid.tallCap')" />
       </SettingRow>
       <SettingRow :label="t('settings.grid.cardScale')" setting-key="itemZoom">
         <template #desc>

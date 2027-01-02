@@ -1,5 +1,10 @@
 import { t } from '../i18n'
 
+/** 为界面数字添加千分位，非有限数显示为占位符 */
+export function formatCount(value: number): string {
+  return Number.isFinite(value) ? Math.round(value).toLocaleString('en-US') : '-'
+}
+
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '-'
   if (bytes < 1024) return `${Math.round(bytes)} B`

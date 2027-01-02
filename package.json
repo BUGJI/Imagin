@@ -17,7 +17,8 @@
     "fmt:check": "cargo fmt --manifest-path src-tauri/Cargo.toml --check",
     "check": "npm run typecheck && npm run lint && npm run fmt:check && npm run test:ui",
     "test": "cargo test --manifest-path src-tauri/Cargo.toml",
-    "test:ui": "node --test scripts/*.test.mjs"
+    "test:ui": "node --test scripts/*.test.mjs",
+    "bench:embedding": "node scripts/embeddingPerf.mjs"
   },
   "engines": {
     "node": ">=22.18.0"

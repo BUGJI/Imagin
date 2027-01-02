@@ -17,7 +17,7 @@
 
 1. 搜索框保留「关键词」并增加「按画面搜」。未配置时引导选择本地模型或远端预设、选择图库，显示下载大小或本次待上传的图片数及目标服务。
 2. 用户按「开始建立」后可继续浏览，首批提交后即可主动检索。输入「夜里下雨的街道」，显示匹配图片与已覆盖的张数。无匹配与尚未建立索引分开提示。
-3. 中断后可继续，个别图片失败可只重试失败项。普通页面提供图库范围、费用与授权、进度、清理。内存、并发、结果上限等统一放入现有「开发者选项」。
+3. 中断后可继续，个别图片失败可只重试失败项。普通页面提供图库范围、费用与授权、进度、清理。内存、结果上限等统一放入现有「开发者选项」，同时处理图片数（`embeddingConcurrency`）作为普通设置放在「图库与索引」。
 
 ---
 
@@ -329,6 +329,21 @@ CREATE TABLE IF NOT EXISTS embedding_grants (
               ELSE max_items IS NULL END),
   PRIMARY KEY (profile_id, revision, origin, purpose, root_scope)
 );
+
+-- 三态验证：endpoint 只代表接口可用，quality 才代表用测试集验证过检索质量。
+-- config_hash 汇总端点、模型、部署版本与预设版本；关键配置变化后记录失效。
+CREATE TABLE IF NOT EXISTS embedding_verifications (
+  profile_id TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('endpoint','quality')),
+  state TEXT NOT NULL,
+  config_hash TEXT NOT NULL,
+  model TEXT NOT NULL,
+  deployment_revision TEXT NOT NULL,
+  preset_version TEXT NOT NULL,
+  verified_at INTEGER NOT NULL,
+  summary_json TEXT NOT NULL,
+  PRIMARY KEY (profile_id, kind)
+);
 ```
 
 - **API Key** 存系统钥匙串（`keyring` crate）：服务名 `com.bugji.imagin`，账号 `embedding-profile.<id>` / `rerank-profile.<id>`。`config_json` 只保留 `{api_key}` 占位符，绝不含渲染后的密钥。钥匙串不可用时只提供「仅本次会话内存保存」，明确告知重启后需重填，绝不退化为明文落库。
@@ -374,9 +389,14 @@ CREATE TABLE IF NOT EXISTS embedding_attempts (
   rel TEXT NOT NULL,
   state TEXT NOT NULL CHECK (state IN ('ok','failed')),
   error_code TEXT,                  -- 仅本地定义的错误码
+  error_kind TEXT,                  -- network/server/auth/model-load/image-decode/file-changed/unknown
+  error_message TEXT,               -- 已脱敏的短消息，不含 Key、Header 或本地绝对路径
+  stage TEXT,                       -- decode/request/response/model/store 等阶段
   updated_at INTEGER NOT NULL,
   PRIMARY KEY (image_key, rel)
 );
+-- 旧库迁移：ALTER TABLE embedding_attempts ADD COLUMN error_kind TEXT;
+--            ADD COLUMN error_message TEXT; ADD COLUMN stage TEXT;
 CREATE INDEX IF NOT EXISTS idx_embedding_attempts_rel ON embedding_attempts(rel);
 
 CREATE TRIGGER IF NOT EXISTS embedding_removed AFTER DELETE ON files BEGIN
@@ -424,11 +444,15 @@ LEFT JOIN embedding_attempts AS a ON a.image_key=:key AND a.rel=f.rel;
 
 ```sql
 -- embedding-attempt
-INSERT INTO embedding_attempts(image_key, rel, state, error_code, updated_at)
-SELECT :key, rel, :state, :error, :now
+INSERT INTO embedding_attempts(
+  image_key, rel, state, error_code, error_kind, error_message, stage, updated_at
+)
+SELECT :key, rel, :state, :error, :error_kind, :error_message, :stage, :now
 FROM files WHERE rel=:rel AND size=:size AND mtime_ns=:mtime
 ON CONFLICT(image_key, rel) DO UPDATE SET
-  state=excluded.state, error_code=excluded.error_code, updated_at=excluded.updated_at;
+  state=excluded.state, error_code=excluded.error_code,
+  error_kind=excluded.error_kind, error_message=excluded.error_message,
+  stage=excluded.stage, updated_at=excluded.updated_at;
 ```
 
 ---
@@ -568,24 +592,23 @@ struct SemanticResult {
 | 调节项 | 默认 | 范围和影响 |
 | --- | ---: | --- |
 | `embeddingMemoryMiB` | 512 | 64–4096 MiB，所有图库共享向量缓存。降低预算时淘汰超额块，超限仍可流式搜索 |
-| `embeddingConcurrency` | 2 | 远端 1–8，本地最多 4，仍受 CPU、解码预算与限流控制 |
 | `semanticTopK` | 60 | 10–200，控制召回结果数 |
 | `rerankTopK` | 30 | 5–50，实际最多为召回数和已获准发送的上限 |
 | `embeddingQueryCacheSize` | 128 | 0–512，0 禁止缓存查询向量 |
 | `minSimilarity` | `0.36` | 随配置档保存，默认 0.36；界面提供关闭（`null`，不过滤）、宽松 0.25、均衡 0.36、严格 0.45 与自定义（−1 至 1，步进 0.01）。仅过滤召回阶段的余弦相似度，不重建向量、不改变授权 |
 
-前五项在 [settings.ts](../src/types/settings.ts) 定义边界，纳入 [DEV_OPTION_KEYS](../src/stores/preferences.ts)。最低相似度随配置档保存，只影响下次搜索；关闭过滤时将 `minSimilarity` 保存为 `null`，数值 0 仍然有效（排除负分）。前后端都校验数值。修改它不会递增配置版本或撤销授权，也不触发重建或网络请求。关闭开发者选项时恢复默认策略，不改图库选择、模型、授权或已存向量。设置搜索和中英文文案同步覆盖（设置搜索包含「最低相似度 / 分数 / 阈值」别名）。
+前四项在 [settings.ts](../src/types/settings.ts) 定义边界，纳入 [DEV_OPTION_KEYS](../src/stores/preferences.ts)。`embeddingConcurrency`（界面名称「同时处理图片数」，默认 2，远端 1–8、本地最多 4，仍受 CPU、解码预算与限流控制）位于「图库与索引」，不纳入 `DEV_OPTION_KEYS`，关闭开发者选项时保留。最低相似度随配置档保存，只影响下次搜索；关闭过滤时将 `minSimilarity` 保存为 `null`，数值 0 仍然有效（排除负分）。前后端都校验数值。修改它不会递增配置版本或撤销授权，也不触发重建或网络请求。关闭开发者选项时恢复默认策略，不改图库选择、模型、授权或已存向量。设置搜索和中英文文案同步覆盖（设置搜索包含「最低相似度 / 分数 / 阈值」别名）。
 
 ### 7.2 设置页 `EmbeddingPage.vue` 与配置管理对话框
 
 导航放在「图库管理」分组 OCR 之后，标签建议「AI 语义搜图」，设置搜索加入关键词（语义、向量、文搜图、embedding、rerank、API、模型等）。设置页只保留搜索行为、索引与授权，低频的模型配置集中到 `embedding/EmbeddingManagerDialog.vue`（由页面按钮打开，宽约 1040px，左侧配置列表、右侧详情与内联编辑，避免对话框里再弹对话框）。页面内容：
 
-页面顶部固定显示配置状态步骤与「下一步」按钮；全部完成后折叠为一行「已就绪」摘要，可展开查看。页面按「搜索设置 → 图库与索引 → 精排（可选）→ 隐私与授权」排序：
+设置模式（简单 / 高级）切换位于页头右侧；页面顶部固定显示配置状态步骤与「下一步」按钮；全部完成后折叠为一行「已就绪」摘要，不再提供步骤展开，未全部完成时展开只列出未完成步骤。页面按「搜索设置 → 图库与索引 → 精排（可选）→ 隐私与授权」排序：
 
-1. **搜索设置**：启用开关（统一称「启用语义搜图」）、当前嵌入配置选择器（右侧内联「管理配置…」按钮打开配置管理对话框）、最低相似度（预设 + 自定义，保存到当前配置；说明只影响下次搜索，不重建向量、不改变授权；未选择配置时隐藏）。语义搜索无结果但存在可用向量且门槛开启时，结果区明确提示「没有达到最低相似度的结果」，并提供「降低门槛」「暂时关闭过滤」和「打开设置」入口。
-2. **图库向量索引**：全局的「更新索引后自动补图」开关放在图库列表下方；缺少自动补图授权时在卡片顶部保留提醒与跳转。图库列表展示覆盖率、进度与一个主操作（开始建立 / 继续建立 / 只重试失败项）；缺建立授权时在主操作上方显示提示并提供「去授权」定位。全量重建、额外的只重试失败项入口、清除空间与旧空间统一收纳在「高级操作与旧空间」折叠区，并显示目标与影响；按图库的授权开关留在展开行内。
+1. **搜索设置**：启用开关（统一称「启用语义搜图」）、当前嵌入配置选择器（右侧内联「管理配置…」按钮打开配置管理对话框）、远端配置的查询授权开关（不随隐私卡下沉）、验证状态摘要（标签 + 推荐阈值，点击「验证详情」展开验证时间、来源、失效提示、摘要与导入入口）、最低相似度（预设 + 自定义，保存到当前配置；说明只影响下次搜索，不重建向量、不改变授权；简单/高级模式均显示，未选择配置时隐藏）。语义搜索无结果但存在可用向量且门槛开启时，结果区明确提示「没有达到最低相似度的结果」，并提供「降低门槛」「暂时关闭过滤」和「打开设置」入口。
+2. **图库向量索引**：全局的「更新索引后自动补图」开关放在卡片顶部；缺少自动补图授权时在卡片顶部保留提醒与跳转。图库列表展示覆盖率、进度与一个主操作（开始建立 / 继续建立 / 只重试失败项）；缺建立授权时在主操作上方显示提示并提供「去授权」定位。按图库的授权开关收进展开行内的「授权」折叠区（简单模式默认展开，高级模式默认折叠，去授权时自动展开并高亮）；索引失败记录默认折叠（标题显示总数，可展开筛选、导出与单条重试）。全量重建、额外的只重试失败项入口、清除空间与旧空间统一收纳在「高级操作与旧空间」折叠区，并显示目标与影响。
 3. **精排（可选）**：标题标明可选，位于图库索引之后；将启用与模式合并为一个「精排模式」选择器（关闭 / 手动精排 / 自动精排），选择手动或自动时显示精排配置选择器与「管理精排配置…」按钮，并显示实际候选上限与发送范围；技术参数放在开发者选项。
-4. **隐私与授权**：顶部显示实际链路与发送范围，如「全程本地」或「本地搜索，远端精排最多 30 张」。按目标服务分组（嵌入服务 / 精排服务），展示查询授权与精排说明；再给出按图库授权摘要（已授权图库数 / 总数）与缺失时的「去授权」跳转（实际开关保留在图库展开行内，避免重复状态）；底部说明 API Key 存储位置；本地嵌入只显示无需授权的说明。调高技术参数不增加已授权的单次张数上限。
+4. **隐私与授权**：未选择配置时整卡隐藏。顶部显示实际链路与发送范围，如「全程本地」或「本地搜索，远端精排最多 30 张」。按目标服务分组展示精排说明；再给出按图库授权摘要（已授权图库数 / 总数）与缺失时的「去授权」跳转（实际开关保留在图库展开行的「授权」折叠区内，避免重复状态）；底部说明 API Key 存储位置。调高技术参数不增加已授权的单次张数上限。
 5. **风险与说明区块**：远端模式隐私/费用/频率限制提示、本地模式离线优势、向量缓存随 `.imagin_cache` 同步的说明、API Key 存储位置说明。
 
 配置管理对话框 `EmbeddingManagerDialog.vue`：

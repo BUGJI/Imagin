@@ -14,6 +14,8 @@ import type {
   EmbeddingProfileInput,
   EmbeddingStats,
   EmbeddingTestResult,
+  FailureExport,
+  FailureList,
   FolderInfo,
   ImageItem,
   JobDone,
@@ -21,6 +23,8 @@ import type {
   LibraryChanged,
   OcrDocument,
   OcrModel,
+  ProfileVerification,
+  QualityVerificationArtifact,
   OcrStats,
   RerankProfileInput,
   RerankTestResult,
@@ -264,6 +268,46 @@ export function clearSemanticSearch(searchId?: string | null): Promise<void> {
   return invoke<void>('clear_semantic_search', { searchId: searchId ?? null })
 }
 
+export function getEmbeddingVerification(
+  profileId: string,
+): Promise<ProfileVerification | null> {
+  return invoke<ProfileVerification | null>('get_embedding_verification', { profileId })
+}
+
+export function importEmbeddingVerification(
+  profileId: string,
+  artifact: QualityVerificationArtifact,
+): Promise<ProfileVerification> {
+  return invoke<ProfileVerification>('import_embedding_verification', {
+    profileId,
+    artifact,
+  })
+}
+
+export function listEmbeddingFailures(
+  rootId: number,
+  profileId?: string | null,
+  limit?: number,
+  offset?: number,
+): Promise<FailureList> {
+  return invoke<FailureList>('list_embedding_failures', {
+    rootId,
+    profileId: profileId ?? null,
+    limit: limit ?? null,
+    offset: offset ?? null,
+  })
+}
+
+export function exportEmbeddingFailures(
+  rootId: number,
+  profileId?: string | null,
+): Promise<FailureExport> {
+  return invoke<FailureExport>('export_embedding_failures', {
+    rootId,
+    profileId: profileId ?? null,
+  })
+}
+
 export function saveRerankProfile(input: RerankProfileInput): Promise<SaveRerankProfileResult> {
   return invoke<SaveRerankProfileResult>('save_rerank_profile', { input })
 }
@@ -330,6 +374,14 @@ export async function onEmbeddingModelsChanged(cb: () => void): Promise<Unlisten
 
 export function cancelCacheJob(): Promise<boolean> {
   return invoke<boolean>('cancel_cache_job')
+}
+
+export function pauseCacheJob(): Promise<boolean> {
+  return invoke<boolean>('pause_cache_job')
+}
+
+export function resumeCacheJob(): Promise<boolean> {
+  return invoke<boolean>('resume_cache_job')
 }
 
 export function getJobStatus(): Promise<RunningJob | null> {

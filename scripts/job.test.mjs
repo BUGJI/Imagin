@@ -8,12 +8,13 @@ Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,
   value: { getItem: () => null, setItem() {} },
 })
-const { initJob, disposeJob, enqueue, job } = await import('../src/stores/job.ts')
+const { initJob, disposeJob, enqueue, isJobPaused, job, pauseJob, resumeJob } =
+  await import('../src/stores/job.ts')
 const running = { rootId: 1, mode: 'update', phase: 'scan' }
 const tick = () => new Promise(setImmediate)
 
 // 在 IPC 层控制每个监听的成功、失败和返回时机，保留真实的 Tauri 事件包装。
-function setup(t, { listen, status, start, listRoots } = {}) {
+function setup(t, { listen, status, start, listRoots, pause, resume } = {}) {
   const listeners = new Map()
   mockIPC(async (cmd, args) => {
     if (cmd === 'plugin:event|listen') {
@@ -28,6 +29,8 @@ function setup(t, { listen, status, start, listRoots } = {}) {
     if (cmd === 'get_job_status') return status?.() ?? null
     if (cmd === 'start_cache_job' && start) return start(args)
     if (cmd === 'list_roots' && listRoots) return listRoots()
+    if (cmd === 'pause_cache_job') return pause?.() ?? true
+    if (cmd === 'resume_cache_job') return resume?.() ?? true
     assert.fail('未模拟的命令 ' + cmd)
   })
   t.after(() => {
@@ -69,6 +72,57 @@ test('部分订阅失败后释放成功的监听，重试可正常接收进度�
   assert.equal(job.lastDone.rootId, 1)
   disposeJob()
   assert.deepEqual(events(), [])
+})
+
+test('暂停、继续与部分失败结果在界面状态中保持一致', async (t) => {
+  const calls = []
+  const { emit } = setup(t, {
+    status: () => ({ ...running, paused: false }),
+    pause() {
+      calls.push('pause')
+      return true
+    },
+    resume() {
+      calls.push('resume')
+      return true
+    },
+  })
+  await initJob()
+  assert.equal(job.running.mode, 'update')
+  assert.equal(isJobPaused(), false)
+
+  await pauseJob()
+  assert.deepEqual(calls, ['pause'])
+  assert.equal(job.running.paused, true)
+  assert.equal(job.progress.paused, true)
+  assert.equal(isJobPaused(), true)
+
+  emit('job-progress', { ...running, processed: 5, paused: true })
+  assert.equal(job.progress.processed, 5)
+  assert.equal(job.running.paused, true)
+
+  await resumeJob()
+  assert.deepEqual(calls, ['pause', 'resume'])
+  assert.equal(job.running.paused, false)
+  assert.equal(job.progress.paused, false)
+
+  emit('job-done', {
+    ...running,
+    cancelled: false,
+    outcome: 'partialFailure',
+    total: 10,
+    processed: 10,
+    succeeded: 7,
+    failed: 1,
+    skipped: 2,
+    scanComplete: true,
+    scanErrorSamples: [],
+    elapsedMs: 10,
+  })
+  await tick()
+  assert.equal(job.lastDone.outcome, 'partialFailure')
+  assert.equal(job.lastDone.skipped, 2)
+  assert.equal(job.running, null)
 })
 
 test('订阅中卸载，迟到的监听会自行释放且不影响重新挂载', async (t) => {

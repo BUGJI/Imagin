@@ -53,6 +53,69 @@ pub struct EmbeddingResponseTemplate {
     pub embedding_path: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum VerificationState {
+    Unverified,
+    EndpointVerified,
+    QualityVerified,
+}
+
+impl VerificationState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Unverified => "unverified",
+            Self::EndpointVerified => "endpointVerified",
+            Self::QualityVerified => "qualityVerified",
+        }
+    }
+}
+
+/// Resolve the three-state verification status. `verified_at` is the legacy
+/// quality-verification timestamp kept for backwards compatibility.
+pub fn resolve_verification_state(
+    verified_at: Option<&str>,
+    endpoint_verified_at: Option<&str>,
+    quality_verified_at: Option<&str>,
+) -> VerificationState {
+    if quality_verified_at.is_some() || verified_at.is_some() {
+        VerificationState::QualityVerified
+    } else if endpoint_verified_at.is_some() {
+        VerificationState::EndpointVerified
+    } else {
+        VerificationState::Unverified
+    }
+}
+
+/// Per-model similarity threshold calibration metadata. `source` is
+/// `"evaluated"` only when produced by the acceptance dataset; `"provisional"`
+/// values must not be presented as empirically calibrated.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct ThresholdCalibration {
+    pub recommended: f32,
+    #[serde(default)]
+    pub source: String,
+    #[serde(default)]
+    pub evaluated_at: Option<String>,
+    #[serde(default)]
+    pub dataset_version: Option<String>,
+    #[serde(default)]
+    pub model: Option<String>,
+    #[serde(default)]
+    pub deployment_revision: Option<String>,
+    #[serde(default)]
+    pub strategy: Option<String>,
+    #[serde(default)]
+    pub summary: Option<String>,
+}
+
+impl ThresholdCalibration {
+    pub fn is_evaluated(&self) -> bool {
+        self.source.eq_ignore_ascii_case("evaluated")
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct EmbeddingTemplate {
@@ -71,6 +134,28 @@ pub struct EmbeddingTemplate {
     pub docs_url: Option<String>,
     #[serde(default)]
     pub verified_at: Option<String>,
+    #[serde(default)]
+    pub endpoint_verified_at: Option<String>,
+    #[serde(default)]
+    pub quality_verified_at: Option<String>,
+    #[serde(default)]
+    pub verification_summary: Option<String>,
+    #[serde(default)]
+    pub threshold_calibration: Option<ThresholdCalibration>,
+}
+
+impl EmbeddingTemplate {
+    pub fn verification_state(&self) -> VerificationState {
+        resolve_verification_state(
+            self.verified_at.as_deref(),
+            self.endpoint_verified_at.as_deref(),
+            self.quality_verified_at.as_deref(),
+        )
+    }
+
+    pub fn recommended_min_similarity(&self) -> Option<f32> {
+        self.threshold_calibration.as_ref().map(|c| c.recommended)
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -133,6 +218,22 @@ pub struct RerankTemplate {
     pub docs_url: Option<String>,
     #[serde(default)]
     pub verified_at: Option<String>,
+    #[serde(default)]
+    pub endpoint_verified_at: Option<String>,
+    #[serde(default)]
+    pub quality_verified_at: Option<String>,
+    #[serde(default)]
+    pub verification_summary: Option<String>,
+}
+
+impl RerankTemplate {
+    pub fn verification_state(&self) -> VerificationState {
+        resolve_verification_state(
+            self.verified_at.as_deref(),
+            self.endpoint_verified_at.as_deref(),
+            self.quality_verified_at.as_deref(),
+        )
+    }
 }
 
 fn default_max_side() -> u32 {
@@ -1316,6 +1417,9 @@ mod tests {
             },
             docs_url: None,
             verified_at: None,
+            endpoint_verified_at: None,
+            quality_verified_at: None,
+            verification_summary: None,
         }
     }
 
@@ -1470,6 +1574,10 @@ mod tests {
             },
             docs_url: None,
             verified_at: None,
+            endpoint_verified_at: None,
+            quality_verified_at: None,
+            verification_summary: None,
+            threshold_calibration: None,
         }
     }
 }

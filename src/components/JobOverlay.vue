@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, watch } from 'vue'
-import { LoaderCircle, Square } from 'lucide-vue-next'
+import { LoaderCircle, Pause, Play, Square } from 'lucide-vue-next'
 
 import { t, tp } from '../i18n'
-import { cancelJob, job } from '../stores/job'
+import { cancelJob, job, pauseJob, resumeJob } from '../stores/job'
 import { library } from '../stores/library'
 import { rootDisplayName } from '../stores/rootPrefs'
 
@@ -13,6 +13,14 @@ let wasVisible = false
 
 const visible = computed(() => job.running !== null)
 const phase = computed(() => job.progress?.phase ?? job.running?.phase ?? 'scan')
+const paused = computed(() => job.running?.paused === true || job.progress?.paused === true)
+const canPause = computed(
+  () =>
+    !!job.running &&
+    job.running.mode !== 'ocr-clear' &&
+    job.running.mode !== 'embed-clear' &&
+    phase.value !== 'refresh',
+)
 
 const percent = computed(() => {
   const progress = job.progress
@@ -42,6 +50,7 @@ const indeterminate = computed(() =>
 
 const statusText = computed(() => {
   if (!job.running) return ''
+  if (paused.value) return t('jobOverlay.paused')
   const p = job.progress
   if (phase.value === 'refresh') {
     return t('jobOverlay.refreshing')
@@ -81,9 +90,11 @@ const detailText = computed(() => {
     found: p.succeeded, empty: p.processed - p.succeeded - p.failed, failed: p.failed,
   })
   if (p && phase.value === 'embed') {
+    if (paused.value) return t('jobOverlay.pauseHint')
     const parts: string[] = []
     if (p.succeeded > 0) parts.push(t('jobOverlay.succeeded', { count: p.succeeded }))
     if (p.failed > 0) parts.push(t('jobOverlay.failed', { count: p.failed }))
+    if ((p.skipped ?? 0) > 0) parts.push(t('jobOverlay.embedSkipped', { count: p.skipped }))
     return parts.join(' · ')
   }
   if (phase.value !== 'thumb' || !p) return ''
@@ -153,7 +164,8 @@ function onDialogKeydown(event: KeyboardEvent): void {
       >
         <div class="job-dialog-head">
           <span class="job-dialog-icon" aria-hidden="true">
-            <LoaderCircle :size="18" class="spinning" />
+            <Pause v-if="paused" :size="18" />
+            <LoaderCircle v-else :size="18" class="spinning" />
           </span>
           <div class="job-dialog-titles">
             <h2 id="job-overlay-title">{{ modeLabel }}</h2>
@@ -167,7 +179,7 @@ function onDialogKeydown(event: KeyboardEvent): void {
           <div class="job-dialog-status" role="status" aria-live="polite">{{ statusText }}</div>
           <div
             class="job-progress"
-            :class="{ indeterminate }"
+            :class="{ indeterminate, paused }"
             role="progressbar"
             aria-valuemin="0"
             aria-valuemax="100"
@@ -184,6 +196,26 @@ function onDialogKeydown(event: KeyboardEvent): void {
         </div>
 
         <div class="job-dialog-actions">
+          <el-button
+            v-if="canPause"
+            :loading="job.pauseBusy"
+            :disabled="job.cancelling"
+            @click="paused ? resumeJob() : pauseJob()"
+          >
+            <Play v-if="paused && !job.pauseBusy" :size="13" />
+            <Pause v-else-if="!job.pauseBusy" :size="13" />
+            <span>
+              {{
+                job.pauseBusy
+                  ? paused
+                    ? t('jobOverlay.resuming')
+                    : t('jobOverlay.pausing')
+                  : paused
+                    ? t('jobOverlay.resumeTask')
+                    : t('jobOverlay.pauseTask')
+              }}
+            </span>
+          </el-button>
           <el-button
             v-if="job.running?.mode !== 'ocr-clear' && job.running?.mode !== 'embed-clear'"
             type="danger"

@@ -2118,6 +2118,11 @@ code {
   animation: indeterminate 1.15s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
 }
 
+.job-progress.paused i {
+  animation-play-state: paused;
+  opacity: 0.55;
+}
+
 .job-dialog-meta {
   display: flex;
   flex-wrap: wrap;
@@ -3273,6 +3278,14 @@ code {
   color: var(--text-2);
 }
 
+.settings-page-head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  flex-shrink: 0;
+  gap: var(--s2);
+}
+
 .reset-defaults-btn {
   flex-shrink: 0;
   color: var(--text-2);
@@ -4392,39 +4405,86 @@ html.no-blur .lb-placeholder {
   text-decoration: underline;
 }
 
-.semantic-banner {
-  display: flex;
+.semantic-status-chip {
+  display: inline-flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--s2);
-  flex-wrap: wrap;
-  margin: 0 var(--s3) var(--s2);
-  padding: var(--s2) var(--s3);
+  align-self: center;
+  gap: 4px;
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 7px;
   border: 1px solid var(--border);
-  border-radius: var(--r-sm);
+  border-radius: 999px;
   background: var(--panel-2);
   color: var(--text-2);
-  font-size: 12px;
+  font-size: 11px;
+  line-height: 1;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 0.14s ease,
+    border-color 0.14s ease,
+    color 0.14s ease;
 }
 
-.semantic-banner-main {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--s2);
-  align-items: center;
+.semantic-status-chip:hover {
+  background: var(--panel-3);
+  color: var(--text);
 }
 
-.semantic-banner-warn {
+.semantic-status-chip.warn {
+  border-color: color-mix(in srgb, var(--warning, #c07a00) 45%, var(--border));
   color: var(--warning, #c07a00);
 }
 
-.semantic-banner-actions {
+.semantic-status-chip:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.semantic-status-panel {
   display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  font-size: 12px;
+  color: var(--text-2);
+}
+
+.semantic-status-head {
+  color: var(--text);
+  font-weight: 500;
+  line-height: 1.45;
+}
+
+.semantic-status-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.semantic-status-list li {
+  line-height: 1.45;
+}
+
+.semantic-status-list .warn {
+  color: var(--warning, #c07a00);
+}
+
+.semantic-status-actions {
+  display: flex;
+  flex-wrap: wrap;
   gap: var(--s2);
 }
 
-.semantic-banner-actions .el-button {
+.semantic-status-actions .el-button {
   margin: 0;
+}
+
+.semantic-rerank-btn.el-button.active {
+  color: var(--accent);
 }
 
 .card-badge.semantic-score {

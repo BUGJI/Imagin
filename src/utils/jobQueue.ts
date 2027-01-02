@@ -25,6 +25,7 @@ function targetKey(target?: EmbeddingJobTarget | null): string {
     target.imageKey,
     target.trigger ?? '',
     target.updateId ?? '',
+    target.rel ?? '',
   ].join('|')
 }
 

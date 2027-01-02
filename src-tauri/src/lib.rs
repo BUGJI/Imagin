@@ -1,7 +1,7 @@
 pub mod cache;
 mod commands;
 mod db;
-mod embedding;
+pub mod embedding;
 pub mod error;
 mod model_pack;
 pub mod models;
@@ -72,6 +72,10 @@ pub fn run() {
             embedding::set_embedding_api_key,
             embedding::clear_embedding_api_key,
             embedding::test_embedding_profile,
+            embedding::get_embedding_verification,
+            embedding::import_embedding_verification,
+            embedding::list_embedding_failures,
+            embedding::export_embedding_failures,
             embedding::set_embedding_grant,
             embedding::embedding_stats,
             embedding::search_semantic,
@@ -108,6 +112,8 @@ pub fn run() {
             commands::set_settings,
             commands::start_cache_job,
             commands::cancel_cache_job,
+            commands::pause_cache_job,
+            commands::resume_cache_job,
             commands::get_job_status,
             commands::check_for_update,
             commands::open_release_url,

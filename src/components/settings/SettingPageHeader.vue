@@ -13,6 +13,9 @@ defineProps<{
     <div>
       <h2>{{ title }}</h2>
     </div>
-    <ResetDefaultsButton :keys="keys" />
+    <div class="settings-page-head-actions">
+      <slot />
+      <ResetDefaultsButton :keys="keys" />
+    </div>
   </header>
 </template>

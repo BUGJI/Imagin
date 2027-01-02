@@ -133,6 +133,34 @@ impl Default for CacheSettings {
     }
 }
 
+/// Final outcome of a finished job. Running state is represented by
+/// `RunningJob` (with `paused`), finished jobs carry this outcome on `JobDone`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "camelCase")]
+pub enum JobOutcome {
+    #[default]
+    Completed,
+    PartialFailure,
+    Failed,
+    Cancelled,
+}
+
+impl JobOutcome {
+    /// Derive the final outcome from counters. Cancellation takes precedence;
+    /// otherwise any failures turn a completed job into partial/overall failure.
+    pub fn for_counts(cancelled: bool, succeeded: u64, failed: u64) -> Self {
+        if cancelled {
+            Self::Cancelled
+        } else if failed == 0 {
+            Self::Completed
+        } else if succeeded > 0 {
+            Self::PartialFailure
+        } else {
+            Self::Failed
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunningJob {
@@ -143,6 +171,8 @@ pub struct RunningJob {
     /// 语义嵌入任务入队时绑定的不可变目标。
     #[serde(skip_serializing_if = "Option::is_none")]
     pub target: Option<EmbeddingJobTarget>,
+    /// A running embedding job is currently paused (waiting to resume/cancel).
+    pub paused: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -155,6 +185,8 @@ pub struct JobProgress {
     pub processed: u64,
     pub succeeded: u64,
     pub failed: u64,
+    /// Items skipped without a stored result (stale/changed file or cancellation).
+    pub skipped: u64,
     /// 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分）
     pub thumb_skipped: u64,
     /// 增量扫描中未变化的源文件数（未进入缩略图任务队列，不计入 total/processed）
@@ -166,6 +198,8 @@ pub struct JobProgress {
     pub cleaned_thumbs: u64,
     /// 扫描/维护过程中遇到的非致命错误数量（无权限目录、无法确认状态的源文件等）
     pub scan_errors: u64,
+    /// Whether the job is currently paused.
+    pub paused: bool,
     pub elapsed_ms: u64,
 }
 
@@ -181,10 +215,15 @@ pub struct JobDone {
     pub update_id: Option<String>,
     pub cancelled: bool,
     pub error: Option<AppError>,
+    /// Final outcome (completed / partialFailure / failed / cancelled).
+    #[serde(default)]
+    pub outcome: JobOutcome,
     pub total: u64,
     pub processed: u64,
     pub succeeded: u64,
     pub failed: u64,
+    /// Items skipped without a stored result (stale/changed file or cancellation).
+    pub skipped: u64,
     /// 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分）
     pub thumb_skipped: u64,
     /// 增量扫描中未变化的源文件数（未进入缩略图任务队列，不计入 total/processed）

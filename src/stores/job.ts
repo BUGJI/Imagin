@@ -5,6 +5,7 @@ import type {
   CacheJobMode,
   EmbeddingJobTarget,
   JobDone,
+  JobOutcome,
   JobProgress,
   RunningJob,
 } from '../api/types'
@@ -28,6 +29,7 @@ export const job = reactive({
   progress: null as JobProgress | null,
   queue: [] as QueuedJob[],
   cancelling: false,
+  pauseBusy: false,
   lastDone: null as JobDone | null,
 })
 
@@ -63,6 +65,7 @@ function zeroProgress(rootId: number, mode: CacheJobMode, phase: string): JobPro
     processed: 0,
     succeeded: 0,
     failed: 0,
+    skipped: 0,
     thumbSkipped: 0,
     unchanged: 0,
     added: 0,
@@ -70,6 +73,7 @@ function zeroProgress(rootId: number, mode: CacheJobMode, phase: string): JobPro
     removed: 0,
     cleanedThumbs: 0,
     scanErrors: 0,
+    paused: false,
     elapsedMs: 0,
   }
 }
@@ -77,11 +81,18 @@ function zeroProgress(rootId: number, mode: CacheJobMode, phase: string): JobPro
 function handleProgress(p: JobProgress): void {
   // 同一时间后端只有一个任务；如果收到未知任务的事件，以事件为准更新状态。
   if (!job.running || job.running.rootId !== p.rootId) {
-    job.running = { rootId: p.rootId, mode: p.mode, phase: p.phase }
-  } else if (job.running.phase !== p.phase) {
-    job.running = { ...job.running, phase: p.phase }
+    job.running = { rootId: p.rootId, mode: p.mode, phase: p.phase, paused: p.paused }
+  } else if (job.running.phase !== p.phase || job.running.paused !== p.paused) {
+    job.running = { ...job.running, phase: p.phase, paused: p.paused }
   }
   job.progress = p
+}
+
+function outcomeOf(d: JobDone): JobOutcome {
+  if (d.outcome) return d.outcome
+  if (d.error) return 'failed'
+  if (d.cancelled) return 'cancelled'
+  return d.failed > 0 ? 'partialFailure' : 'completed'
 }
 
 async function handleDone(d: JobDone): Promise<void> {
@@ -93,6 +104,7 @@ async function handleDone(d: JobDone): Promise<void> {
   }
   job.progress = null
   job.cancelling = false
+  job.pauseBusy = false
   const listeners = unlisteners
   await flushLibraryChanges()
   if (listeners !== unlisteners) return
@@ -117,14 +129,18 @@ async function handleDone(d: JobDone): Promise<void> {
     if (d.mode === 'embed-clear') {
       toast.success(t('embedding.cleared'))
     } else {
-      const text = t(d.cancelled ? 'embedding.jobStopped' : 'embedding.jobFinished', {
-        processed: d.processed,
-        total: d.total,
-        succeeded: d.succeeded,
-        failed: d.failed,
-      })
-      if (d.failed || d.cancelled) toast.info(text)
-      else toast.success(text)
+      const outcome = outcomeOf(d)
+      const skipped = d.skipped ?? 0
+      const skippedPart = skipped > 0 ? t('embedding.jobSkippedPart', { skipped }) : ''
+      const text =
+        t(outcome === 'cancelled' ? 'embedding.jobStopped' : 'embedding.jobFinished', {
+          processed: d.processed,
+          total: d.total,
+          succeeded: d.succeeded,
+          failed: d.failed,
+        }) + skippedPart
+      if (outcome === 'completed') toast.success(text)
+      else toast.info(text)
     }
   } else if (d.cancelled) {
     const kept = d.succeeded > 0 ? tp('job.kept', d.succeeded) : ''
@@ -196,6 +212,7 @@ async function pump(): Promise<void> {
   }
   job.progress = zeroProgress(next.rootId, next.mode, phase)
   job.cancelling = false
+  job.pauseBusy = false
   let retry = false
   try {
     await api.startCacheJob(next.rootId, next.mode, next.target ?? null)
@@ -205,7 +222,10 @@ async function pump(): Promise<void> {
     if (status) {
       job.queue.unshift(next)
       job.running = status
-      job.progress = zeroProgress(status.rootId, status.mode, status.phase)
+      job.progress = {
+        ...zeroProgress(status.rootId, status.mode, status.phase),
+        paused: status.paused ?? false,
+      }
       return
     }
     job.running = null
@@ -274,11 +294,15 @@ async function subscribeJob(listeners: Unlisten[]): Promise<void> {
     if (!active() || job.progress !== progress || job.lastDone !== lastDone || startInFlight) return
     if (status) {
       job.running = status
-      job.progress = zeroProgress(status.rootId, status.mode, status.phase)
+      job.progress = {
+        ...zeroProgress(status.rootId, status.mode, status.phase),
+        paused: status.paused ?? false,
+      }
     } else {
       job.running = null
       job.progress = null
       job.cancelling = false
+      job.pauseBusy = false
       await pump()
     }
   } catch (err) {
@@ -325,5 +349,54 @@ export async function cancelJob(): Promise<void> {
   } catch (err) {
     job.cancelling = false
     toast.error(err)
+  }
+}
+
+export function isJobPaused(): boolean {
+  return job.running?.paused === true || job.progress?.paused === true
+}
+
+export async function pauseJob(): Promise<void> {
+  if (!job.running || job.pauseBusy || job.cancelling) return
+  const running = job.running
+  if (running.mode === 'ocr-clear' || running.mode === 'embed-clear') return
+  job.pauseBusy = true
+  try {
+    const ok = await api.pauseCacheJob()
+    if (!ok) {
+      toast.info(t('job.pauseUnavailable'))
+      return
+    }
+    if (job.running && job.running.rootId === running.rootId) {
+      job.running = { ...job.running, paused: true }
+    }
+    if (job.progress) job.progress = { ...job.progress, paused: true }
+    toast.info(t('job.pausedToast', { label: jobModeLabel(running.mode) }))
+  } catch (err) {
+    toast.error(err)
+  } finally {
+    job.pauseBusy = false
+  }
+}
+
+export async function resumeJob(): Promise<void> {
+  if (!job.running || job.pauseBusy) return
+  const running = job.running
+  job.pauseBusy = true
+  try {
+    const ok = await api.resumeCacheJob()
+    if (!ok) {
+      toast.info(t('job.pauseUnavailable'))
+      return
+    }
+    if (job.running && job.running.rootId === running.rootId) {
+      job.running = { ...job.running, paused: false }
+    }
+    if (job.progress) job.progress = { ...job.progress, paused: false }
+    toast.info(t('job.resumedToast', { label: jobModeLabel(running.mode) }))
+  } catch (err) {
+    toast.error(err)
+  } finally {
+    job.pauseBusy = false
   }
 }

@@ -85,7 +85,6 @@ const dragActive = ref(false)
 const toolbarRef = ref<InstanceType<typeof Toolbar> | null>(null)
 const gridRef = ref<InstanceType<typeof ImageGrid> | null>(null)
 
-const semanticCoverage = computed(() => library.semanticCoverage)
 const semanticErrorText = computed(() =>
   library.semanticError ? errorText(library.semanticError) : '',
 )
@@ -119,17 +118,6 @@ function lowerSemanticThreshold(): void {
   const next = [0.45, 0.36, 0.25, 0].find((value) => value < current - 1e-6) ?? 0
   void changeSemanticThreshold(next)
 }
-const showSemanticBanner = computed(
-  () =>
-    !booting.value &&
-    !bootError.value &&
-    activeRoot.value !== null &&
-    library.searchMode === 'semantic' &&
-    library.query !== '' &&
-    imageItems.value.length > 0 &&
-    library.semanticCoverage !== null,
-)
-
 let disposed = false
 let unlistenDrag: (() => void) | null = null
 const pendingDropPaths: string[] = []
@@ -280,6 +268,30 @@ watch(
   },
 )
 
+// 精排是用户可见的一次性操作，完成/失败通过 toast 与通知中心反馈，不再常驻主界面。
+watch(
+  () => [library.semanticRerankLoading, library.semanticReranked, library.semanticRerankError] as const,
+  ([loading, reranked, error], [wasLoading]) => {
+    if (wasLoading && !loading && reranked && !error) {
+      toast.success(
+        t('embedding.rerankedWith', {
+          profile: library.semanticRerankProfileName,
+          count: library.semanticRerankedCount,
+        }),
+      )
+    }
+  },
+)
+
+watch(
+  () => library.semanticRerankError,
+  (error, previous) => {
+    if (error && error !== previous) {
+      toast.error(t('embedding.rerankFailedHint', { reason: errorText(error) }))
+    }
+  },
+)
+
 function onOpenLightbox(index: number): void {
   lightboxIndex.value = index
   lightboxOpen.value = true
@@ -395,77 +407,6 @@ function onClosePromptClose(remember: boolean): void {
           </div>
 
           <template v-else>
-            <div v-if="showSemanticBanner && semanticCoverage" class="semantic-banner">
-              <div class="semantic-banner-main">
-                <span>
-                  {{
-                    t('embedding.coverageBanner', {
-                      profile: library.semanticProfileName,
-                      usable: semanticCoverage.usable,
-                      total: semanticCoverage.total,
-                    })
-                  }}
-                </span>
-                <span v-if="library.semanticSkippedRoots.length" class="semantic-banner-warn">
-                  {{ t('embedding.skippedRoots', { count: library.semanticSkippedRoots.length }) }}
-                </span>
-                <span v-if="library.semanticStale" class="semantic-banner-warn">
-                  {{ t('embedding.staleHint') }}
-                </span>
-                <span v-if="rerankEnabled && library.semanticReranked" class="semantic-banner-warn">
-                  {{
-                    t('embedding.rerankedWith', {
-                      profile: library.semanticRerankProfileName,
-                      count: library.semanticRerankedCount,
-                    })
-                  }}
-                </span>
-                <span v-if="rerankEnabled && library.semanticRerankError" class="semantic-banner-warn">
-                  {{ t('embedding.rerankFailedHint', { reason: errorText(library.semanticRerankError) }) }}
-                </span>
-                <span
-                  v-if="rerankEnabled && rerankMode === 'auto' && library.semanticRerankLoading"
-                  class="settings-desc"
-                >
-                  {{ t('embedding.reranking') }}
-                </span>
-              </div>
-              <div class="semantic-banner-actions">
-                <el-button
-                  v-if="rerankEnabled && rerankMode === 'manual' && library.semanticSearchId"
-                  size="small"
-                  :loading="library.semanticRerankLoading"
-                  :disabled="!rerankReady || library.semanticRerankLoading || library.semanticStale"
-                  :title="rerankReady ? t('embedding.rerankCurrentHint') : t('embedding.rerankNotConfiguredHint')"
-                  @click="rerankCurrent()"
-                >
-                  {{ library.semanticReranked ? t('embedding.rerankAgain') : t('embedding.rerankCurrent') }}
-                </el-button>
-                <el-button
-                  v-if="library.semanticStale"
-                  size="small"
-                  type="primary"
-                  @click="reloadCurrentView()"
-                >
-                  {{ t('embedding.searchAgain') }}
-                </el-button>
-                <el-button
-                  v-if="semanticCoverage.pending > 0"
-                  size="small"
-                  @click="openSettings('embedding')"
-                >
-                  {{ t('embedding.continueBuildCount', { count: semanticCoverage.pending }) }}
-                </el-button>
-                <el-button
-                  v-if="semanticCoverage.failed > 0"
-                  size="small"
-                  @click="openSettings('embedding')"
-                >
-                  {{ t('embedding.retryFailedCount', { count: semanticCoverage.failed }) }}
-                </el-button>
-              </div>
-            </div>
-
             <div v-if="library.loadingImages && imageItems.length === 0" class="state-screen">
               <span class="spinner"></span>
               <p>{{ t('app.loadingImages') }}</p>

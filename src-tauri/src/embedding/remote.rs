@@ -65,7 +65,7 @@ fn status_failure(
     headers: &reqwest::header::HeaderMap,
 ) -> RemoteFailure {
     let code = status.as_u16();
-    if code >= 300 && code < 400 {
+    if (300..400).contains(&code) {
         return RemoteFailure {
             error: AppError::with_detail("embeddingEndpointForbidden", "redirect"),
             transient: false,

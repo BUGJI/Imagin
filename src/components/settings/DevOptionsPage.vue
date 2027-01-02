@@ -1,18 +1,15 @@
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, watch } from 'vue'
 
 import { t } from '../../i18n'
 import {
   DEV_OPTION_KEYS,
   devOptions,
-  embeddingConcurrency,
   embeddingMemoryMiB,
   embeddingQueryCacheSize,
+  embeddingVerificationTools,
   imageBufferLazy,
   imagePreload,
-  imageTallCap,
-  lightboxDeferPreload,
-  lightboxPreloadRadius,
   rerankTopK,
   semanticTopK,
   thumbFilter,
@@ -25,6 +22,11 @@ import SettingRow from './SettingRow.vue'
 import SettingSlider from './SettingSlider.vue'
 
 const disabled = computed(() => !devOptions.value)
+
+// 打开开发者选项时默认启用质量验证工具；之后用户可单独关闭，关闭开发者选项会恢复默认关闭
+watch(devOptions, (enabled) => {
+  if (enabled) embeddingVerificationTools.value = true
+})
 
 const resetKeys: SettingKey[] = [...DEV_OPTION_KEYS]
 
@@ -56,39 +58,6 @@ const skipText = computed(() =>
     </SettingCard>
 
     <SettingCard
-      :title="t('settings.dev.lightboxCard')"
-      class="dev-card"
-      :class="{ 'is-disabled': disabled }"
-    >
-      <SettingRow
-        :label="t('settings.dev.neighbors')"
-        :desc="t('settings.dev.neighborsDesc')"
-        setting-key="lightboxPreloadRadius"
-      >
-        <el-radio-group
-          v-model="lightboxPreloadRadius"
-          :aria-label="t('settings.dev.neighbors')"
-          :disabled="disabled"
-        >
-          <el-radio-button :value="0">{{ t('settings.dev.off') }}</el-radio-button>
-          <el-radio-button :value="1">{{ t('settings.dev.oneEach') }}</el-radio-button>
-          <el-radio-button :value="2">{{ t('settings.dev.twoEach') }}</el-radio-button>
-        </el-radio-group>
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.dev.defer')"
-        :desc="t('settings.dev.deferDesc')"
-        setting-key="lightboxDeferPreload"
-      >
-        <el-switch
-          v-model="lightboxDeferPreload"
-          :disabled="disabled || lightboxPreloadRadius === 0"
-          :aria-label="t('settings.dev.defer')"
-        />
-      </SettingRow>
-    </SettingCard>
-
-    <SettingCard
       :title="t('settings.dev.loadCard')"
       class="dev-card"
       :class="{ 'is-disabled': disabled }"
@@ -110,17 +79,6 @@ const skipText = computed(() =>
           suffix="px"
           :disabled="disabled"
           :aria-label="t('settings.dev.preload')"
-        />
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.dev.tallCap')"
-        :desc="t('settings.dev.tallCapDesc')"
-        setting-key="imageTallCap"
-      >
-        <el-switch
-          v-model="imageTallCap"
-          :disabled="disabled"
-          :aria-label="t('settings.dev.tallCap')"
         />
       </SettingRow>
     </SettingCard>
@@ -172,6 +130,17 @@ const skipText = computed(() =>
       class="dev-card"
       :class="{ 'is-disabled': disabled }"
     >
+      <SettingRow
+        :label="t('settings.dev.embeddingVerificationTools')"
+        :desc="t('settings.dev.embeddingVerificationToolsDesc')"
+        setting-key="embeddingVerificationTools"
+      >
+        <el-switch
+          v-model="embeddingVerificationTools"
+          :disabled="disabled"
+          :aria-label="t('settings.dev.embeddingVerificationTools')"
+        />
+      </SettingRow>
       <SettingRow
         :label="t('settings.dev.embeddingQueryCacheSize')"
         :desc="t('settings.dev.embeddingQueryCacheSizeDesc')"
@@ -234,22 +203,6 @@ const skipText = computed(() =>
           suffix="MiB"
           :disabled="disabled"
           :aria-label="t('settings.dev.embeddingMemory')"
-        />
-      </SettingRow>
-      <SettingRow
-        :label="t('settings.dev.embeddingConcurrency')"
-        :desc="t('settings.dev.embeddingConcurrencyDesc')"
-        setting-key="embeddingConcurrency"
-      >
-        <el-input-number
-          v-model="embeddingConcurrency"
-          :min="1"
-          :max="8"
-          :precision="0"
-          :disabled="disabled"
-          controls-position="right"
-          class="num-input dev-number"
-          :aria-label="t('settings.dev.embeddingConcurrency')"
         />
       </SettingRow>
     </SettingCard>

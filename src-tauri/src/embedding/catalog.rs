@@ -4,9 +4,10 @@
 use serde::Serialize;
 
 use crate::embedding::local::LocalPackManifest;
-use crate::embedding::template::{EmbeddingTemplate, RerankTemplate};
+use crate::embedding::template::{EmbeddingTemplate, RerankTemplate, VerificationState};
 
 const PRESETS_JSON: &str = include_str!("../../embedding_presets.json");
+const DEFAULT_RECOMMENDED_MIN_SIMILARITY: f32 = 0.36;
 
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -14,7 +15,10 @@ pub struct EmbeddingPresetInfo {
     #[serde(flatten)]
     pub template: EmbeddingTemplate,
     pub supports_image: bool,
+    /// Legacy boolean kept for older clients: true only for quality-verified presets.
     pub verified: bool,
+    pub verification_state: VerificationState,
+    pub recommended_min_similarity: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -23,6 +27,7 @@ pub struct RerankPresetInfo {
     #[serde(flatten)]
     pub template: RerankTemplate,
     pub verified: bool,
+    pub verification_state: VerificationState,
 }
 
 #[derive(Debug, Clone, Serialize, Default)]
@@ -54,21 +59,34 @@ pub fn catalog() -> Catalog {
         embedding_presets: raw
             .embedding_presets
             .into_iter()
-            .map(|template| EmbeddingPresetInfo {
-                supports_image: template
-                    .modalities
-                    .iter()
-                    .any(|m| m.eq_ignore_ascii_case("image")),
-                verified: template.verified_at.is_some(),
-                template,
+            .map(|template| {
+                let verification_state = template.verification_state();
+                let recommended_min_similarity = template
+                    .recommended_min_similarity()
+                    .filter(|v| v.is_finite() && (-1.0..=1.0).contains(v))
+                    .unwrap_or(DEFAULT_RECOMMENDED_MIN_SIMILARITY);
+                EmbeddingPresetInfo {
+                    supports_image: template
+                        .modalities
+                        .iter()
+                        .any(|m| m.eq_ignore_ascii_case("image")),
+                    verified: verification_state == VerificationState::QualityVerified,
+                    verification_state,
+                    recommended_min_similarity,
+                    template,
+                }
             })
             .collect(),
         rerank_presets: raw
             .rerank_presets
             .into_iter()
-            .map(|template| RerankPresetInfo {
-                verified: template.verified_at.is_some(),
-                template,
+            .map(|template| {
+                let verification_state = template.verification_state();
+                RerankPresetInfo {
+                    verified: verification_state == VerificationState::QualityVerified,
+                    verification_state,
+                    template,
+                }
             })
             .collect(),
         local_packs: raw.local_packs,

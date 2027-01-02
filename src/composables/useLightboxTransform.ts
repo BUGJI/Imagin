@@ -12,7 +12,7 @@ export interface LightboxTransformOptions {
 /**
  * 灯箱缩放与拖动平移状态：
  * - 以中心为锚点缩放，放大后拖动并限制在可视范围内；
- * - 缩放上下限变化（开发者选项）时把当前缩放收敛回允许范围。
+ * - 缩放上下限变化（灯箱设置）时把当前缩放收敛回允许范围。
  */
 export function useLightboxTransform(options: LightboxTransformOptions) {
   const { imgRef, stageRef, zoomMin, zoomMax } = options
@@ -104,7 +104,7 @@ export function useLightboxTransform(options: LightboxTransformOptions) {
     dragPointerId = -1
   }
 
-  // 开发者选项中的灯箱缩放参数变化时，把当前缩放收敛回允许范围
+  // 灯箱设置中的缩放参数变化时，把当前缩放收敛回允许范围
   watch([zoomMin, zoomMax], () => {
     const clamped = Math.min(zoomMax.value, Math.max(zoomMin.value, scale.value))
     if (Math.abs(clamped - scale.value) > 0.0001) {

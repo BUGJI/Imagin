@@ -214,7 +214,7 @@ test('设置搜索索引在中英文下都有完整且可用的条目', () => {
     setI18nLocale('en-US')
     const dark = searchSettings('dark').map((result) => result.entry.key)
     assert.equal(searchSettings('NAS')[0]?.entry.label, 'Preload nearby originals')
-    assert.equal(searchSettings('lightbox prefetch')[0]?.entry.section, 'dev-options')
+    assert.equal(searchSettings('lightbox prefetch')[0]?.entry.section, 'lightbox')
     assert.ok(dark.includes('theme'))
     assert.ok(dark.includes('darkDefaultBlack'))
     assert.equal(searchSettings('dark')[0]?.pageLabel, 'Theme')

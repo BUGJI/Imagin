@@ -146,13 +146,10 @@ impl EmbeddingRuntime {
         let mut guard = self.query_lock();
         guard.tick = guard.tick.wrapping_add(1);
         let tick = guard.tick;
-        let Some(entry) = guard
+        let entry = guard
             .entries
             .iter_mut()
-            .find(|entry| entry.key.0 == text_key && entry.key.1 == query)
-        else {
-            return None;
-        };
+            .find(|entry| entry.key.0 == text_key && entry.key.1 == query)?;
         entry.last_used = tick;
         Some(entry.vector.clone())
     }

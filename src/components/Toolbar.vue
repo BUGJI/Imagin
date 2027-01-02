@@ -38,16 +38,26 @@ import {
   clearSearch,
   exitSpecialView,
   library,
+  reloadCurrentView,
+  rerankCurrent,
   searchText,
   selectRoot,
   setSearchMode,
 } from '../stores/library'
-import { embeddingEnabled, embeddingReady } from '../stores/embedding'
+import {
+  embeddingEnabled,
+  embeddingReady,
+  rerankEnabled,
+  rerankMode,
+  rerankReady,
+} from '../stores/embedding'
 import { model as ocrModel, ocrEnabled, downloadPercent } from '../stores/ocr'
 import { ZOOM_MIN, itemZoom, viewMode, zoomMax } from '../stores/preferences'
 import { rootManagerOpen } from '../stores/rootManager'
 import { rootDisplayName } from '../stores/rootPrefs'
 import { darkDefaultBlack, theme, toggleTheme } from '../stores/theme'
+import { errorText } from '../stores/toast'
+import { formatCount } from '../utils/format'
 
 defineProps<{ sidebarCollapsed: boolean }>()
 const emit = defineEmits<{
@@ -57,6 +67,7 @@ const emit = defineEmits<{
 
 const searchRef = ref<InputInstance | null>(null)
 const rootSwitcherOpen = ref(false)
+const semanticStatusOpen = ref(false)
 
 const heading = computed(() => {
   if (library.view === 'favorites') return t('toolbar.favoritesHeading')
@@ -84,6 +95,69 @@ const searchModeSwitchTitle = computed(() => {
   return t('embedding.modeSwitchHint')
 })
 
+const semanticCoverage = computed(() =>
+  library.searchMode === 'semantic' &&
+  library.query !== '' &&
+  library.semanticQueried &&
+  !library.semanticError
+    ? library.semanticCoverage
+    : null,
+)
+
+const semanticActiveWithResults = computed(
+  () => semanticCoverage.value !== null && library.total > 0,
+)
+
+const semanticHasWarning = computed(
+  () =>
+    library.semanticSkippedRoots.length > 0 ||
+    library.semanticStale ||
+    (rerankEnabled.value && library.semanticRerankError !== null) ||
+    (semanticCoverage.value?.failed ?? 0) > 0,
+)
+
+const semanticAttentionCount = computed(() => {
+  const coverage = semanticCoverage.value
+  let count = 0
+  if (library.semanticSkippedRoots.length > 0) count++
+  if (library.semanticStale) count++
+  if (rerankEnabled.value && library.semanticRerankError) count++
+  if (coverage && coverage.failed > 0) count++
+  if (coverage && coverage.pending > 0) count++
+  return count
+})
+
+const showSemanticStatus = computed(
+  () => semanticActiveWithResults.value && semanticAttentionCount.value > 0,
+)
+
+const showManualRerank = computed(
+  () =>
+    semanticActiveWithResults.value &&
+    rerankEnabled.value &&
+    rerankMode.value === 'manual' &&
+    library.semanticSearchId !== null,
+)
+
+function closeSemanticStatus(): void {
+  semanticStatusOpen.value = false
+}
+
+function onSemanticRerank(): void {
+  closeSemanticStatus()
+  void rerankCurrent()
+}
+
+function onSemanticReload(): void {
+  closeSemanticStatus()
+  void reloadCurrentView()
+}
+
+function openEmbeddingSettings(): void {
+  closeSemanticStatus()
+  emit('open-settings', 'embedding')
+}
+
 const totalText = computed(() => {
   const root = activeRoot.value
   if (!root) return ''
@@ -94,11 +168,27 @@ const totalText = computed(() => {
   if (library.view === 'tag') {
     return tp('toolbar.tagSummary', library.total, { name })
   }
-  const count = library.query
-    ? tp('toolbar.searchCount', library.total)
-    : tp('common.imageCount', library.total)
-  const folderText = !library.query && library.folder ? ` · ${library.folder}` : ''
-  return `${count}${folderText}`
+  if (library.query) {
+    const count = tp('toolbar.searchCount', library.total)
+    const coverage = semanticCoverage.value
+    if (!coverage) return count
+    return `${count} · ${t('embedding.coverageShort', {
+      usable: coverage.usable,
+      total: coverage.total,
+    })}`
+  }
+  const folderText = library.folder ? ` · ${library.folder}` : ''
+  return `${tp('common.imageCount', library.total)}${folderText}`
+})
+
+const totalTitle = computed(() => {
+  const coverage = semanticCoverage.value
+  if (!coverage) return totalText.value
+  return t('embedding.coverageBanner', {
+    profile: library.semanticProfileName,
+    usable: coverage.usable,
+    total: coverage.total,
+  })
 })
 
 /** 标题可点击切换文件夹：仅在普通目录视图（未搜索）且有当前文件夹时启用 */
@@ -240,7 +330,131 @@ defineExpose({ focusSearch })
             />
           </el-popover>
           <h1 v-else :title="library.view === 'folder' ? activeRoot?.path : heading">{{ heading }}</h1>
-          <span v-if="activeRoot" class="tb-meta" :title="totalText">{{ totalText }}</span>
+          <span v-if="activeRoot" class="tb-meta" :title="totalTitle">{{ totalText }}</span>
+          <el-popover
+            v-if="showSemanticStatus"
+            v-model:visible="semanticStatusOpen"
+            placement="bottom-start"
+            :width="320"
+            trigger="click"
+          >
+            <template #reference>
+              <button
+                type="button"
+                class="semantic-status-chip"
+                :class="{ warn: semanticHasWarning }"
+                :title="t('embedding.semanticStatusDetails')"
+                :aria-label="t('embedding.semanticStatusDetails')"
+              >
+                <component :is="semanticHasWarning ? CircleAlert : Info" :size="13" />
+                <span>{{ t('embedding.statusAttention', { count: semanticAttentionCount }) }}</span>
+              </button>
+            </template>
+            <div class="semantic-status-panel">
+              <div class="semantic-status-head">
+                {{
+                  t('embedding.coverageBanner', {
+                    profile: library.semanticProfileName,
+                    usable: library.semanticCoverage?.usable ?? 0,
+                    total: library.semanticCoverage?.total ?? 0,
+                  })
+                }}
+              </div>
+              <ul class="semantic-status-list">
+                <li v-if="library.semanticSkippedRoots.length" class="warn">
+                  {{ t('embedding.skippedRoots', { count: library.semanticSkippedRoots.length }) }}
+                </li>
+                <li v-if="library.semanticStale" class="warn">
+                  {{ t('embedding.staleHint') }}
+                </li>
+                <li v-if="rerankEnabled && library.semanticRerankLoading">
+                  {{ t('embedding.reranking') }}
+                </li>
+                <li v-else-if="rerankEnabled && library.semanticReranked && !library.semanticRerankError">
+                  {{
+                    t('embedding.rerankedWith', {
+                      profile: library.semanticRerankProfileName,
+                      count: library.semanticRerankedCount,
+                    })
+                  }}
+                </li>
+                <li v-if="rerankEnabled && library.semanticRerankError" class="warn">
+                  {{
+                    t('embedding.rerankFailedHint', {
+                      reason: errorText(library.semanticRerankError),
+                    })
+                  }}
+                </li>
+                <li v-if="(library.semanticCoverage?.failed ?? 0) > 0" class="warn">
+                  {{
+                    t('embedding.failedCount', {
+                      count: formatCount(library.semanticCoverage?.failed ?? 0),
+                    })
+                  }}
+                </li>
+                <li v-if="(library.semanticCoverage?.pending ?? 0) > 0">
+                  {{
+                    t('embedding.pendingCount', {
+                      count: formatCount(library.semanticCoverage?.pending ?? 0),
+                    })
+                  }}
+                </li>
+              </ul>
+              <div class="semantic-status-actions">
+                <el-button
+                  v-if="rerankEnabled && rerankMode === 'manual' && library.semanticSearchId"
+                  size="small"
+                  :loading="library.semanticRerankLoading"
+                  :disabled="!rerankReady || library.semanticRerankLoading || library.semanticStale"
+                  :title="
+                    rerankReady
+                      ? t('embedding.rerankCurrentHint')
+                      : t('embedding.rerankNotConfiguredHint')
+                  "
+                  @click="onSemanticRerank"
+                >
+                  {{
+                    library.semanticReranked
+                      ? t('embedding.rerankAgain')
+                      : t('embedding.rerankCurrent')
+                  }}
+                </el-button>
+                <el-button
+                  v-if="library.semanticStale"
+                  size="small"
+                  type="primary"
+                  @click="onSemanticReload"
+                >
+                  {{ t('embedding.searchAgain') }}
+                </el-button>
+                <el-button
+                  v-if="(library.semanticCoverage?.pending ?? 0) > 0"
+                  size="small"
+                  @click="openEmbeddingSettings"
+                >
+                  {{
+                    t('embedding.continueBuildCount', {
+                      count: library.semanticCoverage?.pending ?? 0,
+                    })
+                  }}
+                </el-button>
+                <el-button
+                  v-if="(library.semanticCoverage?.failed ?? 0) > 0"
+                  size="small"
+                  @click="openEmbeddingSettings"
+                >
+                  {{
+                    t('embedding.retryFailedCount', {
+                      count: library.semanticCoverage?.failed ?? 0,
+                    })
+                  }}
+                </el-button>
+                <el-button size="small" link type="primary" @click="openEmbeddingSettings">
+                  {{ t('embedding.openSettings') }}
+                </el-button>
+              </div>
+            </div>
+          </el-popover>
         </div>
       </div>
 
@@ -294,6 +508,30 @@ defineExpose({ focusSearch })
             </el-icon>
           </template>
         </el-input>
+
+        <el-tooltip
+          v-if="showManualRerank"
+          :content="
+            rerankReady ? t('embedding.rerankCurrentHint') : t('embedding.rerankNotConfiguredHint')
+          "
+          placement="bottom"
+          :show-after="250"
+        >
+          <el-button
+            text
+            circle
+            class="tb-icon-btn semantic-rerank-btn"
+            :class="{ active: library.semanticReranked }"
+            :loading="library.semanticRerankLoading"
+            :disabled="!rerankReady || library.semanticRerankLoading || library.semanticStale"
+            :aria-label="
+              library.semanticReranked ? t('embedding.rerankAgain') : t('embedding.rerankCurrent')
+            "
+            @click="rerankCurrent()"
+          >
+            <Sparkles v-if="!library.semanticRerankLoading" :size="16" />
+          </el-button>
+        </el-tooltip>
 
         <div class="view-toggle" role="group" :aria-label="t('toolbar.viewModeAria')">
           <el-tooltip :content="t('toolbar.masonry')" placement="bottom" :show-after="250">

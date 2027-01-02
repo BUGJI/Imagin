@@ -726,6 +726,16 @@ pub fn cancel_cache_job(state: State<'_, AppState>) -> bool {
 }
 
 #[tauri::command]
+pub fn pause_cache_job(state: State<'_, AppState>) -> bool {
+    state.jobs.pause()
+}
+
+#[tauri::command]
+pub fn resume_cache_job(state: State<'_, AppState>) -> bool {
+    state.jobs.resume()
+}
+
+#[tauri::command]
 pub fn get_job_status(state: State<'_, AppState>) -> Option<RunningJob> {
     state.jobs.status()
 }

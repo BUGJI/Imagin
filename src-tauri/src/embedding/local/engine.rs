@@ -68,7 +68,7 @@ fn load_onnx(path: &Path) -> TractResult<InferenceModel> {
     Ok(model)
 }
 
-fn input_name<'a>(model: &'a InferenceModel, outlet: OutletId) -> &'a str {
+fn input_name(model: &InferenceModel, outlet: OutletId) -> &str {
     model
         .outlet_label(outlet)
         .unwrap_or(&model.nodes()[outlet.node].name)
@@ -324,13 +324,12 @@ impl LocalEngine {
                 ));
             }
             let mut out = projection.bias.clone();
-            for i in 0..projection.in_dim {
-                let x = pooled[i];
-                if x != 0.0 {
+            for (i, x) in pooled.iter().enumerate() {
+                if *x != 0.0 {
                     let row =
                         &projection.weights[i * projection.out_dim..(i + 1) * projection.out_dim];
-                    for j in 0..projection.out_dim {
-                        out[j] += x * row[j];
+                    for (j, value) in row.iter().enumerate() {
+                        out[j] += *x * value;
                     }
                 }
             }

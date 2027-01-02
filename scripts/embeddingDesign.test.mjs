@@ -39,6 +39,9 @@ function record(db, rel, state, mtime = 1) {
   return db.prepare(sql('attempt')).run({
     key: 'local', rel, state, mtime, size: 10, now: 100,
     error: state === 'failed' ? 'unsupportedImage' : null,
+    error_kind: state === 'failed' ? 'imageDecode' : null,
+    error_message: state === 'failed' ? 'unsupported image' : null,
+    stage: state === 'failed' ? 'decode' : 'store',
   }).changes
 }
 
@@ -86,7 +89,7 @@ test('updates and deletions invalidate all spaces by path, unrelated rows surviv
   for (const key of ['local', 'old']) {
     for (const rel of ['a', 'b', 'c']) {
       vector(db, rel, 1, 0, key)
-      db.prepare("INSERT INTO embedding_attempts VALUES (?, ?, 'ok', NULL, 0)").run(key, rel)
+      db.prepare("INSERT INTO embedding_attempts(image_key, rel, state, updated_at) VALUES (?, ?, 'ok', 0)").run(key, rel)
     }
   }
   db.exec(`
@@ -167,7 +170,7 @@ if (process.env.IMAGIN_EMBED_BENCH === '1') {
       WITH RECURSIVE n(i) AS (VALUES(0) UNION ALL SELECT i+1 FROM n WHERE i<99999)
       INSERT INTO files(rel) SELECT printf('pics/%06d.jpg', i) FROM n;
       INSERT INTO embedding_vectors SELECT 'local', rel, 2, 'f16', X'003C0000', 0 FROM files;
-      INSERT INTO embedding_attempts SELECT 'local', rel, 'ok', NULL, 0 FROM files;
+      INSERT INTO embedding_attempts(image_key, rel, state, updated_at) SELECT 'local', rel, 'ok', 0 FROM files;
     `)
     const update = db.prepare('UPDATE files SET mtime_ns=2 WHERE rel=?')
     const paths = Array.from({ length: 100 }, (_, i) => 'pics/' + String(i * 997).padStart(6, '0') + '.jpg')

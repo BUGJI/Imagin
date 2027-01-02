@@ -1,10 +1,24 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { ElMessageBox } from 'element-plus'
-import { ChevronDown, Circle, CircleCheck, SlidersHorizontal, Sparkles } from 'lucide-vue-next'
+import {
+  ChevronDown,
+  Circle,
+  CircleCheck,
+  SlidersHorizontal,
+  Sparkles,
+} from 'lucide-vue-next'
 
+import {
+  exportEmbeddingFailures,
+  listEmbeddingFailures,
+} from '../../api/backend'
 import type {
   EmbeddingProfile,
+  FailureExport,
+  FailureList,
+  FailureRecord,
+  QualityVerificationArtifact,
   RerankProfile,
   RootEmbeddingStats,
   RootInfo,
@@ -13,6 +27,7 @@ import { t } from '../../i18n'
 import {
   activeProfile,
   activeRerankProfile,
+  activeVerification,
   embedding,
   embeddingAutoAfterUpdate,
   embeddingEnabled,
@@ -20,10 +35,12 @@ import {
   enqueueEmbed,
   findGrant,
   hasGrant,
+  importVerification,
   isLocalProfile,
   localPackForProfile,
   localPackInstalled,
   profileGrants,
+  recommendedThresholdFor,
   refreshAll,
   refreshStats,
   rerankEnabled,
@@ -32,11 +49,19 @@ import {
   rerankTopK,
   setActiveMinSimilarity,
   setGrant,
+  thresholdNeedsRecalibration,
 } from '../../stores/embedding'
 import { job } from '../../stores/job'
 import { library } from '../../stores/library'
+import {
+  devOptions,
+  embeddingConcurrency,
+  embeddingVerificationTools,
+} from '../../stores/preferences'
 import { rootDisplayName } from '../../stores/rootPrefs'
-import { toast } from '../../stores/toast'
+import { useSetting } from '../../stores/settings'
+import { errorText, toast } from '../../stores/toast'
+import { formatCount } from '../../utils/format'
 import EmbeddingManagerDialog from './embedding/EmbeddingManagerDialog.vue'
 import MinSimilarityControl from './embedding/MinSimilarityControl.vue'
 import { embeddingOriginLabel, rerankOriginLabel } from './embedding/helpers'
@@ -61,9 +86,97 @@ function openManager(
   managerOpen.value = true
 }
 
+const setupMode = useSetting('embeddingSetupMode')
+const advancedMode = computed(() => setupMode.value === 'advanced')
+
+// 本地模型后端固定限制为最多 4 并发，界面最大值与提示跟随当前配置。
+const concurrencyMax = computed(() => (isLocalProfile(activeProfile.value) ? 4 : 8))
+
+const autoAfterUpdateDescText = computed(() => {
+  const desc = t('embedding.autoAfterUpdateDesc')
+  return embeddingEnabled.value ? desc : `${desc} ${t('embedding.disabledHint')}`
+})
+
+const concurrencyDescText = computed(() => {
+  const parts = [t('embedding.concurrencyDesc')]
+  parts.push(
+    isLocalProfile(activeProfile.value)
+      ? t('embedding.concurrencyLocalMax')
+      : t('embedding.concurrencyRange', { max: concurrencyMax.value }),
+  )
+  if (!embeddingEnabled.value) parts.push(t('embedding.disabledHint'))
+  return parts.join(' ')
+})
+
+function setConcurrency(next: number): void {
+  const clamped = Math.min(concurrencyMax.value, Math.max(1, Math.round(next)))
+  embeddingConcurrency.value = clamped
+}
+
+function onConcurrencyInput(value: number | undefined): void {
+  if (value == null) return
+  const numeric = Number(value)
+  if (!Number.isFinite(numeric)) return
+  setConcurrency(numeric)
+}
+
+watch(concurrencyMax, (max) => {
+  if (Number(embeddingConcurrency.value) > max) {
+    embeddingConcurrency.value = max
+  }
+})
+
 const activeMinSimilarity = computed<number | null>(
   () => activeProfile.value?.config.minSimilarity ?? null,
 )
+const activeRecommended = computed(() => recommendedThresholdFor(activeProfile.value))
+const activeThresholdCustom = computed(() => thresholdNeedsRecalibration(activeProfile.value))
+const activeVerificationState = computed(() => activeVerification.value?.state ?? 'unverified')
+const importingVerification = ref(false)
+const verificationOpen = ref(false)
+
+function verificationStateLabel(state: string): string {
+  if (state === 'qualityVerified') return t('embedding.verificationQuality')
+  if (state === 'endpointVerified') return t('embedding.verificationEndpoint')
+  return t('embedding.verificationUnverified')
+}
+
+function verificationClass(state: string): string {
+  if (state === 'qualityVerified') return 'verified'
+  if (state === 'endpointVerified') return 'endpoint'
+  return 'unverified'
+}
+
+const verificationTimeText = computed(() => {
+  const record = activeVerification.value?.quality ?? activeVerification.value?.endpoint
+  if (!record?.verifiedAt) return ''
+  return new Date(record.verifiedAt).toLocaleString()
+})
+
+const verificationSummaryText = computed(() => {
+  const record = activeVerification.value?.quality ?? activeVerification.value?.endpoint
+  if (!record) return ''
+  const summary = record.summary as Record<string, unknown>
+  const parts: string[] = []
+  if (typeof summary.note === 'string' && summary.note.trim()) parts.push(summary.note.trim())
+  if (typeof summary.datasetVersion === 'string') parts.push(`dataset ${summary.datasetVersion}`)
+  if (typeof summary.variant === 'string') parts.push(summary.variant)
+  if (typeof summary.recommendedMinSimilarity === 'number') {
+    parts.push(
+      t('embedding.thresholdRecommended', {
+        value: Number(summary.recommendedMinSimilarity).toFixed(2),
+      }),
+    )
+  }
+  return parts.join(' · ')
+})
+
+const activeCalibrationSource = computed<'provisional' | 'evaluated' | ''>(() => {
+  const source = activeVerification.value?.thresholdCalibration?.source
+  if (source === 'evaluated') return 'evaluated'
+  if (source) return 'provisional'
+  return ''
+})
 
 async function onMinSimilarityChange(value: number | null): Promise<void> {
   if (!activeProfile.value) return
@@ -71,6 +184,187 @@ async function onMinSimilarityChange(value: number | null): Promise<void> {
     await setActiveMinSimilarity(value)
   } catch (err) {
     toast.error(err)
+  }
+}
+
+async function importVerificationArtifact(): Promise<void> {
+  const profile = activeProfile.value
+  if (!profile || importingVerification.value) return
+  let text: string
+  try {
+    const result = await ElMessageBox.prompt(
+      t('embedding.verificationImportPrompt'),
+      t('embedding.verificationImport'),
+      {
+        inputType: 'textarea',
+        confirmButtonText: t('common.confirm'),
+        cancelButtonText: t('common.cancel'),
+      },
+    )
+    text = String(result.value ?? '').trim()
+  } catch {
+    return
+  }
+  if (!text) return
+  let artifact: QualityVerificationArtifact
+  try {
+    artifact = JSON.parse(text) as QualityVerificationArtifact
+  } catch (err) {
+    toast.error(
+      t('embedding.verificationImportInvalid', {
+        detail: err instanceof Error ? err.message : String(err),
+      }),
+    )
+    return
+  }
+  importingVerification.value = true
+  try {
+    await importVerification(profile.id, artifact)
+    toast.success(t('embedding.verificationImportOk'))
+  } catch (err) {
+    toast.error(err)
+  } finally {
+    importingVerification.value = false
+  }
+}
+
+// 切换当前模型后，如果新模型保留自定义阈值，提示可能需要重新校准。
+let lastActiveProfileId = embeddingProfileId.value
+watch(
+  () => embeddingProfileId.value,
+  (id) => {
+    const previous = lastActiveProfileId
+    lastActiveProfileId = id
+    if (!previous || !id || previous === id) return
+    if (thresholdNeedsRecalibration(activeProfile.value)) {
+      toast.info(t('embedding.thresholdSwitchHint'))
+    }
+  },
+)
+
+// ---------- 失败记录与导出 ----------
+
+const failures = ref<FailureList | null>(null)
+const failuresLoading = ref(false)
+const failuresError = ref('')
+const failuresOpen = ref(false)
+const failureBusy = ref<string | null>(null)
+const failureExport = ref<FailureExport | null>(null)
+const failureKindFilter = ref('')
+let failureRequest = 0
+
+function failureKindLabel(kind: string): string {
+  switch (kind) {
+    case 'network':
+      return t('embedding.failureKindNetwork')
+    case 'server':
+      return t('embedding.failureKindServer')
+    case 'auth':
+      return t('embedding.failureKindAuth')
+    case 'modelLoad':
+      return t('embedding.failureKindModelLoad')
+    case 'imageDecode':
+      return t('embedding.failureKindImageDecode')
+    case 'fileChanged':
+      return t('embedding.failureKindFileChanged')
+    default:
+      return t('embedding.failureKindUnknown')
+  }
+}
+
+const failureKindEntries = computed(() => {
+  const list = failures.value
+  if (!list) return []
+  return Object.entries(list.counts.byKind)
+    .map(([kind, count]) => ({ kind, count }))
+    .sort((a, b) => b.count - a.count)
+})
+
+const filteredFailureItems = computed(() => {
+  const items = failures.value?.items ?? []
+  return failureKindFilter.value
+    ? items.filter((item) => item.errorKind === failureKindFilter.value)
+    : items
+})
+
+async function loadFailures(): Promise<void> {
+  const root = selectedRow.value
+  const profile = activeProfile.value
+  failureExport.value = null
+  failuresError.value = ''
+  if (!root || !profile || !root.root.available) {
+    failureRequest += 1
+    failures.value = null
+    failuresLoading.value = false
+    failureKindFilter.value = ''
+    return
+  }
+  const request = ++failureRequest
+  failuresLoading.value = true
+  try {
+    const list = await listEmbeddingFailures(root.root.id, profile.id)
+    if (request !== failureRequest) return
+    failures.value = list
+    if (
+      failureKindFilter.value &&
+      !(failureKindFilter.value in list.counts.byKind)
+    ) {
+      failureKindFilter.value = ''
+    }
+  } catch (err) {
+    if (request !== failureRequest) return
+    failures.value = null
+    failuresError.value = errorText(err)
+  } finally {
+    if (request === failureRequest) failuresLoading.value = false
+  }
+}
+
+async function exportFailures(): Promise<void> {
+  const root = selectedRow.value
+  const profile = activeProfile.value
+  if (!root || !profile || failureBusy.value) return
+  failureBusy.value = 'export'
+  try {
+    const result = await exportEmbeddingFailures(root.root.id, profile.id)
+    failureExport.value = result
+    toast.success(t('embedding.failureExportOk'))
+  } catch (err) {
+    toast.error(err)
+  } finally {
+    failureBusy.value = null
+  }
+}
+
+async function copyFailureExport(): Promise<void> {
+  const text = failureExport.value?.json
+  if (!text) return
+  try {
+    if (typeof navigator === 'undefined' || !navigator.clipboard?.writeText) {
+      throw new Error('clipboardUnavailable')
+    }
+    await navigator.clipboard.writeText(text)
+    toast.success(t('embedding.failureExportCopied'))
+  } catch (err) {
+    toast.error(err)
+  }
+}
+
+function retryFailure(item: FailureRecord): void {
+  const root = selectedRow.value
+  const profile = activeProfile.value
+  if (!root || !profile) return
+  if (enqueueEmbed(root.root.id, 'embed-retry', profile, undefined, item.rel)) {
+    toast.info(
+      t(
+        item.errorKind === 'fileChanged'
+          ? 'embedding.failureReindexQueued'
+          : 'embedding.failureRetryQueued',
+        { rel: item.rel },
+      ),
+    )
+  } else {
+    toast.info(t('embedding.jobAlreadyQueued'))
   }
 }
 
@@ -170,6 +464,14 @@ function hasWorkFor(rootId: number): boolean {
   return stat.pending > 0 || stat.failed > 0 || stat.refreshFailed > 0
 }
 
+interface RowJobState {
+  running: boolean
+  queued: boolean
+  paused: boolean
+  processed: number
+  total: number
+}
+
 interface LibraryRow {
   root: RootInfo
   stat: RootEmbeddingStats | null
@@ -178,6 +480,48 @@ interface LibraryRow {
   hasWork: boolean
   hintKey: string
   percent: number
+  complete: boolean
+  job: RowJobState | null
+}
+
+function isCompleteCoverage(coverage: RootEmbeddingStats): boolean {
+  return (
+    coverage.total > 0 &&
+    coverage.pending === 0 &&
+    coverage.failed === 0 &&
+    coverage.refreshFailed === 0 &&
+    coverage.usable === coverage.total
+  )
+}
+
+function rowEmbedJobState(rootId: number): RowJobState | null {
+  const running = job.running
+  if (
+    running &&
+    running.rootId === rootId &&
+    running.mode.startsWith('embed') &&
+    running.mode !== 'embed-clear'
+  ) {
+    const progress = job.progress && job.progress.rootId === rootId ? job.progress : null
+    return {
+      running: true,
+      queued: false,
+      paused: running.paused === true || progress?.paused === true,
+      processed: progress?.processed ?? 0,
+      total: progress?.total ?? 0,
+    }
+  }
+  if (
+    job.queue.some(
+      (item) =>
+        item.rootId === rootId &&
+        item.mode.startsWith('embed') &&
+        item.mode !== 'embed-clear',
+    )
+  ) {
+    return { running: false, queued: true, paused: false, processed: 0, total: 0 }
+  }
+  return null
 }
 
 const libraryRows = computed<LibraryRow[]>(() =>
@@ -192,9 +536,118 @@ const libraryRows = computed<LibraryRow[]>(() =>
       hasWork: hasWorkFor(root.id),
       hintKey: buildHintFor(root.id),
       percent: coverage ? progressPercentFor(coverage) : 0,
+      complete: coverage ? isCompleteCoverage(coverage) : false,
+      job: rowEmbedJobState(root.id),
     }
   }),
 )
+
+const incompleteRows = computed<LibraryRow[]>(() => {
+  const currentRootId = library.activeRootId
+  return libraryRows.value
+    .filter((row) => !row.complete)
+    .sort((a, b) => {
+      const aCurrent = a.root.id === currentRootId ? 1 : 0
+      const bCurrent = b.root.id === currentRootId ? 1 : 0
+      if (aCurrent !== bCurrent) return bCurrent - aCurrent
+      return a.percent - b.percent
+    })
+})
+
+const completedRows = computed<LibraryRow[]>(() =>
+  libraryRows.value.filter((row) => row.complete),
+)
+
+// 已完成的图库默认折叠到列表末尾，避免挤占有待处理项的视线。
+const completedCollapsed = ref(true)
+
+const libraryGroups = computed(() => {
+  const groups: {
+    key: string
+    label: string
+    rows: LibraryRow[]
+    collapsible: boolean
+    collapsed: boolean
+  }[] = []
+  if (incompleteRows.value.length > 0) {
+    groups.push({
+      key: 'incomplete',
+      label: '',
+      rows: incompleteRows.value,
+      collapsible: false,
+      collapsed: false,
+    })
+  }
+  if (completedRows.value.length > 0) {
+    groups.push({
+      key: 'completed',
+      label: t('embedding.completedGroup', { count: completedRows.value.length }),
+      rows: completedCollapsed.value ? [] : completedRows.value,
+      collapsible: true,
+      collapsed: completedCollapsed.value,
+    })
+  }
+  return groups
+})
+
+function toggleCompletedGroup(): void {
+  completedCollapsed.value = !completedCollapsed.value
+}
+
+const hasCoverageRows = computed(() => libraryRows.value.some((row) => row.coverage !== null))
+
+const unfinishedWorkRows = computed(() =>
+  libraryRows.value.filter((row) => row.coverage !== null && row.hasWork),
+)
+
+const unfinishedPendingTotal = computed(() =>
+  unfinishedWorkRows.value.reduce((sum, row) => sum + (row.coverage?.pending ?? 0), 0),
+)
+
+const unfinishedFailedTotal = computed(() =>
+  unfinishedWorkRows.value.reduce(
+    (sum, row) => sum + (row.coverage?.failed ?? 0) + (row.coverage?.refreshFailed ?? 0),
+    0,
+  ),
+)
+
+const activeEmbedJob = computed<{
+  name: string
+  paused: boolean
+  processed: number
+  total: number
+} | null>(() => {
+  const running = job.running
+  if (!running || !running.mode.startsWith('embed') || running.mode === 'embed-clear') return null
+  const progress = job.progress && job.progress.rootId === running.rootId ? job.progress : null
+  const root = library.roots.find((item) => item.id === running.rootId)
+  return {
+    name: root ? rootDisplayName(root) : '',
+    paused: running.paused === true || progress?.paused === true,
+    processed: progress?.processed ?? 0,
+    total: progress?.total ?? 0,
+  }
+})
+
+const activeEmbedJobText = computed(() => {
+  const current = activeEmbedJob.value
+  if (!current) return ''
+  const name = current.name || t('embedding.library')
+  const processed = formatCount(current.processed)
+  const total = formatCount(current.total)
+  if (current.paused) return t('embedding.toolbarPaused', { name, processed, total })
+  if (current.total <= 0) return t('embedding.toolbarPreparing', { name })
+  return t('embedding.toolbarRunning', { name, processed, total })
+})
+
+function rowJobStatusText(state: RowJobState): string {
+  if (state.queued) return t('embedding.rowQueued')
+  const processed = formatCount(state.processed)
+  const total = formatCount(state.total)
+  if (state.paused) return t('embedding.rowPaused', { processed, total })
+  if (state.total <= 0) return t('embedding.rowPreparing')
+  return t('embedding.rowIndexing', { processed, total })
+}
 
 const rootGrantSummary = computed(() => {
   const rows = libraryRows.value.filter((row) => row.root.available && row.stat !== null)
@@ -214,20 +667,24 @@ const rootGrantSummary = computed(() => {
   return { total: rows.length, granted: rows.length - missing.length, missing }
 })
 
-const selectedRootId = ref<number | null>(library.activeRootId)
+const selectedRootId = ref<number | null>(null)
 const selectedRow = computed<LibraryRow | null>(
   () => libraryRows.value.find((row) => row.root.id === selectedRootId.value) ?? null,
 )
 watch(
   () => library.roots,
   (roots) => {
-    if (selectedRow.value) return
-    const active = roots.find((root) => root.id === library.activeRootId && root.available)
-    selectedRootId.value =
-      active?.id ?? roots.find((root) => root.available)?.id ?? roots[0]?.id ?? null
+    if (selectedRootId.value === null) return
+    if (!roots.some((root) => root.id === selectedRootId.value)) {
+      selectedRootId.value = null
+    }
   },
   { immediate: true },
 )
+
+function toggleRoot(rootId: number): void {
+  selectedRootId.value = selectedRootId.value === rootId ? null : rootId
+}
 
 // ---------- 总览：配置步骤 ----------
 
@@ -321,6 +778,7 @@ const nextStep = computed<SetupStep | null>(
   () => setupSteps.value.find((step) => !step.done) ?? null,
 )
 const allStepsDone = computed(() => setupSteps.value.every((step) => step.done))
+const remainingSteps = computed(() => setupSteps.value.filter((step) => !step.done))
 const hasUsableVectors = computed(() => (coverageTotals.value?.usable ?? 0) > 0)
 const remainingCount = computed(() => {
   const totals = coverageTotals.value
@@ -342,6 +800,9 @@ const autoAddMissingCount = computed(() => {
   ).length
 })
 const showCompactStatus = computed(() => preIndexDone.value && coverageTotals.value !== null)
+const visibleSteps = computed(() =>
+  showCompactStatus.value ? remainingSteps.value : setupSteps.value,
+)
 const statusSummary = computed(() => {
   const totals = coverageTotals.value
   if (!totals) return ''
@@ -354,11 +815,22 @@ const statusSummary = computed(() => {
   })
 })
 const stepsOpen = ref(false)
+const showStepsList = computed(() =>
+  showCompactStatus.value ? !allStepsDone.value && stepsOpen.value : true,
+)
+watch(selectedRootId, () => {
+  failuresOpen.value = false
+})
 const libraryAnchor = ref<HTMLElement | null>(null)
 const libraryHighlight = ref(false)
 const grantHighlightRootId = ref<number | null>(null)
+const rootGrantOpen = reactive<Record<number, boolean>>({})
 let libraryHighlightTimer = 0
 let grantHighlightTimer = 0
+
+function onRootGrantToggle(rootId: number, event: Event): void {
+  rootGrantOpen[rootId] = (event.currentTarget as HTMLDetailsElement).open
+}
 
 function flashLibrary(): void {
   if (libraryHighlightTimer) window.clearTimeout(libraryHighlightTimer)
@@ -467,6 +939,18 @@ watch(
   () => {
     void refreshStats().catch(() => {})
   },
+)
+watch(
+  [
+    selectedRootId,
+    () => activeProfile.value?.id ?? '',
+    () => activeProfile.value?.revision ?? 0,
+    () => job.lastDone,
+  ],
+  () => {
+    void loadFailures()
+  },
+  { immediate: true },
 )
 onMounted(() => {
   void refreshAll().catch((err) => {
@@ -723,8 +1207,24 @@ function shortKey(key: string): string {
   <div class="settings-section embedding-page">
     <SettingPageHeader
       :title="t('settings.pages.embedding')"
-      :keys="['embeddingEnabled', 'embeddingAutoAfterUpdate', 'rerankEnabled', 'rerankProfileId', 'rerankMode']"
-    />
+      :keys="['embeddingEnabled', 'embeddingProfileId', 'embeddingAutoAfterUpdate', 'embeddingConcurrency', 'embeddingSetupMode', 'rerankEnabled', 'rerankProfileId', 'rerankMode']"
+    >
+      <div
+        class="embedding-mode-inline"
+        setting-key="embeddingSetupMode"
+        :title="t('embedding.setupModeHint')"
+      >
+        <span class="settings-desc">{{ t('embedding.setupModeLabel') }}</span>
+        <el-radio-group
+          v-model="setupMode"
+          size="small"
+          :aria-label="t('embedding.setupModeLabel')"
+        >
+          <el-radio-button value="simple">{{ t('embedding.setupModeSimple') }}</el-radio-button>
+          <el-radio-button value="advanced">{{ t('embedding.setupModeAdvanced') }}</el-radio-button>
+        </el-radio-group>
+      </div>
+    </SettingPageHeader>
 
     <div
       class="embedding-overview"
@@ -732,6 +1232,7 @@ function shortKey(key: string): string {
     >
         <div v-if="showCompactStatus" class="embedding-compact-head">
           <button
+            v-if="!allStepsDone"
             type="button"
             class="embedding-compact-toggle"
             :aria-expanded="stepsOpen"
@@ -745,20 +1246,23 @@ function shortKey(key: string): string {
               aria-hidden="true"
             />
             <component
-              :is="allStepsDone || hasUsableVectors ? CircleCheck : Circle"
+              :is="hasUsableVectors ? CircleCheck : Circle"
               :size="15"
               class="embedding-compact-icon"
-              :class="{ muted: !allStepsDone && !hasUsableVectors }"
+              :class="{ muted: !hasUsableVectors }"
               aria-hidden="true"
             />
             <span class="embedding-status-title">{{ t('embedding.statusTitle') }}</span>
-            <span class="embedding-status-ready" :class="{ pending: !allStepsDone }">
-              {{ statusSummary }}
-            </span>
+            <span class="embedding-status-ready pending">{{ statusSummary }}</span>
             <span v-if="remainingCount > 0" class="embedding-status-remaining">
               {{ t('embedding.statusRemaining', { count: remainingCount }) }}
             </span>
           </button>
+          <div v-else class="embedding-compact-toggle embedding-compact-static">
+            <CircleCheck :size="15" class="embedding-compact-icon" aria-hidden="true" />
+            <span class="embedding-status-title">{{ t('embedding.statusTitle') }}</span>
+            <span class="embedding-status-ready">{{ statusSummary }}</span>
+          </div>
           <el-button v-if="nextStep" size="small" type="primary" @click="runNextStep">
             {{ t(nextStep.buttonKey) }}
           </el-button>
@@ -769,9 +1273,9 @@ function shortKey(key: string): string {
             {{ t(nextStep.buttonKey) }}
           </el-button>
         </div>
-        <ul v-if="!showCompactStatus || stepsOpen" class="embedding-steps">
+        <ul v-if="showStepsList" class="embedding-steps">
           <li
-            v-for="step in setupSteps"
+            v-for="step in visibleSteps"
             :key="step.key"
             :class="{ done: step.done, next: nextStep?.key === step.key }"
           >
@@ -782,16 +1286,25 @@ function shortKey(key: string): string {
         </ul>
     </div>
 
-    <SettingCard :title="t('embedding.basicSection')">
-      <SettingRow :label="t('embedding.enabled')" setting-key="embeddingEnabled">
-        <el-switch v-model="embeddingEnabled" :aria-label="t('embedding.enabled')" />
+    <SettingCard :title="advancedMode ? t('embedding.basicSection') : t('embedding.simpleSectionTitle')">
+      <SettingRow
+        :label="advancedMode ? t('embedding.enabled') : t('embedding.simpleEnable')"
+        setting-key="embeddingEnabled"
+      >
+        <el-switch
+          v-model="embeddingEnabled"
+          :aria-label="advancedMode ? t('embedding.enabled') : t('embedding.simpleEnable')"
+        />
       </SettingRow>
-      <SettingRow :label="t('embedding.activeProfile')" setting-key="embeddingProfileId">
+      <SettingRow
+        :label="advancedMode ? t('embedding.activeProfile') : t('embedding.simpleModelLabel')"
+        setting-key="embeddingProfileId"
+      >
         <div class="embedding-field-inline">
           <el-select
             v-model="embeddingProfileId"
             class="embedding-select"
-            :aria-label="t('embedding.activeProfile')"
+            :aria-label="advancedMode ? t('embedding.activeProfile') : t('embedding.simpleModelLabel')"
             :placeholder="t('embedding.noProfile')"
             :disabled="!embeddingEnabled || !profiles.length"
           >
@@ -807,19 +1320,102 @@ function shortKey(key: string): string {
               embedding: profiles.length,
               rerank: rerankProfileList.length,
             })"
-            @click="openManager('embedding', 'list')"
+            @click="openManager('embedding', profiles.length ? 'list' : 'add')"
           >
-            <SlidersHorizontal :size="14" />&nbsp;{{ t('embedding.manageProfiles') }}
+            <SlidersHorizontal :size="14" />&nbsp;{{
+              profiles.length ? t('embedding.manageProfiles') : t('embedding.simpleAddModel')
+            }}
           </el-button>
         </div>
       </SettingRow>
-      <SettingRow v-if="activeProfile" :label="t('embedding.minSimilarity')" setting-key="minSimilarity">
-        <MinSimilarityControl
-          :model-value="activeMinSimilarity"
-          :disabled="!embeddingEnabled"
-          @update:model-value="onMinSimilarityChange"
+      <SettingRow v-if="showEmbeddingPrivacy && activeProfile" :label="t('embedding.grantQuery')">
+        <el-switch
+          :model-value="hasGrant(activeProfile, 'query', '')"
+          :aria-label="t('embedding.grantQuery')"
+          @change="(value: string | number | boolean) => toggleGrant(activeProfile!, 'query', '', Boolean(value))"
         />
       </SettingRow>
+
+      <template v-if="activeProfile">
+        <template v-if="devOptions && embeddingVerificationTools">
+          <div class="embedding-verification">
+            <span class="embedding-tag" :class="verificationClass(activeVerificationState)">
+              {{ verificationStateLabel(activeVerificationState) }}
+            </span>
+            <span class="settings-desc">
+              {{ t('embedding.recommendedThresholdShort', { value: activeRecommended.toFixed(2) }) }}
+            </span>
+            <button
+              type="button"
+              class="embedding-link-btn embedding-verification-toggle"
+              :aria-expanded="verificationOpen"
+              @click="verificationOpen = !verificationOpen"
+            >
+              <ChevronDown
+                :size="14"
+                class="embedding-verification-chevron"
+                :class="{ open: verificationOpen }"
+                aria-hidden="true"
+              />
+              {{ t('embedding.verificationDetails') }}
+            </button>
+          </div>
+          <div v-if="verificationOpen" class="embedding-verification-details">
+            <div v-if="verificationTimeText" class="settings-desc">
+              {{ t('embedding.verifiedAtShort', { time: verificationTimeText }) }}
+            </div>
+            <div v-if="activeCalibrationSource" class="settings-desc">
+              {{
+                activeCalibrationSource === 'evaluated'
+                  ? t('embedding.thresholdCalibrationSourceEvaluated')
+                  : t('embedding.thresholdCalibrationSourceProvisional')
+              }}
+            </div>
+            <div v-if="activeVerification?.qualityInvalidated" class="embedding-auto-warning">
+              {{ t('embedding.verificationQualityInvalidated') }}
+            </div>
+            <div
+              v-else-if="activeVerification?.endpointInvalidated"
+              class="embedding-auto-warning"
+            >
+              {{ t('embedding.verificationEndpointInvalidated') }}
+            </div>
+            <div v-if="verificationSummaryText" class="settings-desc">
+              {{ t('embedding.verificationSummaryLabel') }}: {{ verificationSummaryText }}
+            </div>
+            <div class="embedding-preset-actions">
+              <el-button
+                size="small"
+                :loading="importingVerification"
+                @click="importVerificationArtifact"
+              >
+                {{ t('embedding.verificationImport') }}
+              </el-button>
+            </div>
+          </div>
+        </template>
+        <SettingRow :label="t('embedding.minSimilarity')" setting-key="minSimilarity">
+          <MinSimilarityControl
+            :model-value="activeMinSimilarity"
+            :recommended="activeRecommended"
+            :disabled="!embeddingEnabled"
+            @update:model-value="onMinSimilarityChange"
+          />
+        </SettingRow>
+        <div v-if="activeThresholdCustom" class="embedding-auto-warning">
+          <span>
+            {{ t('embedding.thresholdRecalibrateHint', { recommended: activeRecommended.toFixed(2) }) }}
+          </span>
+          <button
+            type="button"
+            class="embedding-link-btn"
+            :disabled="!embeddingEnabled"
+            @click="onMinSimilarityChange(activeRecommended)"
+          >
+            {{ t('embedding.thresholdUseRecommended') }}
+          </button>
+        </div>
+      </template>
       <div v-if="embedding.error" class="embedding-error">
         {{ t('embedding.loadFailed') }}: {{ embedding.error }}
       </div>
@@ -836,10 +1432,67 @@ function shortKey(key: string): string {
           {{ t('embedding.autoAddReview') }}
         </button>
       </div>
+      <SettingRow
+        class="embedding-auto-row"
+        :label="t('embedding.autoAfterUpdate')"
+        :desc="autoAfterUpdateDescText"
+        setting-key="embeddingAutoAfterUpdate"
+      >
+        <el-switch
+          v-model="embeddingAutoAfterUpdate"
+          :aria-label="t('embedding.autoAfterUpdate')"
+          :disabled="!embeddingEnabled"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('embedding.concurrency')"
+        :desc="concurrencyDescText"
+        setting-key="embeddingConcurrency"
+      >
+        <div class="setting-inline">
+          <el-input-number
+            :model-value="embeddingConcurrency"
+            :min="1"
+            :max="concurrencyMax"
+            :precision="0"
+            :disabled="!embeddingEnabled"
+            controls-position="right"
+            class="num-input"
+            :aria-label="t('embedding.concurrency')"
+            @update:model-value="onConcurrencyInput"
+          />
+          <span class="setting-inline-note">{{ t('embedding.imagesUnit') }}</span>
+        </div>
+      </SettingRow>
       <div v-if="libraryRows.length" class="embedding-card-toolbar">
+        <div class="embedding-library-summary">
+          <span
+            v-if="activeEmbedJob"
+            class="embedding-library-job-status"
+            role="status"
+            aria-live="polite"
+          >
+            {{ activeEmbedJobText }}
+          </span>
+          <template v-else-if="unfinishedWorkRows.length > 0">
+            <span>
+              {{
+                t('embedding.unfinishedSummary', {
+                  count: unfinishedWorkRows.length,
+                  pending: formatCount(unfinishedPendingTotal),
+                })
+              }}
+            </span>
+            <span v-if="unfinishedFailedTotal > 0" class="embedding-library-failed">
+              {{ t('embedding.failedCount', { count: formatCount(unfinishedFailedTotal) }) }}
+            </span>
+          </template>
+          <span v-else-if="hasCoverageRows">{{ t('embedding.allLibrariesIndexed') }}</span>
+        </div>
         <el-button
-          v-if="buildableUnfinishedRows.length > 1"
+          v-if="!activeEmbedJob && buildableUnfinishedRows.length > 0"
           size="small"
+          type="primary"
           :disabled="busy"
           @click="buildAllUnfinished"
         >
@@ -849,61 +1502,123 @@ function shortKey(key: string): string {
       </div>
       <div v-if="!libraryRows.length" class="settings-desc">{{ t('embedding.noRoot') }}</div>
       <div v-else class="embedding-library-list">
-        <div
-          v-for="row in libraryRows"
-          :key="row.root.id"
-          class="embedding-library-row"
-          :class="{ selected: selectedRootId === row.root.id, offline: !row.root.available }"
-        >
+        <template v-for="group in libraryGroups" :key="group.key">
           <button
+            v-if="group.collapsible"
             type="button"
-            class="embedding-library-item"
-            :aria-expanded="selectedRootId === row.root.id"
-            :title="row.root.path"
-            @click="selectedRootId = row.root.id"
+            class="embedding-library-group-toggle"
+            :aria-expanded="!group.collapsed"
+            @click="toggleCompletedGroup"
           >
-            <span class="embedding-library-name">
-              <strong>{{ rootDisplayName(row.root) }}</strong>
-              <span v-if="row.root.id === library.activeRootId" class="embedding-tag">
-                {{ t('embedding.currentRoot') }}
+            <span>{{ group.label }}</span>
+            <ChevronDown
+              :size="13"
+              class="embedding-library-group-chevron"
+              :class="{ open: !group.collapsed }"
+              aria-hidden="true"
+            />
+          </button>
+          <div v-else-if="group.label" class="embedding-library-group-label">{{ group.label }}</div>
+          <div
+            v-for="row in group.rows"
+            :key="row.root.id"
+            class="embedding-library-row"
+            :class="{
+              selected: selectedRootId === row.root.id,
+              offline: !row.root.available,
+              complete: row.complete,
+              'not-started':
+                !!row.coverage &&
+                row.coverage.usable === 0 &&
+                row.coverage.total > 0 &&
+                !row.job,
+              'job-active': !!row.job,
+            }"
+          >
+            <button
+              type="button"
+              class="embedding-library-item"
+              :aria-expanded="selectedRootId === row.root.id"
+              :title="row.root.path"
+              @click="toggleRoot(row.root.id)"
+            >
+              <span class="embedding-library-name">
+                <strong>{{ rootDisplayName(row.root) }}</strong>
+                <span v-if="row.root.id === library.activeRootId" class="embedding-tag">
+                  {{ t('embedding.currentRoot') }}
+                </span>
+                <span v-if="!row.root.available" class="embedding-tag warn">
+                  {{ t('embedding.rootOffline') }}
+                </span>
               </span>
-              <span v-if="!row.root.available" class="embedding-tag warn">
-                {{ t('embedding.rootOffline') }}
-              </span>
-            </span>
-            <span class="embedding-library-metrics">
-              <template v-if="!row.root.available">
-                <span>{{ t('embedding.rootOffline') }}</span>
-              </template>
-              <template v-else-if="row.coverage">
+              <span v-if="row.root.available && row.coverage" class="embedding-library-metrics">
                 <span class="embedding-library-usable">
-                  {{ t('embedding.usableSummary', { usable: row.coverage.usable, total: row.coverage.total }) }}
+                  {{
+                    t('embedding.usableSummary', {
+                      usable: formatCount(row.coverage.usable),
+                      total: formatCount(row.coverage.total),
+                    })
+                  }}
                 </span>
-                <span v-if="row.coverage.pending > 0" class="embedding-library-pending">
-                  {{ t('embedding.pendingCount', { count: row.coverage.pending }) }}
+                <span
+                  class="embedding-library-status"
+                  :class="{ 'embedding-library-status-complete': row.complete && !row.job }"
+                >
+                  <template v-if="row.job">
+                    <span class="embedding-library-status-running">{{ rowJobStatusText(row.job) }}</span>
+                  </template>
+                  <template v-else-if="row.complete">
+                    <CircleCheck :size="13" aria-hidden="true" />
+                    <span>{{ t('embedding.completed') }}</span>
+                  </template>
+                  <template v-else-if="row.coverage.total === 0">
+                    <span>{{ t('embedding.emptyLibrary') }}</span>
+                  </template>
+                  <template v-else>
+                    <span
+                      v-if="row.coverage.usable === 0 && row.coverage.pending > 0"
+                      class="embedding-library-not-started"
+                    >
+                      {{ t('embedding.notStarted') }}
+                    </span>
+                    <span v-if="row.coverage.pending > 0" class="embedding-library-pending">
+                      {{ t('embedding.pendingCount', { count: formatCount(row.coverage.pending) }) }}
+                    </span>
+                    <span v-if="row.coverage.failed > 0" class="embedding-library-failed">
+                      {{ t('embedding.failedCount', { count: formatCount(row.coverage.failed) }) }}
+                    </span>
+                    <span v-if="row.coverage.refreshFailed > 0" class="embedding-library-failed">
+                      {{
+                        t('embedding.refreshFailedCount', {
+                          count: formatCount(row.coverage.refreshFailed),
+                        })
+                      }}
+                    </span>
+                  </template>
                 </span>
-                <span v-if="row.coverage.failed > 0" class="embedding-library-failed">
-                  {{ t('embedding.failedCount', { count: row.coverage.failed }) }}
-                </span>
-                <span v-if="row.coverage.refreshFailed > 0" class="embedding-library-failed">
-                  {{ t('embedding.refreshFailedCount', { count: row.coverage.refreshFailed }) }}
-                </span>
+              </span>
+              <span v-else class="embedding-library-note">
+                {{
+                  row.root.available
+                    ? t(activeProfile ? 'embedding.selectStatsHint' : 'embedding.noActiveStatsHint')
+                    : t('embedding.rootOffline')
+                }}
+              </span>
+              <span v-if="row.root.available && row.coverage" class="embedding-library-bar">
                 <el-progress
                   class="embedding-library-progress"
                   :percentage="row.percent"
                   :show-text="false"
                   :stroke-width="5"
                 />
-                <span class="embedding-library-percent">{{ row.percent }}%</span>
-              </template>
-              <template v-else>
-                <span>{{ t(activeProfile ? 'embedding.selectStatsHint' : 'embedding.noActiveStatsHint') }}</span>
-              </template>
-            </span>
-            <ChevronDown :size="15" class="embedding-library-chevron" aria-hidden="true" />
-          </button>
+              </span>
+              <span v-if="row.root.available && row.coverage" class="embedding-library-percent">
+                {{ row.percent }}%
+              </span>
+              <ChevronDown :size="15" class="embedding-library-chevron" aria-hidden="true" />
+            </button>
 
-          <div v-if="selectedRootId === row.root.id" class="embedding-library-body">
+            <div v-if="selectedRootId === row.root.id" class="embedding-library-body">
             <template v-if="row.root.available && row.stat">
               <template v-if="row.coverage">
                 <div v-if="row.hintKey === 'embedding.needBuildGrant'" class="embedding-grant-callout">
@@ -941,13 +1656,18 @@ function shortKey(key: string): string {
                 {{ t(activeProfile ? 'embedding.selectStatsHint' : 'embedding.noActiveStatsHint') }}
               </div>
 
-              <div
-                v-if="(showEmbeddingPrivacy && activeProfile) || (rerankActive && activeRerankProfile)"
-                class="embedding-root-grants"
+              <details
+                v-if="(showEmbeddingPrivacy && activeProfile) || (advancedMode && rerankActive && activeRerankProfile)"
+                class="embedding-details embedding-root-grants"
                 :class="{ 'embedding-grants-flash': grantHighlightRootId === row.root.id }"
                 :data-grant-root="row.root.id"
+                :open="rootGrantOpen[row.root.id] ?? (!advancedMode || grantHighlightRootId === row.root.id)"
+                @toggle="onRootGrantToggle(row.root.id, $event)"
               >
-                <div class="embedding-root-grants-title">{{ t('embedding.rootGrantsTitle') }}</div>
+                <summary class="embedding-details-summary">
+                  <span>{{ t('embedding.rootGrantsTitle') }}</span>
+                </summary>
+                <div class="embedding-details-body">
                 <div v-if="showEmbeddingPrivacy && activeProfile" class="embedding-grant-group">
                   <div class="embedding-grant-toggles">
                     <div class="embedding-grant-toggle">
@@ -968,7 +1688,10 @@ function shortKey(key: string): string {
                     </div>
                   </div>
                 </div>
-                <div v-if="rerankActive && activeRerankProfile" class="embedding-grant-group">
+                <div
+                  v-if="advancedMode && rerankActive && activeRerankProfile"
+                  class="embedding-grant-group"
+                >
                   <div class="embedding-grant-toggles">
                     <div class="embedding-grant-toggle">
                       <span class="settings-desc">{{ t('embedding.rerankGrantLabel') }}</span>
@@ -1003,9 +1726,109 @@ function shortKey(key: string): string {
                     </div>
                   </div>
                 </div>
-              </div>
+                </div>
+              </details>
 
-              <details class="embedding-details">
+              <div v-if="failures && failures.total > 0" class="embedding-failures">
+                <div class="embedding-failures-head">
+                  <button
+                    type="button"
+                    class="embedding-failures-toggle"
+                    :aria-expanded="failuresOpen"
+                    @click="failuresOpen = !failuresOpen"
+                  >
+                    <ChevronDown
+                      :size="14"
+                      class="embedding-failures-chevron"
+                      :class="{ open: failuresOpen }"
+                      aria-hidden="true"
+                    />
+                    <strong>{{ t('embedding.failuresTitle') }}</strong>
+                    <span class="settings-desc">
+                      {{ t('embedding.failuresSummary', { total: failures.total }) }}
+                    </span>
+                  </button>
+                  <el-button
+                    size="small"
+                    :loading="failureBusy === 'export'"
+                    @click="exportFailures"
+                  >
+                    {{ t('embedding.failureExport') }}
+                  </el-button>
+                </div>
+                <template v-if="failuresOpen">
+                <div class="embedding-failure-kinds">
+                  <button
+                    type="button"
+                    class="embedding-tag"
+                    :class="{ current: failureKindFilter === '' }"
+                    @click="failureKindFilter = ''"
+                  >
+                    {{ t('embedding.failureFilterAll') }} · {{ failures.counts.total }}
+                  </button>
+                  <button
+                    v-for="entry in failureKindEntries"
+                    :key="entry.kind"
+                    type="button"
+                    class="embedding-tag"
+                    :class="{ current: failureKindFilter === entry.kind }"
+                    @click="failureKindFilter = entry.kind"
+                  >
+                    {{ failureKindLabel(entry.kind) }} · {{ entry.count }}
+                  </button>
+                </div>
+                <div class="settings-desc">{{ t('embedding.failureExportHint') }}</div>
+                <div v-if="failureExport" class="embedding-failure-export">
+                  <pre>{{ failureExport.json }}</pre>
+                  <div class="embedding-preset-actions">
+                    <el-button size="small" @click="copyFailureExport">
+                      {{ t('embedding.failureExportCopy') }}
+                    </el-button>
+                    <el-button size="small" text @click="failureExport = null">
+                      {{ t('embedding.failureExportClose') }}
+                    </el-button>
+                  </div>
+                </div>
+                <div class="embedding-failure-list">
+                  <div
+                    v-for="item in filteredFailureItems"
+                    :key="item.rel"
+                    class="embedding-failure-row"
+                  >
+                    <div class="embedding-failure-main">
+                      <code :title="item.rel">{{ item.rel }}</code>
+                      <span class="embedding-tag">{{ failureKindLabel(item.errorKind) }}</span>
+                      <span class="settings-desc">
+                        {{ t('embedding.failureStage', { stage: item.stage }) }}
+                      </span>
+                    </div>
+                    <div class="settings-desc">
+                      {{ t('embedding.failureErrorCode', { code: item.errorCode }) }}
+                      <template v-if="item.errorMessage"> · {{ item.errorMessage }}</template>
+                    </div>
+                    <div class="embedding-preset-actions">
+                      <el-button
+                        size="small"
+                        :disabled="!row.ready || busy"
+                        @click="retryFailure(item)"
+                      >
+                        {{
+                          item.errorKind === 'fileChanged'
+                            ? t('embedding.failureReindex')
+                            : t('embedding.failureRetry')
+                        }}
+                      </el-button>
+                    </div>
+                  </div>
+                </div>
+                </template>
+              </div>
+              <div v-else-if="failuresLoading" class="settings-desc">
+                {{ t('embedding.failuresLoading') }}
+              </div>
+              <div v-else-if="failuresError" class="settings-desc">{{ failuresError }}</div>
+
+              <details v-if="advancedMode" class="embedding-details">
                 <summary class="embedding-details-summary">
                   <span>{{ t('embedding.advancedOps') }}</span>
                   <span v-if="row.stat.oldSpaces.length" class="embedding-tag">
@@ -1073,25 +1896,12 @@ function shortKey(key: string): string {
             </template>
             <div v-else class="settings-desc">{{ t('embedding.rootOffline') }}</div>
           </div>
-        </div>
-      </div>
-      <SettingRow
-        class="embedding-auto-row"
-        :label="t('embedding.autoAfterUpdate')"
-        setting-key="embeddingAutoAfterUpdate"
-      >
-        <template #desc>
-          <div>{{ t('embedding.autoAfterUpdateHint') }}</div>
+          </div>
         </template>
-        <el-switch
-          v-model="embeddingAutoAfterUpdate"
-          :aria-label="t('embedding.autoAfterUpdate')"
-          :disabled="!embeddingEnabled"
-        />
-      </SettingRow>
+      </div>
     </SettingCard>
 
-    <SettingCard :title="t('embedding.rerankSection')">
+    <SettingCard v-if="advancedMode" :title="t('embedding.rerankSection')">
       <SettingRow
         :label="t('embedding.rerankModeLabel')"
         :desc="rerankModeDesc || undefined"
@@ -1139,27 +1949,13 @@ function shortKey(key: string): string {
       </SettingRow>
     </SettingCard>
 
-    <SettingCard :title="t('embedding.privacy')">
+    <SettingCard v-if="activeProfile" :title="t('embedding.privacy')">
       <div v-if="semanticChainText" class="embedding-chain-summary embedding-privacy-chain">
         <span class="embedding-chain-label">{{ t('embedding.chain') }}</span>
         <span>{{ semanticChainText }}</span>
       </div>
 
-      <div v-if="showEmbeddingPrivacy && activeProfile" class="embedding-privacy-group">
-        <div class="embedding-privacy-group-title">
-          {{ t('embedding.privacyEmbedding') }} · {{ activeOrigin }}
-        </div>
-        <div class="embedding-grant-toggle">
-          <span class="settings-desc">{{ t('embedding.grantQuery') }}</span>
-          <el-switch
-            :model-value="hasGrant(activeProfile, 'query', '')"
-            :aria-label="t('embedding.grantQuery')"
-            @change="(value: string | number | boolean) => toggleGrant(activeProfile!, 'query', '', Boolean(value))"
-          />
-        </div>
-      </div>
-
-      <div v-if="rerankActive && activeRerankProfile" class="embedding-privacy-group">
+      <div v-if="advancedMode && rerankActive && activeRerankProfile" class="embedding-privacy-group">
         <div class="embedding-privacy-group-title">
           {{ t('embedding.privacyRerank') }} · {{ rerankOriginLabel(activeRerankProfile) }}
         </div>
@@ -1174,7 +1970,7 @@ function shortKey(key: string): string {
       </div>
 
       <div
-        v-if="(showEmbeddingPrivacy || rerankActive) && rootGrantSummary.total > 0"
+        v-if="advancedMode && (showEmbeddingPrivacy || rerankActive) && rootGrantSummary.total > 0"
         class="embedding-privacy-group"
       >
         <div class="embedding-privacy-group-title">{{ t('embedding.privacyRootGrants') }}</div>
@@ -1197,7 +1993,6 @@ function shortKey(key: string): string {
       <div v-if="showEmbeddingPrivacy" class="settings-desc embedding-privacy-note">
         {{ t('embedding.keyHint') }}
       </div>
-      <div v-if="!activeProfile && !rerankActive" class="settings-desc">{{ t('embedding.privacyNoProfile') }}</div>
     </SettingCard>
 
     <EmbeddingManagerDialog v-model="managerOpen" :tab="managerTab" :start="managerStart" />

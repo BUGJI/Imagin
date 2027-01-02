@@ -83,6 +83,7 @@ impl CacheJobMode {
 struct ActiveJob {
     info: RunningJob,
     cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
 }
 
 #[derive(Default)]
@@ -95,6 +96,7 @@ struct JobState {
 struct StartPlan {
     root: PathBuf,
     cancel: Arc<AtomicBool>,
+    pause: Arc<AtomicBool>,
 }
 
 /// 全局单任务管理器：同一时间只允许一个扫描/缩略图/维护任务运行。
@@ -125,13 +127,53 @@ impl JobManager {
     }
 
     pub fn cancel(&self) -> bool {
-        match self.lock().active.as_ref() {
+        let mut guard = self.lock();
+        match guard.active.as_mut() {
             Some(active) => {
                 active.cancel.store(true, Ordering::SeqCst);
+                // Leaving the paused flag set would keep the status reporting a
+                // paused job while it is actually shutting down.
+                active.pause.store(false, Ordering::SeqCst);
+                active.info.paused = false;
                 true
             }
             None => false,
         }
+    }
+
+    /// Pause the active semantic embedding job. Other job modes are not
+    /// pausable and return false.
+    pub fn pause(&self) -> bool {
+        let mut guard = self.lock();
+        let Some(active) = guard.active.as_mut() else {
+            return false;
+        };
+        if !active.info.mode.starts_with("embed") || active.info.mode == "embed-clear" {
+            return false;
+        }
+        active.pause.store(true, Ordering::SeqCst);
+        active.info.paused = true;
+        true
+    }
+
+    pub fn resume(&self) -> bool {
+        let mut guard = self.lock();
+        let Some(active) = guard.active.as_mut() else {
+            return false;
+        };
+        if !active.info.mode.starts_with("embed") {
+            return false;
+        }
+        active.pause.store(false, Ordering::SeqCst);
+        active.info.paused = false;
+        true
+    }
+
+    pub fn is_paused(&self) -> bool {
+        self.lock()
+            .active
+            .as_ref()
+            .is_some_and(|active| active.info.paused)
     }
 
     pub fn set_phase(&self, root_id: i64, phase: &str) {
@@ -163,6 +205,7 @@ impl JobManager {
         resolve_root: impl FnOnce() -> Option<PathBuf>,
     ) -> Result<StartPlan, AppError> {
         let cancel = Arc::new(AtomicBool::new(false));
+        let pause = Arc::new(AtomicBool::new(false));
         let mut guard = self.lock();
         if guard.removing.contains(&root_id) {
             return Err(AppError::new("folderRemoving"));
@@ -184,10 +227,16 @@ impl JobManager {
                 mode: mode.as_str().to_string(),
                 phase: mode.initial_phase().to_string(),
                 target: target.cloned(),
+                paused: false,
             },
             cancel: cancel.clone(),
+            pause: pause.clone(),
         });
-        Ok(StartPlan { root, cancel })
+        Ok(StartPlan {
+            root,
+            cancel,
+            pause,
+        })
     }
 
     /// 原子执行根目录移除：存在该根目录的活跃任务时拒绝；
@@ -223,8 +272,11 @@ impl JobManager {
         mode: CacheJobMode,
         target: Option<EmbeddingJobTarget>,
     ) -> Result<(), AppError> {
-        let StartPlan { root, cancel } =
-            self.reserve_job(root_id, mode, target.as_ref(), resolve_root)?;
+        let StartPlan {
+            root,
+            cancel,
+            pause,
+        } = self.reserve_job(root_id, mode, target.as_ref(), resolve_root)?;
 
         let app_handle = app.clone();
         let spawned = std::thread::Builder::new()
@@ -241,6 +293,7 @@ impl JobManager {
                         mode,
                         &settings,
                         &cancel,
+                        &pause,
                         started,
                         target.as_ref(),
                     )
@@ -323,6 +376,75 @@ mod tests {
         jobs.remove_root_atomic(2, || Ok::<(), AppError>(()))
             .unwrap();
         jobs.finish(1);
+    }
+
+    #[test]
+    fn pause_and_resume_only_apply_to_semantic_embedding_jobs() {
+        let jobs = JobManager::new();
+        assert!(!jobs.pause());
+        assert!(!jobs.resume());
+        assert!(!jobs.is_paused());
+
+        // Browsing/cache tasks cannot be paused.
+        let _cache = jobs
+            .reserve_job(1, CacheJobMode::Update, None, || {
+                Some(PathBuf::from("/tmp/a"))
+            })
+            .unwrap();
+        assert!(!jobs.pause());
+        assert!(!jobs.is_paused());
+        jobs.finish(1);
+
+        // Clearing a space removes indexed state; pausing mid-teardown would
+        // leave partial vectors, so it stays non-pausable.
+        let _clear = jobs
+            .reserve_job(1, CacheJobMode::EmbedClear, None, || {
+                Some(PathBuf::from("/tmp/a"))
+            })
+            .unwrap();
+        assert!(!jobs.pause());
+        jobs.finish(1);
+
+        for mode in [
+            CacheJobMode::Embed,
+            CacheJobMode::EmbedRetry,
+            CacheJobMode::EmbedRebuild,
+        ] {
+            let plan = jobs
+                .reserve_job(1, mode, None, || Some(PathBuf::from("/tmp/a")))
+                .unwrap();
+            assert!(jobs.pause());
+            assert!(jobs.is_paused());
+            assert!(plan.pause.load(Ordering::SeqCst));
+            assert!(jobs.status().unwrap().paused);
+            assert!(jobs.resume());
+            assert!(!jobs.is_paused());
+            assert!(!plan.pause.load(Ordering::SeqCst));
+            assert!(!jobs.status().unwrap().paused);
+            jobs.finish(1);
+        }
+    }
+
+    #[test]
+    fn cancel_clears_paused_state_and_is_idempotent() {
+        let jobs = JobManager::new();
+        let plan = jobs
+            .reserve_job(1, CacheJobMode::Embed, None, || {
+                Some(PathBuf::from("/tmp/a"))
+            })
+            .unwrap();
+        assert!(jobs.pause());
+        assert!(jobs.cancel());
+        assert!(plan.cancel.load(Ordering::SeqCst));
+        assert!(!plan.pause.load(Ordering::SeqCst));
+        assert!(!jobs.is_paused());
+        assert!(jobs.status().is_some_and(|job| !job.paused));
+
+        jobs.finish(1);
+        assert!(jobs.status().is_none());
+        assert!(!jobs.pause());
+        assert!(!jobs.resume());
+        assert!(!jobs.cancel());
     }
 
     #[test]

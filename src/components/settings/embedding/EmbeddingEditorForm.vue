@@ -18,7 +18,7 @@ import {
   testProfile,
 } from '../../../stores/embedding'
 import { toast } from '../../../stores/toast'
-import { DEFAULT_MIN_SIMILARITY } from '../../../utils/minSimilarity'
+import { DEFAULT_MIN_SIMILARITY, recommendedMinSimilarity } from '../../../utils/minSimilarity'
 import MinSimilarityControl from './MinSimilarityControl.vue'
 
 const props = defineProps<{
@@ -84,6 +84,12 @@ const testing = ref(false)
 const editorError = ref('')
 const templateOpen = ref(false)
 const initialSnapshot = ref('')
+const editorRecommended = computed(() =>
+  recommendedMinSimilarity(
+    editor.template?.thresholdCalibration?.recommended ??
+      editor.localConfig?.localPack?.thresholdCalibration?.recommended,
+  ),
+)
 
 const dirty = computed(() => JSON.stringify(editor) !== initialSnapshot.value)
 watch(
@@ -125,7 +131,7 @@ function configFromTemplate(
     maxSide: base.defaults.maxSide,
     format: base.defaults.format,
     quality: base.defaults.quality,
-    minSimilarity: DEFAULT_MIN_SIMILARITY,
+    minSimilarity: recommendedMinSimilarity(base.thresholdCalibration?.recommended),
     localPack: null,
   }
 }
@@ -389,7 +395,13 @@ initEditor(props.profile)
 
       <section class="embedding-editor-card">
         <div class="embedding-editor-section">{{ t('embedding.minSimilarity') }}</div>
-        <MinSimilarityControl v-model="editor.minSimilarity" />
+        <MinSimilarityControl v-model="editor.minSimilarity" :recommended="editorRecommended" />
+        <div
+          v-if="typeof editor.minSimilarity === 'number' && Math.abs(editor.minSimilarity - editorRecommended) >= 1e-6"
+          class="settings-desc"
+        >
+          {{ t('embedding.thresholdRecalibrateHint', { recommended: editorRecommended.toFixed(2) }) }}
+        </div>
       </section>
 
       <template v-if="editor.kind === 'remote'">

@@ -141,6 +141,51 @@ pub struct LocalPackManifest {
     pub docs_url: Option<String>,
     #[serde(default)]
     pub verified_at: Option<String>,
+    #[serde(default)]
+    pub endpoint_verified_at: Option<String>,
+    #[serde(default)]
+    pub quality_verified_at: Option<String>,
+    #[serde(default)]
+    pub verification_summary: Option<String>,
+    #[serde(default)]
+    pub threshold_calibration: Option<crate::embedding::template::ThresholdCalibration>,
+}
+
+impl LocalPackManifest {
+    /// Compares the fields that define model execution and cache identity.
+    /// Descriptive/verification metadata (display name, docs, timestamps,
+    /// threshold calibration) can evolve with catalog updates without
+    /// invalidating an older profile snapshot.
+    pub fn same_runtime_config(&self, other: &Self) -> bool {
+        self.schema_version == other.schema_version
+            && self.id == other.id
+            && self.version == other.version
+            && self.dim == other.dim
+            && self.modalities == other.modalities
+            && self.instruction_aware == other.instruction_aware
+            && self.query_template == other.query_template
+            && self.preprocess == other.preprocess
+            && self.tokenizer == other.tokenizer
+            && self.vision == other.vision
+            && self.text == other.text
+            && self.files == other.files
+    }
+
+    pub fn verification_state(&self) -> crate::embedding::template::VerificationState {
+        crate::embedding::template::resolve_verification_state(
+            self.verified_at.as_deref(),
+            self.endpoint_verified_at.as_deref(),
+            self.quality_verified_at.as_deref(),
+        )
+    }
+
+    pub fn recommended_min_similarity(&self) -> f32 {
+        self.threshold_calibration
+            .as_ref()
+            .map(|c| c.recommended)
+            .filter(|v| v.is_finite() && (-1.0..=1.0).contains(v))
+            .unwrap_or(crate::embedding::profile::DEFAULT_MIN_SIMILARITY)
+    }
 }
 
 fn default_schema() -> u32 {
@@ -304,6 +349,8 @@ pub struct LocalPackView {
     pub downloading: bool,
     pub downloaded: u64,
     pub total: u64,
+    pub verification_state: crate::embedding::template::VerificationState,
+    pub recommended_min_similarity: f32,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -366,6 +413,8 @@ impl LocalModels {
                 0
             },
             total: pack.total_bytes(),
+            verification_state: pack.verification_state(),
+            recommended_min_similarity: pack.recommended_min_similarity(),
         }
     }
 
@@ -553,7 +602,7 @@ pub fn prepare_dynamic_image_tensor(
     image: &DynamicImage,
     pre: &LocalPreprocess,
 ) -> Result<Vec<f32>, AppError> {
-    let crop = pre.crop_size as u32;
+    let crop = pre.crop_size;
     if crop == 0 || crop > 2048 {
         return Err(AppError::new("embeddingLocalInferenceFailed"));
     }
@@ -641,6 +690,10 @@ pub fn local_profile_config(
         },
         docs_url: pack.docs_url.clone(),
         verified_at: pack.verified_at.clone(),
+        endpoint_verified_at: pack.endpoint_verified_at.clone(),
+        quality_verified_at: pack.quality_verified_at.clone(),
+        verification_summary: pack.verification_summary.clone(),
+        threshold_calibration: pack.threshold_calibration.clone(),
     };
     crate::embedding::profile::EmbeddingProfileConfig {
         kind: "local".into(),
@@ -655,7 +708,7 @@ pub fn local_profile_config(
         max_side: pack.preprocess.crop_size.clamp(224, 2048),
         format: "jpeg".into(),
         quality: 85,
-        min_similarity: Some(crate::embedding::profile::DEFAULT_MIN_SIMILARITY),
+        min_similarity: Some(pack.recommended_min_similarity()),
         local_pack: Some(pack.clone()),
     }
 }
@@ -729,6 +782,10 @@ mod tests {
             license: None,
             docs_url: None,
             verified_at: None,
+            endpoint_verified_at: None,
+            quality_verified_at: None,
+            verification_summary: None,
+            threshold_calibration: None,
         }
     }
 

@@ -138,14 +138,46 @@ test('OCR 模型管理和识别参数均有设置入口', () => {
   assert.equal(searchSettings('OCR 并发')[0]?.entry.key, 'ocrThreads')
 })
 
-test('灯箱原图预载默认前后各两张，可按磁盘和预加载的关键词找到', () => {
+test('灯箱原图预载默认前后各两张，位于灯箱页并可按磁盘和预加载关键词找到', () => {
   assert.deepEqual(SETTINGS.lightboxPreloadRadius, {
     type: 'number', default: 2, min: 0, max: 2, precision: 0,
   })
   const result = searchSettings('灯箱 预加载')[0]
   assert.equal(result?.entry.key, 'lightboxPreloadRadius')
-  assert.equal(result?.entry.section, 'dev-options')
+  assert.equal(result?.entry.section, 'lightbox')
   assert.equal(searchSettings('NAS')[0]?.entry.key, 'lightboxPreloadRadius')
+
+  const defer = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'lightboxDeferPreload')
+  assert.equal(defer?.section, 'lightbox')
+})
+
+test('卡片比例限制位于网格页并可被长图关键词搜索到', () => {
+  assert.equal(SETTINGS.imageTallCap.type, 'bool')
+  assert.equal(SETTINGS.imageTallCap.default, true)
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'imageTallCap')
+  assert.equal(entry?.section, 'grid')
+  assert.equal(searchSettings('长图')[0]?.entry.key, 'imageTallCap')
+})
+
+test('同时索引图片数位于语义搜图页且不再出现在开发者选项', () => {
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'embeddingConcurrency')
+  assert.equal(entry?.section, 'embedding')
+  assert.equal(entry?.label, '同时索引图片数')
+  const result = searchSettings('同时索引图片数')[0]
+  assert.equal(result?.entry.key, 'embeddingConcurrency')
+  assert.equal(result?.pageLabel, 'AI 语义搜图')
+  // 旧关键词仍可命中，避免用户沿用旧说法时搜不到
+  const legacy = searchSettings('同时处理图片数')[0]
+  assert.equal(legacy?.entry.key, 'embeddingConcurrency')
+  assert.equal(legacy?.pageLabel, 'AI 语义搜图')
+})
+
+test('检索质量验证工具位于开发者选项且默认关闭', () => {
+  assert.equal(SETTINGS.embeddingVerificationTools.type, 'bool')
+  assert.equal(SETTINGS.embeddingVerificationTools.default, false)
+  const entry = SETTINGS_SEARCH_INDEX.find((item) => item.key === 'embeddingVerificationTools')
+  assert.equal(entry?.section, 'dev-options')
+  assert.equal(searchSettings('导入质量验证')[0]?.entry.key, 'embeddingVerificationTools')
 })
 
 test('快捷键页可搜到灯箱 Ctrl+C 复制行为设置', () => {

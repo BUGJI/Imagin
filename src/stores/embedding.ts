@@ -15,6 +15,8 @@ import type {
   GrantInfo,
   LocalPackInfo,
   LocalPackManifest,
+  ProfileVerification,
+  QualityVerificationArtifact,
   RerankProfile,
   RerankProfileConfig,
   RerankProfileInput,
@@ -35,7 +37,7 @@ import {
 } from './library'
 import { setSettingValue, useSetting } from './settings'
 import { toast } from './toast'
-import { DEFAULT_MIN_SIMILARITY } from '../utils/minSimilarity'
+import { recommendedMinSimilarity } from '../utils/minSimilarity'
 
 interface EmbeddingState {
   catalog: EmbeddingCatalog | null
@@ -85,6 +87,37 @@ export const activeProfile = computed<EmbeddingProfile | null>(() => {
 
 export function isLocalProfile(profile: EmbeddingProfile | null | undefined): boolean {
   return !!profile && (profile.kind === 'local' || profile.config.kind === 'local')
+}
+
+export function verificationFor(profileId: string): ProfileVerification | null {
+  return embedding.catalog?.verifications?.find((item) => item.profileId === profileId) ?? null
+}
+
+export const activeVerification = computed<ProfileVerification | null>(() => {
+  const profile = activeProfile.value
+  return profile ? verificationFor(profile.id) : null
+})
+
+export function recommendedThresholdFor(profile: EmbeddingProfile | null | undefined): number {
+  if (!profile) return recommendedMinSimilarity(undefined)
+  const verification = verificationFor(profile.id)
+  if (verification && Number.isFinite(verification.recommendedMinSimilarity)) {
+    return recommendedMinSimilarity(verification.recommendedMinSimilarity)
+  }
+  const template = profile.config.template
+  return recommendedMinSimilarity(
+    template.thresholdCalibration?.recommended ?? verification?.thresholdCalibration?.recommended,
+  )
+}
+
+/** True when the profile keeps a custom threshold that differs from the model recommendation. */
+export function thresholdNeedsRecalibration(
+  profile: EmbeddingProfile | null | undefined,
+): boolean {
+  if (!profile) return false
+  const value = profile.config.minSimilarity
+  if (value == null) return false
+  return Math.abs(value - recommendedThresholdFor(profile)) >= 1e-6
 }
 
 export function localPackForProfile(
@@ -146,6 +179,10 @@ export function localConfigFromPack(pack: LocalPackInfo): EmbeddingProfileConfig
     response: { embeddingPath: '' },
     docsUrl: localPack.docsUrl ?? null,
     verifiedAt: localPack.verifiedAt ?? null,
+    endpointVerifiedAt: localPack.endpointVerifiedAt ?? null,
+    qualityVerifiedAt: localPack.qualityVerifiedAt ?? null,
+    verificationSummary: localPack.verificationSummary ?? null,
+    thresholdCalibration: localPack.thresholdCalibration ?? null,
   }
   return {
     kind: 'local',
@@ -160,7 +197,7 @@ export function localConfigFromPack(pack: LocalPackInfo): EmbeddingProfileConfig
     maxSide: template.defaults.maxSide,
     format: 'jpeg',
     quality: 85,
-    minSimilarity: DEFAULT_MIN_SIMILARITY,
+    minSimilarity: recommendedMinSimilarity(pack.recommendedMinSimilarity),
     localPack,
   }
 }
@@ -318,6 +355,19 @@ export async function testProfile(
   return api.testEmbeddingProfile(input, apiKey)
 }
 
+export async function refreshVerification(profileId: string): Promise<ProfileVerification | null> {
+  return api.getEmbeddingVerification(profileId)
+}
+
+export async function importVerification(
+  profileId: string,
+  artifact: QualityVerificationArtifact,
+): Promise<ProfileVerification> {
+  const verification = await api.importEmbeddingVerification(profileId, artifact)
+  await refreshAll()
+  return verification
+}
+
 export async function saveRerankProfile(
   input: RerankProfileInput,
 ): Promise<SaveRerankProfileResult> {
@@ -432,13 +482,15 @@ export async function setEnabled(value: boolean): Promise<void> {
   await setSettingValue('embeddingEnabled', value)
 }
 
-export function targetFor(profile: EmbeddingProfile): EmbeddingJobTarget {
-  return {
+export function targetFor(profile: EmbeddingProfile, rel?: string | null): EmbeddingJobTarget {
+  const target: EmbeddingJobTarget = {
     profileId: profile.id,
     revision: profile.revision,
     imageKey: profile.imageKey,
     trigger: 'manual',
   }
+  if (rel) target.rel = rel
+  return target
 }
 
 export function enqueueEmbed(
@@ -446,6 +498,7 @@ export function enqueueEmbed(
   mode: 'embed' | 'embed-retry' | 'embed-rebuild' | 'embed-clear',
   profile: EmbeddingProfile | null = activeProfile.value,
   imageKey?: string,
+  rel?: string,
 ): boolean {
   if (mode === 'embed-clear') {
     const key = imageKey ?? profile?.imageKey
@@ -453,7 +506,7 @@ export function enqueueEmbed(
     return enqueue(rootId, 'embed-clear', { imageKey: key })
   }
   if (!profile) return false
-  return enqueue(rootId, mode, targetFor(profile))
+  return enqueue(rootId, mode, targetFor(profile, rel))
 }
 
 let initPromise: Promise<void> | null = null

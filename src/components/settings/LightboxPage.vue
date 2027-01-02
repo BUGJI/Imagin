@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { t } from '../../i18n'
 import {
+  lightboxDeferPreload,
+  lightboxPreloadRadius,
   lightboxZoomMax,
   lightboxZoomMin,
   lightboxZoomStep,
@@ -15,7 +17,14 @@ import SettingRow from './SettingRow.vue'
   <div class="settings-section">
     <SettingPageHeader
       :title="t('settings.pages.lightbox')"
-      :keys="['lightboxWheelAction', 'lightboxZoomMin', 'lightboxZoomMax', 'lightboxZoomStep']"
+      :keys="[
+        'lightboxWheelAction',
+        'lightboxPreloadRadius',
+        'lightboxDeferPreload',
+        'lightboxZoomMin',
+        'lightboxZoomMax',
+        'lightboxZoomStep',
+      ]"
     />
 
     <SettingCard :title="t('settings.lightboxPage.interactionCard')">
@@ -29,6 +38,38 @@ import SettingRow from './SettingRow.vue'
             {{ t('settings.lightboxPage.wheelNavigate') }}
           </el-radio-button>
         </el-radio-group>
+      </SettingRow>
+    </SettingCard>
+
+    <SettingCard :title="t('settings.lightboxPage.preloadCard')">
+      <SettingRow
+        :label="t('settings.lightboxPage.preloadNeighbors')"
+        :desc="t('settings.lightboxPage.preloadNeighborsDesc')"
+        setting-key="lightboxPreloadRadius"
+      >
+        <el-radio-group
+          v-model="lightboxPreloadRadius"
+          :aria-label="t('settings.lightboxPage.preloadNeighbors')"
+        >
+          <el-radio-button :value="0">{{ t('settings.lightboxPage.preloadOff') }}</el-radio-button>
+          <el-radio-button :value="1">{{
+            t('settings.lightboxPage.preloadOneEach')
+          }}</el-radio-button>
+          <el-radio-button :value="2">{{
+            t('settings.lightboxPage.preloadTwoEach')
+          }}</el-radio-button>
+        </el-radio-group>
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.lightboxPage.preloadDefer')"
+        :desc="t('settings.lightboxPage.preloadDeferDesc')"
+        setting-key="lightboxDeferPreload"
+      >
+        <el-switch
+          v-model="lightboxDeferPreload"
+          :disabled="lightboxPreloadRadius === 0"
+          :aria-label="t('settings.lightboxPage.preloadDefer')"
+        />
       </SettingRow>
     </SettingCard>
 

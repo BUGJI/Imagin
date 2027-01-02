@@ -10,15 +10,20 @@ Object.defineProperty(globalThis, 'localStorage', {
 })
 
 const {
+  activeVerification,
   embedding,
   embeddingProfileId,
+  importVerification,
   localConfigFromPack,
+  recommendedThresholdFor,
   rerankEnabled,
   rerankMode,
   rerankProfileId,
   rerankReady,
   saveProfile,
   setActiveMinSimilarity,
+  thresholdNeedsRecalibration,
+  verificationFor,
 } = await import('../src/stores/embedding.ts')
 const { library } = await import('../src/stores/library.ts')
 const { DEFAULT_MIN_SIMILARITY } = await import('../src/utils/minSimilarity.ts')
@@ -31,6 +36,7 @@ const emptyCatalog = {
   rerankProfiles: [],
   savedTemplates: [],
   grants: [],
+  verifications: [],
 }
 
 function profile(minSimilarity = DEFAULT_MIN_SIMILARITY) {
@@ -107,8 +113,8 @@ function installMock(initialProfile, overrides = {}) {
   }
 }
 
-test('local pack profile defaults to the shared minimum similarity', () => {
-  const config = localConfigFromPack({
+test('local pack profile follows the model recommended threshold', () => {
+  const shared = localConfigFromPack({
     id: 'clip',
     version: '1.0.0',
     displayName: 'Local CLIP',
@@ -116,9 +122,110 @@ test('local pack profile defaults to the shared minimum similarity', () => {
     modalities: ['image', 'text'],
     preprocess: { cropSize: 224 },
   })
-  assert.equal(config.minSimilarity, DEFAULT_MIN_SIMILARITY)
-  assert.equal(config.kind, 'local')
-  assert.equal(config.template.docsUrl, null)
+  assert.equal(shared.minSimilarity, DEFAULT_MIN_SIMILARITY)
+  assert.equal(shared.kind, 'local')
+  assert.equal(shared.template.docsUrl, null)
+
+  const calibrated = localConfigFromPack({
+    id: 'chinese-clip',
+    version: '1.0.0',
+    displayName: 'Chinese CLIP',
+    dim: 512,
+    modalities: ['image', 'text'],
+    preprocess: { cropSize: 224 },
+    recommendedMinSimilarity: 0.3,
+    verificationState: 'qualityVerified',
+    qualityVerifiedAt: '2027-01-02T00:00:00Z',
+    thresholdCalibration: { recommended: 0.3, source: 'provisional' },
+  })
+  assert.equal(calibrated.minSimilarity, 0.3)
+  assert.equal(calibrated.template.qualityVerifiedAt, '2027-01-02T00:00:00Z')
+  assert.deepEqual(calibrated.template.thresholdCalibration, {
+    recommended: 0.3,
+    source: 'provisional',
+  })
+})
+
+test('verification state and per-model recommendation drive threshold hints', () => {
+  const current = profile(0.36)
+  const verification = {
+    profileId: 'p1',
+    state: 'qualityVerified',
+    recommendedMinSimilarity: 0.42,
+    thresholdCalibration: { recommended: 0.42, source: 'evaluated' },
+    quality: {
+      kind: 'quality',
+      state: 'qualityVerified',
+      verifiedAt: '2027-01-02T00:00:00Z',
+      summary: {},
+    },
+  }
+  embedding.catalog = { ...emptyCatalog, profiles: [current], verifications: [verification] }
+  embeddingProfileId.value = 'p1'
+
+  assert.equal(verificationFor('p1').profileId, 'p1')
+  assert.equal(verificationFor('p1').recommendedMinSimilarity, 0.42)
+  assert.equal(verificationFor('missing'), null)
+  assert.equal(activeVerification.value.state, 'qualityVerified')
+  assert.equal(recommendedThresholdFor(current), 0.42)
+  assert.equal(thresholdNeedsRecalibration(current), true)
+
+  const followed = { ...current, config: { ...current.config, minSimilarity: 0.42 } }
+  embedding.catalog = { ...emptyCatalog, profiles: [followed], verifications: [verification] }
+  assert.equal(thresholdNeedsRecalibration(followed), false)
+
+  // No manual threshold means no recalibration warning, even for a new model.
+  const off = { ...current, config: { ...current.config, minSimilarity: null } }
+  assert.equal(thresholdNeedsRecalibration(off), false)
+  // Without a catalog record, the template recommendation is the fallback.
+  embedding.catalog = {
+    ...emptyCatalog,
+    profiles: [{ ...current, config: { ...current.config, template: { thresholdCalibration: { recommended: 0.3, source: 'provisional' } } } }],
+  }
+  assert.equal(recommendedThresholdFor(embedding.catalog.profiles[0]), 0.3)
+})
+
+test('importing a quality verification refreshes the catalog', async () => {
+  const current = profile(0.36)
+  let listed = { ...emptyCatalog, profiles: [current] }
+  const calls = []
+  mockIPC(async (cmd, args) => {
+    if (cmd === 'set_setting' || cmd === 'get_settings') return cmd === 'get_settings' ? {} : null
+    if (cmd === 'import_embedding_verification') {
+      calls.push(args)
+      listed = {
+        ...listed,
+        verifications: [
+          {
+            profileId: 'p1',
+            state: 'qualityVerified',
+            recommendedMinSimilarity: 0.42,
+          },
+        ],
+      }
+      return listed.verifications[0]
+    }
+    if (cmd === 'list_embedding_catalog') return listed
+    if (cmd === 'embedding_stats') {
+      return { profileId: 'p1', profileName: 'Profile', imageKey: 'img', dim: 2, roots: [] }
+    }
+    assert.fail('unexpected command ' + cmd)
+  })
+  embedding.catalog = listed
+  embeddingProfileId.value = 'p1'
+  const artifact = {
+    schemaVersion: 1,
+    configHash: 'hash',
+    model: 'model',
+    recommendedMinSimilarity: 0.42,
+    verifiedAt: '2027-01-02T00:00:00Z',
+    summary: {},
+  }
+  await importVerification('p1', artifact)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].profileId, 'p1')
+  assert.deepEqual(calls[0].artifact, artifact)
+  assert.equal(verificationFor('p1').state, 'qualityVerified')
 })
 
 test('saving a threshold-only change saves it and refreshes an active semantic search', async () => {

@@ -13,8 +13,10 @@ use crate::cache::db::{open_job_conn, open_readonly, rel_to_os_path};
 use crate::cache::fingerprint::FileFingerprint;
 use crate::cache::job::{CacheJobMode, EVENT_JOB_PROGRESS};
 use crate::db::now_ms;
+use crate::embedding::diagnostics::FailureDetail;
 use crate::embedding::index::{
-    self, ensure_schema, select_sources, store_result, SelectMode, Source, StoreOutcome, CODEC_F16,
+    self, ensure_schema, select_sources, store_result_detailed, SelectMode, Source, StoreOutcome,
+    CODEC_F16,
 };
 use crate::embedding::local::{self, LocalEngine, LocalModels, LocalPackManifest};
 use crate::embedding::preprocess::prepare_image;
@@ -26,7 +28,7 @@ use crate::embedding::remote::{self, RemoteFailure};
 use crate::embedding::secrets;
 use crate::embedding::EmbeddingJobTarget;
 use crate::error::AppError;
-use crate::models::{CacheSettings, JobDone, JobProgress};
+use crate::models::{CacheSettings, JobDone, JobOutcome, JobProgress};
 use crate::state::AppState;
 
 pub const EVENT_EMBEDDING_INDEX_CHANGED: &str = "embedding-index-changed";
@@ -61,10 +63,12 @@ fn empty_done(root_id: i64, mode: &str, started: Instant) -> JobDone {
         update_id: None,
         cancelled: false,
         error: None,
+        outcome: JobOutcome::Completed,
         total: 0,
         processed: 0,
         succeeded: 0,
         failed: 0,
+        skipped: 0,
         thumb_skipped: 0,
         unchanged: 0,
         added: 0,
@@ -118,7 +122,14 @@ fn count_pending(root: &Path, profile: &EmbeddingProfile, mode: CacheJobMode) ->
     }
 }
 
-fn emit_progress(app: &AppHandle, root_id: i64, mode: &str, counts: &Counts, started: Instant) {
+fn emit_progress(
+    app: &AppHandle,
+    root_id: i64,
+    mode: &str,
+    counts: &Counts,
+    paused: bool,
+    started: Instant,
+) {
     let _ = app.emit(
         EVENT_JOB_PROGRESS,
         JobProgress {
@@ -129,6 +140,7 @@ fn emit_progress(app: &AppHandle, root_id: i64, mode: &str, counts: &Counts, sta
             processed: counts.processed,
             succeeded: counts.succeeded,
             failed: counts.failed,
+            skipped: counts.skipped,
             thumb_skipped: 0,
             unchanged: 0,
             added: 0,
@@ -136,9 +148,35 @@ fn emit_progress(app: &AppHandle, root_id: i64, mode: &str, counts: &Counts, sta
             removed: 0,
             cleaned_thumbs: 0,
             scan_errors: 0,
+            paused,
             elapsed_ms: started.elapsed().as_millis() as u64,
         },
     );
+}
+
+/// Wait while the job is paused, emitting paused progress. Returns `true`
+/// when the job was cancelled while waiting (or was already cancelled).
+fn wait_while_paused(
+    app: &AppHandle,
+    root_id: i64,
+    mode: &str,
+    counts: &Counts,
+    pause: &AtomicBool,
+    cancel: &AtomicBool,
+    started: Instant,
+) -> bool {
+    let mut emitted = false;
+    while pause.load(Ordering::Acquire) {
+        if cancel.load(Ordering::Acquire) {
+            return true;
+        }
+        if !emitted {
+            emit_progress(app, root_id, mode, counts, true, started);
+            emitted = true;
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    cancel.load(Ordering::Acquire)
 }
 
 #[derive(Default)]
@@ -147,13 +185,23 @@ struct Counts {
     processed: u64,
     succeeded: u64,
     failed: u64,
+    skipped: u64,
 }
+
+impl Counts {
+    fn record_skipped(&mut self) {
+        self.processed += 1;
+        self.skipped += 1;
+    }
+}
+
+type BatchItem = (Source, Result<Vec<f32>, FailureDetail>);
 
 fn flush_batch(
     conn: &mut Connection,
     image_key: &str,
     dim: u32,
-    batch: &mut Vec<(Source, Result<Vec<f32>, String>)>,
+    batch: &mut Vec<BatchItem>,
     counts: &mut Counts,
 ) -> Result<(), AppError> {
     if batch.is_empty() {
@@ -162,15 +210,18 @@ fn flush_batch(
     let tx = conn.transaction().map_err(AppError::internal)?;
     let now = now_ms();
     for (source, result) in batch.drain(..) {
-        let outcome = store_result(&tx, image_key, &source, now, dim, CODEC_F16, &result)
+        let outcome = store_result_detailed(&tx, image_key, &source, now, dim, CODEC_F16, &result)
             .map_err(AppError::internal)?;
-        if matches!(outcome, StoreOutcome::Written) {
-            counts.processed += 1;
-            if result.is_ok() {
-                counts.succeeded += 1;
-            } else {
-                counts.failed += 1;
+        match outcome {
+            StoreOutcome::Written => {
+                counts.processed += 1;
+                if result.is_ok() {
+                    counts.succeeded += 1;
+                } else {
+                    counts.failed += 1;
+                }
             }
+            StoreOutcome::SkippedStale => counts.record_skipped(),
         }
     }
     tx.commit().map_err(AppError::internal)?;
@@ -215,6 +266,7 @@ struct WorkItem {
 /// Re-validate the frozen job target, active switch, folder grant and update
 /// manifest before every dispatch/retry so revoked or changed targets stop
 /// sending immediately.
+#[allow(clippy::too_many_arguments)]
 fn recheck_target(
     state: &AppState,
     root_id: i64,
@@ -303,7 +355,7 @@ fn load_auto_sources(
 
 enum LocalOutcome {
     Done(Source, Vec<f32>),
-    Failed(Source, String),
+    Failed(Source, FailureDetail),
     Skipped,
     Fatal(AppError),
 }
@@ -326,6 +378,7 @@ fn run_local_sources(
     budget: &DecodeBudget,
     concurrency: usize,
     cancel: &AtomicBool,
+    pause: &AtomicBool,
     started: Instant,
     target: &EmbeddingJobTarget,
     scope: &str,
@@ -335,13 +388,13 @@ fn run_local_sources(
         total: sources.len() as u64,
         ..Counts::default()
     };
-    emit_progress(app, root_id, mode_str, &counts, started);
-    let mut batch: Vec<(Source, Result<Vec<f32>, String>)> = Vec::new();
+    emit_progress(app, root_id, mode_str, &counts, false, started);
+    let mut batch: Vec<BatchItem> = Vec::new();
     let mut last_flush = Instant::now();
     let mut fatal: Option<AppError> = None;
     let mut iter = sources.into_iter();
     while fatal.is_none() {
-        if cancel.load(Ordering::Acquire) {
+        if wait_while_paused(app, root_id, mode_str, &counts, pause, cancel, started) {
             break;
         }
         if let Err(err) = recheck_target(
@@ -375,7 +428,13 @@ fn run_local_sources(
                             match local::prepare_local_image(&path, budget, &pack.preprocess) {
                                 Ok(tensor) => tensor,
                                 Err(err) => {
-                                    return LocalOutcome::Failed(source, prepare_error_code(err))
+                                    let code = prepare_error_code(err.clone());
+                                    let message =
+                                        err.detail.clone().unwrap_or_else(|| err.code.clone());
+                                    return LocalOutcome::Failed(
+                                        source,
+                                        FailureDetail::new(code, Some(&message), "prepare"),
+                                    );
                                 }
                             };
                         if verify_source(canonical_root, &source).is_none() {
@@ -393,8 +452,8 @@ fn run_local_sources(
         for result in joined {
             match result {
                 Ok(LocalOutcome::Done(source, vector)) => batch.push((source, Ok(vector))),
-                Ok(LocalOutcome::Failed(source, code)) => batch.push((source, Err(code))),
-                Ok(LocalOutcome::Skipped) => {}
+                Ok(LocalOutcome::Failed(source, detail)) => batch.push((source, Err(detail))),
+                Ok(LocalOutcome::Skipped) => counts.record_skipped(),
                 Ok(LocalOutcome::Fatal(err)) => fatal = Some(err),
                 Err(_) => fatal = Some(AppError::new("embeddingLocalInferenceFailed")),
             }
@@ -409,13 +468,13 @@ fn run_local_sources(
             && (batch.len() >= 16 || last_flush.elapsed() >= Duration::from_millis(200))
         {
             flush_batch(conn, image_key, dim, &mut batch, &mut counts)?;
-            emit_progress(app, root_id, mode_str, &counts, started);
+            emit_progress(app, root_id, mode_str, &counts, false, started);
             last_flush = Instant::now();
         }
     }
     if !cancel.load(Ordering::Acquire) && !batch.is_empty() {
         flush_batch(conn, image_key, dim, &mut batch, &mut counts)?;
-        emit_progress(app, root_id, mode_str, &counts, started);
+        emit_progress(app, root_id, mode_str, &counts, false, started);
     }
     if counts.processed > 0 {
         emit_changed(app, root_id, image_key);
@@ -431,10 +490,12 @@ fn run_local_sources(
         update_id: None,
         cancelled,
         error: None,
+        outcome: JobOutcome::for_counts(cancelled, counts.succeeded, counts.failed),
         total: counts.total,
         processed: counts.processed,
         succeeded: counts.succeeded,
         failed: counts.failed,
+        skipped: counts.skipped,
         thumb_skipped: 0,
         unchanged: 0,
         added: 0,
@@ -472,6 +533,7 @@ fn run_embed(
     mode: CacheJobMode,
     settings: &CacheSettings,
     cancel: &AtomicBool,
+    pause: &AtomicBool,
     started: Instant,
     target: Option<&EmbeddingJobTarget>,
 ) -> Result<JobDone, AppError> {
@@ -543,7 +605,13 @@ fn run_embed(
     }
 
     // Step 1: read-only pending set. Empty work needs no consent, key or tables.
-    if pending_count == 0 {
+    let rel_filter = target
+        .rel
+        .as_deref()
+        .map(str::trim)
+        .filter(|rel| !rel.is_empty())
+        .map(str::to_string);
+    if pending_count == 0 && rel_filter.is_none() {
         return Ok(empty_done(root_id, mode_str, started));
     }
 
@@ -592,11 +660,28 @@ fn run_embed(
         CacheJobMode::EmbedRebuild => SelectMode::Rebuild,
         _ => SelectMode::Embed,
     };
-    let sources = match auto_sources {
+    let mut sources = match auto_sources {
         Some(sources) => sources,
         None => select_sources(&conn, &profile.image_key, profile.config.dim, select_mode)
             .map_err(AppError::internal)?,
     };
+    if let Some(rel) = rel_filter {
+        sources.retain(|source| source.rel == rel);
+        // A single-image retry should also work for a file that is no longer in
+        // the failed attempt set (e.g. changed after the failure was recorded).
+        if sources.is_empty() && select_mode == SelectMode::Retry {
+            sources = select_sources(
+                &conn,
+                &profile.image_key,
+                profile.config.dim,
+                SelectMode::Embed,
+            )
+            .map_err(AppError::internal)?
+            .into_iter()
+            .filter(|source| source.rel == rel)
+            .collect();
+        }
+    }
     if sources.is_empty() {
         return Ok(empty_done(root_id, mode_str, started));
     }
@@ -620,6 +705,7 @@ fn run_embed(
             &budget,
             concurrency,
             cancel,
+            pause,
             started,
             target,
             &scope,
@@ -630,7 +716,7 @@ fn run_embed(
         total: sources.len() as u64,
         ..Counts::default()
     };
-    emit_progress(app, root_id, mode_str, &counts, started);
+    emit_progress(app, root_id, mode_str, &counts, false, started);
 
     let mut queue: VecDeque<WorkItem> = sources
         .into_iter()
@@ -640,14 +726,14 @@ fn run_embed(
         })
         .collect();
     let mut delayed: Vec<(Instant, WorkItem)> = Vec::new();
-    let mut batch: Vec<(Source, Result<Vec<f32>, String>)> = Vec::new();
+    let mut batch: Vec<BatchItem> = Vec::new();
     let mut last_flush = Instant::now();
     let mut fatal: Option<AppError> = None;
     let mut cooldown_until: Option<Instant> = None;
     let mut cancelled_mid_flight = false;
 
     while fatal.is_none() {
-        if cancel.load(Ordering::Acquire) {
+        if wait_while_paused(app, root_id, mode_str, &counts, pause, cancel, started) {
             break;
         }
         let now = Instant::now();
@@ -710,7 +796,9 @@ fn run_embed(
                 break;
             }
             let Some(path) = verify_source(&canonical_root, &item.source) else {
-                continue; // changed/deleted: skip without network or failed record
+                // changed/deleted: skip without network or failed record
+                counts.record_skipped();
+                continue;
             };
             let image = match prepare_image(
                 &path,
@@ -721,11 +809,17 @@ fn run_embed(
             ) {
                 Ok(image) => image,
                 Err(err) => {
-                    batch.push((item.source, Err(prepare_error_code(err))));
+                    let code = prepare_error_code(err.clone());
+                    let message = err.detail.clone().unwrap_or_else(|| err.code.clone());
+                    batch.push((
+                        item.source,
+                        Err(FailureDetail::new(code, Some(&message), "prepare")),
+                    ));
                     continue;
                 }
             };
             if verify_source(&canonical_root, &item.source).is_none() {
+                counts.record_skipped();
                 continue;
             }
             let slot = spawned;
@@ -757,6 +851,8 @@ fn run_embed(
                         Ok(vector) => {
                             if verify_source(&canonical_root, &source).is_some() {
                                 batch.push((source, Ok(vector)));
+                            } else {
+                                counts.record_skipped();
                             }
                         }
                         Err(failure) => {
@@ -789,7 +885,15 @@ fn run_embed(
                                     },
                                 ));
                             } else if let Some(code) = single_image_http_failure(&failure) {
-                                batch.push((source, Err(code.to_string())));
+                                let message = failure
+                                    .error
+                                    .detail
+                                    .clone()
+                                    .unwrap_or_else(|| failure.error.code.clone());
+                                batch.push((
+                                    source,
+                                    Err(FailureDetail::new(code, Some(&message), "request")),
+                                ));
                             } else {
                                 fatal = Some(failure.error);
                             }
@@ -814,7 +918,7 @@ fn run_embed(
                 &mut batch,
                 &mut counts,
             )?;
-            emit_progress(app, root_id, mode_str, &counts, started);
+            emit_progress(app, root_id, mode_str, &counts, false, started);
             last_flush = Instant::now();
         }
     }
@@ -828,7 +932,7 @@ fn run_embed(
             &mut batch,
             &mut counts,
         )?;
-        emit_progress(app, root_id, mode_str, &counts, started);
+        emit_progress(app, root_id, mode_str, &counts, false, started);
     }
 
     if counts.processed > 0 {
@@ -845,10 +949,12 @@ fn run_embed(
         update_id: None,
         cancelled,
         error: None,
+        outcome: JobOutcome::for_counts(cancelled, counts.succeeded, counts.failed),
         total: counts.total,
         processed: counts.processed,
         succeeded: counts.succeeded,
         failed: counts.failed,
+        skipped: counts.skipped,
         thumb_skipped: 0,
         unchanged: 0,
         added: 0,
@@ -870,13 +976,16 @@ pub fn run(
     mode: CacheJobMode,
     settings: &CacheSettings,
     cancel: &AtomicBool,
+    pause: &AtomicBool,
     started: Instant,
     target: Option<&EmbeddingJobTarget>,
 ) -> Result<JobDone, AppError> {
     if mode == CacheJobMode::EmbedClear {
         run_clear(app, root_id, root, target, started)
     } else {
-        run_embed(app, root_id, root, mode, settings, cancel, started, target)
+        run_embed(
+            app, root_id, root, mode, settings, cancel, pause, started, target,
+        )
     }
 }
 

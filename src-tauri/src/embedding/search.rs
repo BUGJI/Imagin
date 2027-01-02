@@ -133,13 +133,13 @@ fn assemble_hits(roots: &HashMap<i64, PathBuf>, hits: &[VectorHit]) -> Vec<Assem
         let Some(path) = roots.get(&hit.root_id) else {
             continue;
         };
-        if !conns.contains_key(&hit.root_id) {
+        if let std::collections::hash_map::Entry::Vacant(slot) = conns.entry(hit.root_id) {
             let Some(conn) = open_readonly(path) else {
                 continue;
             };
             let cols = image_columns(&conn);
             columns.insert(hit.root_id, cols);
-            conns.insert(hit.root_id, conn);
+            slot.insert(conn);
         }
         let Some(conn) = conns.get(&hit.root_id) else {
             continue;
@@ -612,12 +612,7 @@ pub async fn rerank_semantic(
         &roots,
     )?;
 
-    let mut ranked: Vec<(usize, f32)> = scores
-        .iter()
-        .copied()
-        .enumerate()
-        .map(|(i, s)| (i, s))
-        .collect();
+    let mut ranked: Vec<(usize, f32)> = scores.iter().copied().enumerate().collect();
     ranked.sort_by(|(ia, sa), (ib, sb)| {
         sb.partial_cmp(sa)
             .unwrap_or(std::cmp::Ordering::Equal)

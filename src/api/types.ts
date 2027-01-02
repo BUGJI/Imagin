@@ -79,11 +79,14 @@ export interface OcrDocument {
   recognizedAt: number
 }
 
+export type JobOutcome = 'completed' | 'partialFailure' | 'failed' | 'cancelled'
+
 export interface RunningJob {
   rootId: number
   mode: CacheJobMode
   phase: string
   target?: EmbeddingJobTarget | null
+  paused?: boolean
 }
 
 export interface JobProgress {
@@ -94,6 +97,8 @@ export interface JobProgress {
   processed: number
   succeeded: number
   failed: number
+  /** Items skipped without a stored result (stale/changed file or cancellation). */
+  skipped: number
   /** 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分） */
   thumbSkipped: number
   /** 增量扫描中未变化的源文件数（不计入 total/processed） */
@@ -103,6 +108,7 @@ export interface JobProgress {
   removed: number
   cleanedThumbs: number
   scanErrors: number
+  paused: boolean
   elapsedMs: number
 }
 
@@ -114,10 +120,13 @@ export interface JobDone {
   updateId?: string | null
   cancelled: boolean
   error: BackendError | null
+  outcome: JobOutcome
   total: number
   processed: number
   succeeded: number
   failed: number
+  /** Items skipped without a stored result (stale/changed file or cancellation). */
+  skipped: number
   /** 按小图跳过策略未生成缩略图的任务数（属于 processed/total 的一部分） */
   thumbSkipped: number
   /** 增量扫描中未变化的源文件数（不计入 total/processed） */
@@ -176,6 +185,19 @@ export interface EmbeddingResponseTemplate {
   embeddingPath: string
 }
 
+export type VerificationState = 'unverified' | 'endpointVerified' | 'qualityVerified'
+
+export interface ThresholdCalibration {
+  recommended: number
+  source: string
+  evaluatedAt?: string | null
+  datasetVersion?: string | null
+  model?: string | null
+  deploymentRevision?: string | null
+  strategy?: string | null
+  summary?: string | null
+}
+
 export interface EmbeddingTemplate {
   schemaVersion: number
   id: string
@@ -188,6 +210,10 @@ export interface EmbeddingTemplate {
   response: EmbeddingResponseTemplate
   docsUrl?: string | null
   verifiedAt?: string | null
+  endpointVerifiedAt?: string | null
+  qualityVerifiedAt?: string | null
+  verificationSummary?: string | null
+  thresholdCalibration?: ThresholdCalibration | null
 }
 
 export interface RerankDefaults {
@@ -223,15 +249,21 @@ export interface RerankTemplate {
   response: RerankResponseTemplate
   docsUrl?: string | null
   verifiedAt?: string | null
+  endpointVerifiedAt?: string | null
+  qualityVerifiedAt?: string | null
+  verificationSummary?: string | null
 }
 
 export interface EmbeddingPreset extends EmbeddingTemplate {
   supportsImage: boolean
   verified: boolean
+  verificationState: VerificationState
+  recommendedMinSimilarity: number
 }
 
 export interface RerankPreset extends RerankTemplate {
   verified: boolean
+  verificationState: VerificationState
 }
 
 export interface RerankProfileConfig {
@@ -343,6 +375,10 @@ export interface LocalPackManifest {
   license?: LocalLicense | null
   docsUrl?: string | null
   verifiedAt?: string | null
+  endpointVerifiedAt?: string | null
+  qualityVerifiedAt?: string | null
+  verificationSummary?: string | null
+  thresholdCalibration?: ThresholdCalibration | null
 }
 
 export interface LocalPackInfo extends LocalPackManifest {
@@ -350,6 +386,8 @@ export interface LocalPackInfo extends LocalPackManifest {
   downloading: boolean
   downloaded: number
   total: number
+  verificationState: VerificationState
+  recommendedMinSimilarity: number
 }
 
 export interface EmbeddingModelProgress {
@@ -433,6 +471,51 @@ export interface EmbeddingCatalog {
   rerankProfiles: RerankProfile[]
   savedTemplates: SavedTemplate[]
   grants: GrantInfo[]
+  verifications: ProfileVerification[]
+}
+
+export interface VerificationRecord {
+  kind: 'endpoint' | 'quality' | string
+  state: VerificationState
+  configHash: string
+  model: string
+  deploymentRevision: string
+  presetVersion: string
+  verifiedAt: number
+  summary: Record<string, unknown>
+  valid: boolean
+}
+
+export interface ProfileVerification {
+  profileId: string
+  state: VerificationState
+  endpoint: VerificationRecord | null
+  quality: VerificationRecord | null
+  endpointInvalidated: boolean
+  qualityInvalidated: boolean
+  recommendedMinSimilarity: number
+  thresholdCalibration: ThresholdCalibration | null
+  configHash: string | null
+  model: string
+  deploymentRevision: string
+  presetVersion: string
+}
+
+export interface QualityVerificationArtifact {
+  schemaVersion: number
+  configHash: string
+  model: string
+  deploymentRevision: string
+  presetVersion: string
+  variant: string
+  datasetVersion: string
+  datasetQueries: number
+  datasetImages: number
+  recommendedMinSimilarity: number
+  recommendedStrategy: string
+  verifiedAt: number
+  summary: Record<string, number | null>
+  note: string
 }
 
 export interface ApiKeySaveResult {
@@ -479,6 +562,38 @@ export interface EmbeddingJobTarget {
   imageKey: string
   trigger?: 'manual' | 'auto' | string | null
   updateId?: string | null
+  rel?: string | null
+}
+
+export interface FailureRecord {
+  rel: string
+  errorCode: string
+  errorKind: string
+  errorMessage: string | null
+  stage: string
+  updatedAt: number
+}
+
+export interface FailureCounts {
+  total: number
+  byKind: Record<string, number>
+}
+
+export interface FailureList {
+  total: number
+  counts: FailureCounts
+  items: FailureRecord[]
+}
+
+export interface FailureExport {
+  schemaVersion: number
+  generatedAt: number
+  rootId: number
+  profileId: string
+  imageKey: string
+  counts: FailureCounts
+  items: FailureRecord[]
+  json: string
 }
 
 export interface EmbeddingIndexChanged {

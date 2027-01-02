@@ -51,6 +51,19 @@ test('automatic embedding jobs keep separate update manifests', () => {
   assert.deepEqual(queue.map((job) => job.target?.updateId), ['u1', 'u2', null])
 })
 
+test('single-image retries keep their own target key', () => {
+  const queue = []
+  assert.equal(queueJob(queue, null, 1, 'embed-retry', target({ rel: 'pics/a.jpg' })), true)
+  assert.equal(queueJob(queue, null, 1, 'embed-retry', target({ rel: 'pics/a.jpg' })), false)
+  assert.equal(queueJob(queue, null, 1, 'embed-retry', target({ rel: 'pics/b.jpg' })), true)
+  // The whole-folder retry remains distinct from a single-image retry.
+  assert.equal(queueJob(queue, null, 1, 'embed-retry', target()), true)
+  assert.deepEqual(
+    queue.map((job) => job.target?.rel ?? null),
+    ['pics/a.jpg', 'pics/b.jpg', null],
+  )
+})
+
 test('running embedding target suppresses duplicates but allows another target', () => {
   const queue = []
   const running = { rootId: 1, mode: 'embed', phase: 'embed', target: target() }

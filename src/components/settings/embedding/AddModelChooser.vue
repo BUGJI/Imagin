@@ -10,8 +10,10 @@ import type {
   EmbeddingTemplate,
   LocalPackInfo,
   RerankPreset,
+  VerificationState,
 } from '../../../api/types'
 import { t } from '../../../i18n'
+import { devOptions, embeddingVerificationTools } from '../../../stores/preferences'
 import {
   activeProfile,
   cancelLocalModelDownload,
@@ -31,7 +33,7 @@ import {
   useLocalPack,
 } from '../../../stores/embedding'
 import { toast } from '../../../stores/toast'
-import { DEFAULT_MIN_SIMILARITY } from '../../../utils/minSimilarity'
+import { recommendedMinSimilarity } from '../../../utils/minSimilarity'
 import { formatBytes } from '../../../utils/format'
 
 const props = defineProps<{
@@ -54,6 +56,23 @@ function matchesSearch(parts: Array<string | null | undefined>): boolean {
   const needle = query.value.trim().toLowerCase()
   if (!needle) return true
   return parts.some((part) => (part ?? '').toLowerCase().includes(needle))
+}
+
+function verificationLabel(state: VerificationState | string | undefined): string {
+  if (state === 'qualityVerified') return t('embedding.verificationQuality')
+  if (state === 'endpointVerified') return t('embedding.verificationEndpoint')
+  return t('embedding.verificationUnverified')
+}
+
+function verificationClass(state: VerificationState | string | undefined): string {
+  if (state === 'qualityVerified') return 'verified'
+  if (state === 'endpointVerified') return 'endpoint'
+  return 'unverified'
+}
+
+function verificationTime(parts: Array<string | null | undefined>): string {
+  const value = parts.find((item) => !!item)
+  return value ? value : ''
 }
 
 const filteredPacks = computed(() =>
@@ -90,6 +109,10 @@ function embeddingConfigFromPreset(preset: EmbeddingPreset): EmbeddingProfileCon
     response: JSON.parse(JSON.stringify(preset.response)),
     docsUrl: preset.docsUrl ?? null,
     verifiedAt: preset.verifiedAt ?? null,
+    endpointVerifiedAt: preset.endpointVerifiedAt ?? null,
+    qualityVerifiedAt: preset.qualityVerifiedAt ?? null,
+    verificationSummary: preset.verificationSummary ?? null,
+    thresholdCalibration: preset.thresholdCalibration ?? null,
   }
   return {
     kind: 'remote',
@@ -104,7 +127,7 @@ function embeddingConfigFromPreset(preset: EmbeddingPreset): EmbeddingProfileCon
     maxSide: template.defaults.maxSide,
     format: template.defaults.format,
     quality: template.defaults.quality,
-    minSimilarity: DEFAULT_MIN_SIMILARITY,
+    minSimilarity: recommendedMinSimilarity(preset.recommendedMinSimilarity),
     localPack: null,
   }
 }
@@ -292,6 +315,14 @@ function openRerankCustomFromAdd(): void {
                 >
                   {{ pack.installed ? t('embedding.installed') : t('embedding.notInstalled') }}
                 </span>
+                <span
+                  v-if="devOptions && embeddingVerificationTools"
+                  class="embedding-tag"
+                  :class="verificationClass(pack.verificationState)"
+                  :title="pack.verificationSummary ?? undefined"
+                >
+                  {{ verificationLabel(pack.verificationState) }}
+                </span>
                 <span v-if="isActiveLocalPack(pack)" class="embedding-tag current">
                   {{ t('embedding.inUse') }}
                 </span>
@@ -312,6 +343,22 @@ function openRerankCustomFromAdd(): void {
               {{ formatBytes(pack.total) }}
               <template v-if="pack.license"> · {{ pack.license.name }}</template>
               · {{ t('embedding.local') }}
+            </div>
+            <div class="settings-desc">
+              {{ t('embedding.recommendedThresholdShort', { value: pack.recommendedMinSimilarity.toFixed(2) }) }}
+              <template v-if="devOptions && embeddingVerificationTools && verificationTime([pack.qualityVerifiedAt, pack.endpointVerifiedAt, pack.verifiedAt])">
+                · {{ t('embedding.verifiedAtShort', { time: verificationTime([pack.qualityVerifiedAt, pack.endpointVerifiedAt, pack.verifiedAt]) }) }}
+              </template>
+              <template v-if="devOptions && embeddingVerificationTools && pack.thresholdCalibration">
+                · {{
+                  pack.thresholdCalibration.source === 'evaluated'
+                    ? t('embedding.thresholdCalibrationSourceEvaluated')
+                    : t('embedding.thresholdCalibrationSourceProvisional')
+                }}
+              </template>
+            </div>
+            <div v-if="devOptions && embeddingVerificationTools && pack.verificationSummary" class="settings-desc">
+              {{ pack.verificationSummary }}
             </div>
             <div
               v-if="pack.downloading || (localModelBusy[pack.id] && !pack.installed)"
@@ -367,19 +414,45 @@ function openRerankCustomFromAdd(): void {
           <article v-for="preset in filteredPresets" :key="preset.id" class="embedding-preset">
             <div class="embedding-preset-head">
               <strong>{{ preset.name }}</strong>
-              <button
-                v-if="preset.docsUrl"
-                type="button"
-                class="embedding-doc-link"
-                :title="preset.docsUrl"
-                @click="openDocs(preset.docsUrl)"
-              >
-                <ExternalLink :size="13" aria-hidden="true" />
-                <span>{{ t('embedding.docsLink') }}</span>
-              </button>
+              <div class="embedding-preset-head-side">
+                <span
+                  v-if="devOptions && embeddingVerificationTools"
+                  class="embedding-tag"
+                  :class="verificationClass(preset.verificationState)"
+                  :title="preset.verificationSummary ?? undefined"
+                >
+                  {{ verificationLabel(preset.verificationState) }}
+                </span>
+                <button
+                  v-if="preset.docsUrl"
+                  type="button"
+                  class="embedding-doc-link"
+                  :title="preset.docsUrl"
+                  @click="openDocs(preset.docsUrl)"
+                >
+                  <ExternalLink :size="13" aria-hidden="true" />
+                  <span>{{ t('embedding.docsLink') }}</span>
+                </button>
+              </div>
             </div>
             <div class="settings-desc">
               {{ preset.model }} · {{ t('embedding.supportsImage') }} · {{ t('embedding.remote') }}
+            </div>
+            <div class="settings-desc">
+              {{ t('embedding.recommendedThresholdShort', { value: preset.recommendedMinSimilarity.toFixed(2) }) }}
+              <template v-if="devOptions && embeddingVerificationTools && verificationTime([preset.qualityVerifiedAt, preset.endpointVerifiedAt, preset.verifiedAt])">
+                · {{ t('embedding.verifiedAtShort', { time: verificationTime([preset.qualityVerifiedAt, preset.endpointVerifiedAt, preset.verifiedAt]) }) }}
+              </template>
+              <template v-if="devOptions && embeddingVerificationTools && preset.thresholdCalibration">
+                · {{
+                  preset.thresholdCalibration.source === 'evaluated'
+                    ? t('embedding.thresholdCalibrationSourceEvaluated')
+                    : t('embedding.thresholdCalibrationSourceProvisional')
+                }}
+              </template>
+            </div>
+            <div v-if="devOptions && embeddingVerificationTools && preset.verificationSummary" class="settings-desc">
+              {{ preset.verificationSummary }}
             </div>
             <div class="embedding-preset-actions">
               <el-button

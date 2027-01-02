@@ -1,6 +1,7 @@
 [package]
 name = "imagin"
 version = "0.1.4"
+default-run = "imagin"
 description = "Imagin - 轻量高性能本地图片浏览器"
 authors = ["BUGJI"]
 license = "MIT"

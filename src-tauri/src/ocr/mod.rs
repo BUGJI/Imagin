@@ -118,10 +118,12 @@ pub fn run(
         update_id: None,
         cancelled: false,
         error: None,
+        outcome: crate::models::JobOutcome::Completed,
         total: 0,
         processed: 0,
         succeeded: 0,
         failed: 0,
+        skipped: 0,
         thumb_skipped: 0,
         unchanged: 0,
         added: 0,
@@ -161,6 +163,7 @@ pub fn run(
                     processed: c.processed,
                     succeeded: c.found,
                     failed: c.failed,
+                    skipped: 0,
                     thumb_skipped: 0,
                     unchanged: 0,
                     added: 0,
@@ -168,6 +171,7 @@ pub fn run(
                     removed: 0,
                     cleaned_thumbs: 0,
                     scan_errors: 0,
+                    paused: false,
                     elapsed_ms: started.elapsed().as_millis() as u64,
                 };
                 let _ = app.emit(EVENT_JOB_PROGRESS, &progress);
@@ -178,6 +182,8 @@ pub fn run(
         done.succeeded = counts.found;
         done.failed = counts.failed;
         done.cancelled = counts.processed < counts.total;
+        done.outcome =
+            crate::models::JobOutcome::for_counts(done.cancelled, done.succeeded, done.failed);
     }
     done.elapsed_ms = started.elapsed().as_millis() as u64;
     Ok(done)

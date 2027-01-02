@@ -69,7 +69,7 @@ let previouslyFocused: HTMLElement | null = null
 let copiedTimer = 0
 let loadingDelayTimer = 0
 
-// 灯箱缩放上下限与步长由「设置 - 开发者选项」控制（修改后立即生效）
+// 灯箱缩放上下限与步长由「设置 - 灯箱」控制（修改后立即生效）
 const zoomMin = computed(() => Math.max(0.05, lightboxZoomMin.value))
 const zoomMaxLimit = computed(() => Math.max(zoomMin.value, lightboxZoomMax.value))
 const zoomStep = computed(() => Math.max(1.01, lightboxZoomStep.value))
