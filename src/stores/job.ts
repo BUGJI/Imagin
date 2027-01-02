@@ -1,7 +1,13 @@
 import { reactive } from 'vue'
 
 import * as api from '../api/backend'
-import type { CacheJobMode, JobDone, JobProgress, RunningJob } from '../api/types'
+import type {
+  CacheJobMode,
+  EmbeddingJobTarget,
+  JobDone,
+  JobProgress,
+  RunningJob,
+} from '../api/types'
 import { t, tp } from '../i18n'
 import { formatDuration } from '../utils/format'
 import { queueJob, type QueuedJob } from '../utils/jobQueue'
@@ -27,11 +33,22 @@ export const job = reactive({
 
 let startInFlight = false
 type Unlisten = () => void
+type JobDoneListener = (done: JobDone) => void | Promise<void>
 let unlisteners: Unlisten[] = []
 let initialization: Promise<void> | null = null
+const doneListeners = new Set<JobDoneListener>()
+
+/** Register a listener called after a job finishes and library refreshes. */
+export function onJobDone(listener: JobDoneListener): () => void {
+  doneListeners.add(listener)
+  return () => {
+    doneListeners.delete(listener)
+  }
+}
 
 function initialPhase(mode: CacheJobMode): string {
   if (mode.startsWith('ocr')) return 'ocr'
+  if (mode.startsWith('embed')) return 'embed'
   if (mode === 'scan-cache') return 'scan-cache'
   if (mode === 'clean') return 'clean'
   return 'scan'
@@ -96,6 +113,19 @@ async function handleDone(d: JobDone): Promise<void> {
     })
     if (d.failed || d.cancelled) toast.info(text)
     else toast.success(text)
+  } else if (d.mode.startsWith('embed')) {
+    if (d.mode === 'embed-clear') {
+      toast.success(t('embedding.cleared'))
+    } else {
+      const text = t(d.cancelled ? 'embedding.jobStopped' : 'embedding.jobFinished', {
+        processed: d.processed,
+        total: d.total,
+        succeeded: d.succeeded,
+        failed: d.failed,
+      })
+      if (d.failed || d.cancelled) toast.info(text)
+      else toast.success(text)
+    }
   } else if (d.cancelled) {
     const kept = d.succeeded > 0 ? tp('job.kept', d.succeeded) : ''
     const incomplete = !d.scanComplete ? t('job.cancelledIncomplete') : ''
@@ -140,6 +170,13 @@ async function handleDone(d: JobDone): Promise<void> {
       queueJob(job.queue, job.running, d.rootId, 'ocr')
     }
   }
+  for (const listener of [...doneListeners]) {
+    try {
+      await listener(d)
+    } catch (err) {
+      console.error('Failed to run job-done listener', err)
+    }
+  }
   await pump()
 }
 
@@ -151,12 +188,17 @@ async function pump(): Promise<void> {
   const phase = initialPhase(next.mode)
   // 先进入运行态：极短任务可能在 startCacheJob 返回前就发出 job-done。
   // 若等 invoke 返回后再设置 running，迟到的 Promise 会把已完成的任务重新标成运行中。
-  job.running = { rootId: next.rootId, mode: next.mode, phase }
+  job.running = {
+    rootId: next.rootId,
+    mode: next.mode,
+    phase,
+    ...(next.target ? { target: next.target } : {}),
+  }
   job.progress = zeroProgress(next.rootId, next.mode, phase)
   job.cancelling = false
   let retry = false
   try {
-    await api.startCacheJob(next.rootId, next.mode)
+    await api.startCacheJob(next.rootId, next.mode, next.target ?? null)
   } catch (err) {
     // 后端可能已有任务在运行（状态不同步时）：同步后等待其完成事件再继续出队。
     const status = await api.getJobStatus().catch(() => null)
@@ -264,8 +306,12 @@ export function dropQueuedJob(rootId: number): void {
  * 返回是否已加入队列（同一文件夹的增量任务正在运行或已排队时返回 false，
  * 但 rebuild 可以排队覆盖正在进行的增量任务）。
  */
-export function enqueue(rootId: number, mode: CacheJobMode = 'update'): boolean {
-  if (!queueJob(job.queue, job.running, rootId, mode)) return false
+export function enqueue(
+  rootId: number,
+  mode: CacheJobMode = 'update',
+  target?: EmbeddingJobTarget | null,
+): boolean {
+  if (!queueJob(job.queue, job.running, rootId, mode, target)) return false
   void pump()
   return true
 }

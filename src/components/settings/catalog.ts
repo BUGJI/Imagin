@@ -32,6 +32,7 @@ export const SETTINGS_PAGES: Record<SettingsSection, SettingsPageInfo> = {
   tags: { group: 'library' },
   cache: { group: 'library' },
   ocr: { group: 'library' },
+  embedding: { group: 'library' },
   'dev-options': { group: null },
   about: { group: null },
 }
@@ -111,6 +112,11 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'ocrAutoAfterUpdate', section: 'ocr' },
   { key: 'ocrMinConfidence', section: 'ocr' },
   { key: 'ocrThreads', section: 'ocr' },
+  { key: 'embeddingEnabled', section: 'embedding' },
+  { key: 'embeddingProfileId', section: 'embedding' },
+  { key: 'embeddingAutoAfterUpdate', section: 'embedding' },
+  { key: 'rerankProfileId', section: 'embedding' },
+  { key: 'rerankMode', section: 'embedding' },
 
   // ---------- 快捷键 ----------
   { key: 'lightboxCopyAction', section: 'shortcuts' },
@@ -128,6 +134,11 @@ const SETTING_SEARCH_DEFS: readonly SettingSearchDefinition[] = [
   { key: 'imageTallCap', section: 'dev-options' },
   { key: 'thumbFilter', section: 'dev-options' },
   { key: 'thumbSkipMaxBytes', section: 'dev-options' },
+  { key: 'embeddingMemoryMiB', section: 'dev-options' },
+  { key: 'embeddingConcurrency', section: 'dev-options' },
+  { key: 'semanticTopK', section: 'dev-options' },
+  { key: 'rerankTopK', section: 'dev-options' },
+  { key: 'embeddingQueryCacheSize', section: 'dev-options' },
 
   // ---------- 关于 / 更新 ----------
   { key: 'autoCheckUpdates', section: 'about' },

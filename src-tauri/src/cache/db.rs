@@ -58,7 +58,7 @@ fn thumb_available_sql(conn: &Connection) -> String {
     }
 }
 
-fn image_columns(conn: &Connection) -> String {
+pub(crate) fn image_columns(conn: &Connection) -> String {
     let available = thumb_available_sql(conn);
     // 旧库在迁移前可能缺少 mtime_ns 列，缺失时按 0 返回（版本退化为毫秒精度）。
     let mtime_ns = if table_has_column(conn, "mtime_ns") {

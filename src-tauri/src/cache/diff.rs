@@ -18,6 +18,9 @@ pub(super) struct DiffCounts {
     pub(super) updated: u64,
     pub(super) removed: u64,
     pub(super) unchanged: u64,
+    /// Newly added or content-changed files with their fingerprints, used by
+    /// update jobs to build the incremental embedding manifest.
+    pub(super) changed: Vec<crate::embedding::profile::UpdateManifestEntry>,
 }
 
 pub(super) struct ExistingRow {
@@ -213,6 +216,12 @@ pub(super) fn apply_scan(
                         now
                     ])?;
                     diff.added += 1;
+                    diff.changed
+                        .push(crate::embedding::profile::UpdateManifestEntry {
+                            rel: file.rel.clone(),
+                            size: file.fingerprint.size,
+                            mtime_ns: file.fingerprint.mtime_ns,
+                        });
                 }
                 Some(old) => {
                     let content_changed = old.fingerprint.changed_from(&file.fingerprint);
@@ -238,6 +247,14 @@ pub(super) fn apply_scan(
                             file.rel
                         ])?;
                         diff.updated += 1;
+                        if content_changed {
+                            diff.changed
+                                .push(crate::embedding::profile::UpdateManifestEntry {
+                                    rel: file.rel.clone(),
+                                    size: file.fingerprint.size,
+                                    mtime_ns: file.fingerprint.mtime_ns,
+                                });
+                        }
                     } else {
                         diff.unchanged += 1;
                         let mut requeued = false;

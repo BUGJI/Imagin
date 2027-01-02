@@ -4299,3 +4299,95 @@ html.no-blur .lb-placeholder {
     transform: none;
   }
 }
+
+/* ============================ 语义搜图 ============================ */
+.search-mode {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  flex-shrink: 0;
+}
+
+.search-mode-btn {
+  height: 28px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: calc(var(--r-sm) - 2px);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 28px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.search-mode-btn:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.search-mode-btn.active {
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.16);
+}
+
+.search-mode-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.search-mode-hint {
+  border: 0;
+  padding: 0 2px;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.search-mode-hint:hover {
+  text-decoration: underline;
+}
+
+.semantic-banner {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+  margin: 0 var(--s3) var(--s2);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 12px;
+}
+
+.semantic-banner-main {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2);
+  align-items: center;
+}
+
+.semantic-banner-warn {
+  color: var(--warning, #c07a00);
+}
+
+.semantic-banner-actions {
+  display: flex;
+  gap: var(--s2);
+}
+
+.semantic-banner-actions .el-button {
+  margin: 0;
+}
+
+.card-badge.semantic-score {
+  background: color-mix(in srgb, var(--accent) 78%, #000 22%);
+  font-variant-numeric: tabular-nums;
+}

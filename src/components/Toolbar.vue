@@ -20,6 +20,7 @@ import {
 } from 'lucide-vue-next'
 
 import type { RootInfo } from '../api/types'
+import type { SettingsSection } from '../types/settings'
 import { t, tp } from '../i18n'
 import RootListPanel from './RootListPanel.vue'
 import { addFolderFlow } from '../stores/actions'
@@ -38,7 +39,9 @@ import {
   library,
   searchText,
   selectRoot,
+  setSearchMode,
 } from '../stores/library'
+import { embeddingReady } from '../stores/embedding'
 import { model as ocrModel, ocrEnabled, downloadPercent } from '../stores/ocr'
 import { ZOOM_MIN, itemZoom, viewMode, zoomMax } from '../stores/preferences'
 import { rootManagerOpen } from '../stores/rootManager'
@@ -48,7 +51,7 @@ import { darkDefaultBlack, theme, toggleTheme } from '../stores/theme'
 defineProps<{ sidebarCollapsed: boolean }>()
 const emit = defineEmits<{
   (e: 'toggle-sidebar'): void
-  (e: 'open-settings'): void
+  (e: 'open-settings', section?: SettingsSection): void
 }>()
 
 const searchRef = ref<InputInstance | null>(null)
@@ -57,9 +60,27 @@ const rootSwitcherOpen = ref(false)
 const heading = computed(() => {
   if (library.view === 'favorites') return t('toolbar.favoritesHeading')
   if (library.view === 'tag') return t('toolbar.tagHeading', { tag: library.activeTagName })
-  if (library.query) return t('toolbar.searchResults')
+  if (library.query) {
+    return library.searchMode === 'semantic'
+      ? t('toolbar.semanticResults')
+      : t('toolbar.searchResults')
+  }
   return activeRoot.value ? rootDisplayName(activeRoot.value) : 'Imagin'
 })
+
+const searchPlaceholder = computed(() => {
+  if (library.searchMode === 'semantic') return t('embedding.searchPlaceholder')
+  return t(ocrEnabled.value ? 'ocr.search' : 'toolbar.searchPlaceholder')
+})
+
+const searchTitle = computed(() => {
+  if (library.searchMode === 'semantic') return t('embedding.searchHint')
+  return t(ocrEnabled.value ? 'ocr.searchHint' : 'toolbar.searchTitle')
+})
+
+const semanticModeTitle = computed(() =>
+  embeddingReady.value ? t('embedding.modeSemantic') : t('embedding.notConfigured'),
+)
 
 const totalText = computed(() => {
   const root = activeRoot.value
@@ -215,14 +236,45 @@ defineExpose({ focusSearch })
         <span v-if="ocrModel?.downloading" class="tb-meta" role="status">
           {{ t('ocr.downloadProgress', { percent: downloadPercent }) }}
         </span>
+        <div class="search-mode" role="group" :aria-label="t('embedding.searchModeAria')">
+          <button
+            type="button"
+            class="search-mode-btn"
+            :class="{ active: library.searchMode === 'keyword' }"
+            :aria-pressed="library.searchMode === 'keyword'"
+            @click="setSearchMode('keyword')"
+          >
+            {{ t('embedding.modeKeyword') }}
+          </button>
+          <button
+            type="button"
+            class="search-mode-btn"
+            :class="{ active: library.searchMode === 'semantic' }"
+            :aria-pressed="library.searchMode === 'semantic'"
+            :disabled="!embeddingReady"
+            :title="semanticModeTitle"
+            @click="setSearchMode('semantic')"
+          >
+            {{ t('embedding.modeSemantic') }}
+          </button>
+        </div>
+        <button
+          v-if="!embeddingReady"
+          type="button"
+          class="search-mode-hint"
+          :title="t('embedding.notConfigured')"
+          @click="emit('open-settings', 'embedding')"
+        >
+          {{ t('embedding.configureNow') }}
+        </button>
         <el-input
           ref="searchRef"
           v-model="searchText"
           class="search-box"
           :disabled="!activeRoot"
-          :placeholder="t(ocrEnabled ? 'ocr.search' : 'toolbar.searchPlaceholder')"
-          :aria-label="t(ocrEnabled ? 'ocr.search' : 'toolbar.searchPlaceholder')"
-          :title="t(ocrEnabled ? 'ocr.searchHint' : 'toolbar.searchTitle')"
+          :placeholder="searchPlaceholder"
+          :aria-label="searchPlaceholder"
+          :title="searchTitle"
           clearable
           @input="onSearchInput"
           @clear="clearSearch"

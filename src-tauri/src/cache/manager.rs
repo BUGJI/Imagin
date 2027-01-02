@@ -9,6 +9,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use super::job::{
     emit_library_changed, job_changed_library, resolve_job_outcome, run_job, EVENT_JOB_DONE,
 };
+use crate::embedding::EmbeddingJobTarget;
 use crate::error::AppError;
 use crate::models::{CacheSettings, RunningJob};
 use crate::state::AppState;
@@ -28,6 +29,10 @@ pub enum CacheJobMode {
     Ocr,
     OcrRebuild,
     OcrClear,
+    Embed,
+    EmbedRetry,
+    EmbedRebuild,
+    EmbedClear,
 }
 
 impl CacheJobMode {
@@ -40,6 +45,10 @@ impl CacheJobMode {
             "ocr" => Ok(Self::Ocr),
             "ocr-rebuild" => Ok(Self::OcrRebuild),
             "ocr-clear" => Ok(Self::OcrClear),
+            "embed" => Ok(Self::Embed),
+            "embed-retry" => Ok(Self::EmbedRetry),
+            "embed-rebuild" => Ok(Self::EmbedRebuild),
+            "embed-clear" => Ok(Self::EmbedClear),
             other => Err(AppError::with_detail("unknownCacheMode", other)),
         }
     }
@@ -53,12 +62,17 @@ impl CacheJobMode {
             Self::Ocr => "ocr",
             Self::OcrRebuild => "ocr-rebuild",
             Self::OcrClear => "ocr-clear",
+            Self::Embed => "embed",
+            Self::EmbedRetry => "embed-retry",
+            Self::EmbedRebuild => "embed-rebuild",
+            Self::EmbedClear => "embed-clear",
         }
     }
 
     fn initial_phase(self) -> &'static str {
         match self {
             Self::Ocr | Self::OcrRebuild | Self::OcrClear => "ocr",
+            Self::Embed | Self::EmbedRetry | Self::EmbedRebuild | Self::EmbedClear => "embed",
             Self::ScanCache => "scan-cache",
             Self::Clean => "clean",
             _ => "scan",
@@ -145,6 +159,7 @@ impl JobManager {
         &self,
         root_id: i64,
         mode: CacheJobMode,
+        target: Option<&EmbeddingJobTarget>,
         resolve_root: impl FnOnce() -> Option<PathBuf>,
     ) -> Result<StartPlan, AppError> {
         let cancel = Arc::new(AtomicBool::new(false));
@@ -168,6 +183,7 @@ impl JobManager {
                 root_id,
                 mode: mode.as_str().to_string(),
                 phase: mode.initial_phase().to_string(),
+                target: target.cloned(),
             },
             cancel: cancel.clone(),
         });
@@ -205,8 +221,10 @@ impl JobManager {
         resolve_root: impl FnOnce() -> Option<PathBuf>,
         settings: CacheSettings,
         mode: CacheJobMode,
+        target: Option<EmbeddingJobTarget>,
     ) -> Result<(), AppError> {
-        let StartPlan { root, cancel } = self.reserve_job(root_id, mode, resolve_root)?;
+        let StartPlan { root, cancel } =
+            self.reserve_job(root_id, mode, target.as_ref(), resolve_root)?;
 
         let app_handle = app.clone();
         let spawned = std::thread::Builder::new()
@@ -224,6 +242,7 @@ impl JobManager {
                         &settings,
                         &cancel,
                         started,
+                        target.as_ref(),
                     )
                 }));
                 let done = resolve_job_outcome(root_id, mode, outcome, started);
@@ -233,7 +252,13 @@ impl JobManager {
                 // 避免遮罩关闭瞬间新条目仍以旧状态（无缩略图）请求原图。
                 if done.mode.starts_with("ocr") {
                     let _ = app_handle.emit("ocr-index-changed", root_id);
+                } else if done.mode.starts_with("embed") {
+                    // embedding job emits its own embedding-index-changed event.
                 } else if job_changed_library(&done) {
+                    app_handle
+                        .state::<AppState>()
+                        .embedding
+                        .invalidate_root(root_id);
                     emit_library_changed(&app_handle, root_id);
                 }
                 let _ = app_handle.emit(EVENT_JOB_DONE, &done);
@@ -263,6 +288,10 @@ mod tests {
             ("ocr", CacheJobMode::Ocr),
             ("ocr-rebuild", CacheJobMode::OcrRebuild),
             ("ocr-clear", CacheJobMode::OcrClear),
+            ("embed", CacheJobMode::Embed),
+            ("embed-retry", CacheJobMode::EmbedRetry),
+            ("embed-rebuild", CacheJobMode::EmbedRebuild),
+            ("embed-clear", CacheJobMode::EmbedClear),
         ] {
             assert_eq!(CacheJobMode::parse(raw).unwrap(), mode);
             assert_eq!(mode.as_str(), raw);
@@ -274,7 +303,9 @@ mod tests {
     fn root_removal_refuses_active_job() {
         let jobs = JobManager::new();
         let _plan = jobs
-            .reserve_job(1, CacheJobMode::Update, || Some(PathBuf::from("/tmp/a")))
+            .reserve_job(1, CacheJobMode::Update, None, || {
+                Some(PathBuf::from("/tmp/a"))
+            })
             .unwrap();
 
         let called = Arc::new(AtomicBool::new(false));
@@ -318,7 +349,7 @@ mod tests {
         let (start_tx, start_rx) = mpsc::channel();
         let start_handle = std::thread::spawn(move || {
             let ok = jobs_start
-                .reserve_job(1, CacheJobMode::Update, || {
+                .reserve_job(1, CacheJobMode::Update, None, || {
                     if removed_start.load(Ordering::SeqCst) {
                         None
                     } else {

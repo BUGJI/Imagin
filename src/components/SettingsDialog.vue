@@ -14,6 +14,7 @@ import {
 } from './settings/catalog'
 import CardPage from './settings/CardPage.vue'
 import DevOptionsPage from './settings/DevOptionsPage.vue'
+import EmbeddingPage from './settings/EmbeddingPage.vue'
 import FavoritesPage from './settings/FavoritesPage.vue'
 import FoldersPage from './settings/FoldersPage.vue'
 import GridPage from './settings/GridPage.vue'
@@ -51,6 +52,7 @@ const pageMap: Record<SettingsSection, Component> = {
   shortcuts: ShortcutsPage,
   cache: CachePage,
   ocr: OcrPage,
+  embedding: EmbeddingPage,
   favorites: FavoritesPage,
   tags: TagsPage,
   'dev-options': DevOptionsPage,

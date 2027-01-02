@@ -5,11 +5,16 @@ import { t } from '../../i18n'
 import {
   DEV_OPTION_KEYS,
   devOptions,
+  embeddingConcurrency,
+  embeddingMemoryMiB,
+  embeddingQueryCacheSize,
   imageBufferLazy,
   imagePreload,
   imageTallCap,
   lightboxDeferPreload,
   lightboxPreloadRadius,
+  rerankTopK,
+  semanticTopK,
   thumbFilter,
   thumbSkipMaxBytes,
 } from '../../stores/preferences'
@@ -159,6 +164,93 @@ const skipText = computed(() =>
           />
           <span class="setting-inline-note">{{ skipText }}</span>
         </div>
+      </SettingRow>
+    </SettingCard>
+
+    <SettingCard
+      :title="t('settings.dev.embeddingCard')"
+      class="dev-card"
+      :class="{ 'is-disabled': disabled }"
+    >
+      <SettingRow
+        :label="t('settings.dev.embeddingMemory')"
+        :desc="t('settings.dev.embeddingMemoryDesc')"
+        setting-key="embeddingMemoryMiB"
+      >
+        <SettingSlider
+          v-model="embeddingMemoryMiB"
+          :min="64"
+          :max="4096"
+          :step="64"
+          :precision="0"
+          suffix="MiB"
+          :disabled="disabled"
+          :aria-label="t('settings.dev.embeddingMemory')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.dev.embeddingConcurrency')"
+        :desc="t('settings.dev.embeddingConcurrencyDesc')"
+        setting-key="embeddingConcurrency"
+      >
+        <el-input-number
+          v-model="embeddingConcurrency"
+          :min="1"
+          :max="8"
+          :precision="0"
+          :disabled="disabled"
+          controls-position="right"
+          class="num-input dev-number"
+          :aria-label="t('settings.dev.embeddingConcurrency')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.dev.semanticTopK')"
+        :desc="t('settings.dev.semanticTopKDesc')"
+        setting-key="semanticTopK"
+      >
+        <el-input-number
+          v-model="semanticTopK"
+          :min="10"
+          :max="200"
+          :precision="0"
+          :disabled="disabled"
+          controls-position="right"
+          class="num-input dev-number"
+          :aria-label="t('settings.dev.semanticTopK')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.dev.rerankTopK')"
+        :desc="t('settings.dev.rerankTopKDesc')"
+        setting-key="rerankTopK"
+      >
+        <el-input-number
+          v-model="rerankTopK"
+          :min="5"
+          :max="50"
+          :precision="0"
+          :disabled="disabled"
+          controls-position="right"
+          class="num-input dev-number"
+          :aria-label="t('settings.dev.rerankTopK')"
+        />
+      </SettingRow>
+      <SettingRow
+        :label="t('settings.dev.embeddingQueryCacheSize')"
+        :desc="t('settings.dev.embeddingQueryCacheSizeDesc')"
+        setting-key="embeddingQueryCacheSize"
+      >
+        <el-input-number
+          v-model="embeddingQueryCacheSize"
+          :min="0"
+          :max="512"
+          :precision="0"
+          :disabled="disabled"
+          controls-position="right"
+          class="num-input dev-number"
+          :aria-label="t('settings.dev.embeddingQueryCacheSize')"
+        />
       </SettingRow>
     </SettingCard>
   </div>

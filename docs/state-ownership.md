@@ -7,11 +7,12 @@
 
 | Store | 拥有的状态 | 更新职责 |
 | --- | --- | --- |
-| `stores/library.ts` | `library`（根目录列表、当前根/视图/文件夹/查询、标签视图标题、加载状态）、`imageItems`、`searchText` | 根目录与当前视图切换、图片列表加载、文件夹/标签/收藏视图状态；提供 `reloadCurrentView`、`syncFavoritesItems`、`syncActiveTagName` 等公开 action |
+| `stores/library.ts` | `library`（根目录列表、当前根/视图/文件夹/查询、标签视图标题、加载状态、语义结果与精排状态）、`imageItems`、`searchText` | 根目录与当前视图切换、图片列表加载、文件夹/标签/收藏视图状态；提供 `reloadCurrentView`、`rerankCurrent`、`syncFavoritesItems`、`syncActiveTagName` 等公开 action；新查询递增代际并丢弃迟到的召回/精排响应，失败保留召回顺序 |
 | `stores/favorites.ts` | `favorites`（各根收藏关系、收藏列表/加载状态） | 收藏关系读取/切换/清空；只处理收藏域，不感知当前视图 |
 | `stores/tags.ts` | `tagState`（当前根标签列表） | 标签列表加载、创建/重命名/合并/删除、图片标签读取/保存；只处理标签域 |
-| `stores/job.ts` | `job`（当前任务、进度、本地队列、取消状态） | 任务入队/取消/进度事件处理；通过 `library` 的公开刷新 action 在任务完成后刷新图库 |
+| `stores/job.ts` | `job`（当前任务、进度、本地队列、取消状态） | 任务入队/取消/进度事件处理；通过 `library` 的公开刷新 action 在任务完成后刷新图库；提供任务完成监听供协调自动补图，入队保留不可变目标（含 `trigger` 与 `updateId`） |
 | `stores/ocr.ts` | OCR 设置、模型状态、下载进度 | 管理模型安装和卸载，关闭设置页仍可跟踪下载。通过 `library` 的公开 action 刷新已有搜索，识别与清除任务交给 `job` |
+| `stores/embedding.ts` | 嵌入/精排预设与配置档目录、本地模型包状态与下载进度、授权（含精排单次上限）、覆盖率统计、活动配置、API Key 是否已设置、加载状态 | 读取/保存/删除嵌入与精排配置档、写入或清除钥匙串密钥、确认/撤销用途授权、刷新覆盖率；下载/取消/卸载本地 ONNX 模型包并通过 `embedding-model-progress` / `embedding-models-changed` 更新状态，本地模型就绪后创建本地配置档；通过 `job` 的任务完成监听在更新索引后按增量清单与授权入队自动补图；通过 `library` 的公开 action 同步语义搜索与禁用状态，嵌入/清理任务通过 `job` 的 `enqueueEmbed` 携带不可变目标入队；监听 `embedding-index-changed` 只刷新本地统计，不自动重发远端查询 |
 | `stores/settings.ts` / `stores/preferences.ts` | 用户设置与派生偏好 | 设置持久化与读取；组件消费，不直接修改其他业务 store |
 | `stores/rootPrefs.ts` | 根目录别名/置顶/排序/最近访问等偏好 | 计算派生根目录展示数据；可只读引用 `library`/`job`，不写入它们 |
 | `stores/rootActions.ts` / `stores/actions.ts` | 无独立业务状态（仅 UI 过渡状态如 `addingFolder`） | 根目录与文件夹添加的显式流程编排 |
@@ -32,6 +33,7 @@
    - `clearFavoritesAndSync`：清空收藏并同步收藏视图（`FavoritesPage`）
    - `removeRootAndCleanup`：移除根目录后按最新根目录列表清理 `job` 队列（`App.vue`）
    - `addFolderFlow`（`actions.ts`）：选择/添加文件夹并入队更新任务
+   - 语义搜图：`library` 持有 `searchMode`、查询、结果、分数、覆盖状态与精排状态；`embedding.ts` 在启用状态/活动配置变化后调用 `library` 的公开 action（`disableSemanticSearch` / `refreshSemanticSearch`）协调模式与搜索刷新；`library.updateSemanticCoverage` 仅由本地索引事件更新覆盖，不触发新的远端查询；`library.rerankCurrent` 使用后端签发的 `searchId` 并在新查询后代际保护丢弃迟到结果；`App.vue` 在 `rerankMode = auto` 时仅对新的成功语义结果触发一次精排；新建/重试/重建/清理向量任务通过 `job.enqueue` 传入 `EmbeddingJobTarget` 并在队列中保留目标；自动补图由 `embedding.ts` 注册 `job.onJobDone` 监听，在更新任务成功后刷新覆盖率并携带更新清单 ID 入队
 4. 根目录移除与任务队列清理是显式顺序流程，不使用事件订阅隐式触发。
 5. 设置项关闭收藏/标签功能时，设置页仍可调用公开的 `exitSpecialView` 退出失效视图；
    这是组件对设置变化的显式 UI 收敛，不涉及跨 store 私有状态写入。

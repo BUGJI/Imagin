@@ -10,11 +10,22 @@ use crate::cache::diff::{apply_scan, load_existing_rows};
 use crate::cache::maintenance::{run_clean_job, run_scan_cache_job};
 use crate::cache::scan::{probe_dimensions, scan_root};
 use crate::cache::thumbnail::{query_pending, worker_count};
+use crate::embedding::EmbeddingJobTarget;
 use crate::error::AppError;
 use crate::models::{CacheSettings, JobDone, JobProgress, LibraryChanged};
 use crate::state::AppState;
 
 pub use super::manager::{CacheJobMode, JobManager};
+
+fn member_embed_mode(mode: CacheJobMode) -> bool {
+    matches!(
+        mode,
+        CacheJobMode::Embed
+            | CacheJobMode::EmbedRetry
+            | CacheJobMode::EmbedRebuild
+            | CacheJobMode::EmbedClear
+    )
+}
 
 pub const EVENT_JOB_PROGRESS: &str = "job-progress";
 pub const EVENT_JOB_DONE: &str = "job-done";
@@ -63,6 +74,8 @@ pub(super) fn failure_done(
     JobDone {
         root_id,
         mode: mode.as_str().to_string(),
+        target: None,
+        update_id: None,
         cancelled: false,
         error: Some(error),
         total: 0,
@@ -91,6 +104,7 @@ pub(super) fn run_job(
     settings: &CacheSettings,
     cancel: &AtomicBool,
     started: Instant,
+    target: Option<&EmbeddingJobTarget>,
 ) -> Result<JobDone, AppError> {
     // 入队时在线的图库可能已移走或断开。在线程中复核，避免向旧路径写入缓存。
     if !app.state::<AppState>().refresh_root(root_id, root) {
@@ -102,6 +116,11 @@ pub(super) fn run_job(
         CacheJobMode::Ocr | CacheJobMode::OcrRebuild | CacheJobMode::OcrClear
     ) {
         return crate::ocr::run(app, root_id, root, mode, settings, cancel, started);
+    }
+    if member_embed_mode(mode) {
+        return crate::embedding::job::run(
+            app, root_id, root, mode, settings, cancel, started, target,
+        );
     }
     if mode == CacheJobMode::ScanCache {
         return run_scan_cache_job(app, root_id, root, mode_str, cancel, started);
@@ -159,6 +178,8 @@ pub(super) fn run_job(
     let cancelled_scan = || JobDone {
         root_id,
         mode: mode_str.to_string(),
+        target: None,
+        update_id: None,
         cancelled: true,
         error: None,
         total: 0,
@@ -228,7 +249,7 @@ pub(super) fn run_job(
     }
 
     // 目录扫描有错误时保留未访问的记录。提交前取消时回滚整个索引事务。
-    let Some(diff) = apply_scan(
+    let Some(mut diff) = apply_scan(
         &mut conn,
         root,
         existing,
@@ -241,6 +262,21 @@ pub(super) fn run_job(
     else {
         return Ok(cancelled_scan());
     };
+
+    // Record the incremental change manifest for automatic embedding after a
+    // complete update. Rebuilds and incomplete scans never produce one.
+    let mut update_id: Option<String> = None;
+    if mode == CacheJobMode::Update && scan_complete && !diff.changed.is_empty() {
+        let state = app.state::<AppState>();
+        if let Ok(Some(row)) = state.db.get_root_row(root_id) {
+            let scope = crate::embedding::profile::root_scope(row.id, &row.path);
+            let changed = std::mem::take(&mut diff.changed);
+            update_id = state
+                .db
+                .save_update_manifest(root_id, &scope, changed)
+                .unwrap_or(None);
+        }
+    }
 
     let pending =
         query_pending(&conn).map_err(|e| AppError::with_detail("queryPendingFailed", e))?;
@@ -278,6 +314,8 @@ pub(super) fn run_job(
         return Ok(JobDone {
             root_id,
             mode: mode_str.to_string(),
+            target: None,
+            update_id,
             cancelled: cancel.load(Ordering::SeqCst),
             error: None,
             total,
@@ -332,6 +370,8 @@ pub(super) fn run_job(
     Ok(JobDone {
         root_id,
         mode: mode_str.to_string(),
+        target: None,
+        update_id,
         cancelled,
         error: None,
         total,
@@ -359,6 +399,8 @@ mod tests {
         JobDone {
             root_id: 1,
             mode: mode.to_string(),
+            target: None,
+            update_id: None,
             cancelled: false,
             error: None,
             total: 0,

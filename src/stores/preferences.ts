@@ -74,6 +74,11 @@ export const lightboxDeferPreload = useSetting('lightboxDeferPreload')
 export const thumbFilter = useSetting('thumbFilter')
 export const thumbSkipMaxBytes = useSetting('thumbSkipMaxBytes')
 export const scanExcludeHidden = useSetting('scanExcludeHidden')
+export const embeddingMemoryMiB = useSetting('embeddingMemoryMiB')
+export const embeddingConcurrency = useSetting('embeddingConcurrency')
+export const semanticTopK = useSetting('semanticTopK')
+export const rerankTopK = useSetting('rerankTopK')
+export const embeddingQueryCacheSize = useSetting('embeddingQueryCacheSize')
 /** 启动时及按设定时机自动检测远端 Release 是否有新版本 */
 export const autoCheckUpdates = useSetting('autoCheckUpdates')
 /** 自动检查时机：仅启动时或固定时间间隔 */
@@ -92,6 +97,11 @@ export const DEV_OPTION_KEYS = [
   'lightboxDeferPreload',
   'thumbFilter',
   'thumbSkipMaxBytes',
+  'embeddingMemoryMiB',
+  'embeddingConcurrency',
+  'semanticTopK',
+  'rerankTopK',
+  'embeddingQueryCacheSize',
 ] as const satisfies readonly SettingKey[]
 
 // 关闭开发者选项时把内部策略恢复默认，避免高级参数在关闭后残留

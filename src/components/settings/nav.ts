@@ -1,7 +1,7 @@
 import type { Component } from 'vue'
 import {
   FolderOpen, GalleryVerticalEnd, HardDrive, Image as ImageIcon, Info, Keyboard,
-  LayoutGrid, Monitor, Palette, ScanText, Star, Tags, Wrench,
+  LayoutGrid, Monitor, Palette, ScanText, Sparkles, Star, Tags, Wrench,
 } from 'lucide-vue-next'
 
 import type { SettingsSection } from '../../types/settings'
@@ -25,6 +25,7 @@ const icons: Record<SettingsSection, Component> = {
   tags: Tags,
   cache: HardDrive,
   ocr: ScanText,
+  embedding: Sparkles,
   'dev-options': Wrench,
   about: Info,
 }

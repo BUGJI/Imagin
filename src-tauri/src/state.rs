@@ -9,6 +9,7 @@ use crate::cache::budget::DecodeBudget;
 use crate::cache::db::{self as cache_db, image_is_indexed_with};
 use crate::cache::job::JobManager;
 use crate::db::AppDb;
+use crate::embedding::runtime::EmbeddingRuntime;
 use crate::error::AppError;
 use crate::models::CacheSettings;
 
@@ -84,6 +85,8 @@ pub struct AppState {
     /// 已注册文件夹。离线时保留 id，移除后连同 id 一起删除。
     roots: RwLock<HashMap<i64, Option<Arc<RootEntry>>>>,
     pub jobs: JobManager,
+    /// 语义搜图的向量块缓存与查询向量缓存。
+    pub embedding: EmbeddingRuntime,
     /// 复制图片内容等非缓存任务解码共享的内存预算（按启动时的「解码内存预算」设置初始化）。
     pub(crate) copy_budget: DecodeBudget,
 }
@@ -103,6 +106,7 @@ impl AppState {
             db,
             roots: RwLock::new(roots),
             jobs: JobManager::new(),
+            embedding: EmbeddingRuntime::new(),
             copy_budget: DecodeBudget::new(u64::from(decode_budget_mb) * 1024 * 1024),
         })
     }
@@ -125,6 +129,7 @@ impl AppState {
             return false;
         };
         if entry.as_ref().map(|e| e.path()) != path.as_deref() {
+            self.embedding.remove_root(id);
             *entry = path.map(|p| Arc::new(RootEntry::new(p)));
         } else if let Some(online) = entry {
             online.reopen_index.store(true, Ordering::Relaxed);
@@ -158,6 +163,7 @@ impl AppState {
             .write()
             .unwrap_or_else(|e| e.into_inner())
             .remove(&id);
+        self.embedding.remove_root(id);
     }
 
     pub fn cache_settings(&self) -> Result<CacheSettings> {

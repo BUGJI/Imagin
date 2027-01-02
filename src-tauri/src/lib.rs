@@ -1,7 +1,9 @@
 pub mod cache;
 mod commands;
 mod db;
+mod embedding;
 pub mod error;
+mod model_pack;
 pub mod models;
 mod ocr;
 mod protocol;
@@ -33,6 +35,7 @@ pub fn run() {
             let app_state =
                 state::AppState::new(app_db).map_err(|e| std::io::Error::other(e.to_string()))?;
             app.manage(app_state);
+            app.manage(embedding::local::LocalModels::new(&data_dir));
             app.manage(ocr::Models::new(&data_dir));
             app.manage(window_state::WindowStateTracker::default());
             tray::setup_tray(app)?;
@@ -63,6 +66,27 @@ pub fn run() {
             ocr::remove_ocr_model,
             ocr::ocr_stats,
             ocr::ocr_document,
+            embedding::list_embedding_catalog,
+            embedding::save_embedding_profile,
+            embedding::delete_embedding_profile,
+            embedding::set_embedding_api_key,
+            embedding::clear_embedding_api_key,
+            embedding::test_embedding_profile,
+            embedding::set_embedding_grant,
+            embedding::embedding_stats,
+            embedding::search_semantic,
+            embedding::rerank_semantic,
+            embedding::clear_semantic_search,
+            embedding::save_rerank_profile,
+            embedding::delete_rerank_profile,
+            embedding::set_rerank_api_key,
+            embedding::clear_rerank_api_key,
+            embedding::test_rerank_profile,
+            embedding::save_embedding_template,
+            embedding::delete_embedding_template,
+            embedding::download_embedding_model,
+            embedding::cancel_embedding_model_download,
+            embedding::remove_embedding_model,
             commands::list_folders,
             commands::reveal_image,
             commands::copy_image_file,

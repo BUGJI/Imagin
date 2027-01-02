@@ -4,8 +4,16 @@ import { open } from '@tauri-apps/plugin-dialog'
 
 import { t } from '../i18n'
 import type {
+  ApiKeySaveResult,
   AppInfo,
   CacheJobMode,
+  EmbeddingCatalog,
+  EmbeddingIndexChanged,
+  EmbeddingJobTarget,
+  EmbeddingModelProgress,
+  EmbeddingProfileInput,
+  EmbeddingStats,
+  EmbeddingTestResult,
   FolderInfo,
   ImageItem,
   JobDone,
@@ -14,8 +22,15 @@ import type {
   OcrDocument,
   OcrModel,
   OcrStats,
+  RerankProfileInput,
+  RerankTestResult,
   RootInfo,
   RunningJob,
+  SaveProfileResult,
+  SaveRerankProfileResult,
+  SavedTemplate,
+  SemanticRerankResult,
+  SemanticResult,
   TagInfo,
   UpdateCheckResult,
 } from './types'
@@ -163,8 +178,14 @@ export function resolveCloseRequest(action: CloseRequestAction): Promise<void> {
   return invoke<void>('resolve_close_request', { action })
 }
 
-export function startCacheJob(rootId: number, mode: CacheJobMode): Promise<void> {
-  return invoke<void>('start_cache_job', { rootId, mode })
+export function startCacheJob(
+  rootId: number,
+  mode: CacheJobMode,
+  target?: EmbeddingJobTarget | null,
+): Promise<void> {
+  const args: Record<string, unknown> = { rootId, mode }
+  if (target) args.target = target
+  return invoke<void>('start_cache_job', args)
 }
 
 export const ocrModel = () => invoke<OcrModel>('ocr_model_status')
@@ -174,6 +195,133 @@ export const removeOcr = () => invoke<void>('remove_ocr_model')
 export const ocrStats = (rootId: number) => invoke<OcrStats>('ocr_stats', { rootId })
 export const ocrDocument = ({ rootId, rel }: ImageItem) =>
   invoke<OcrDocument | null>('ocr_document', { rootId, rel })
+
+// ---------- 语义搜图 ----------
+
+export function listEmbeddingCatalog(): Promise<EmbeddingCatalog> {
+  return invoke<EmbeddingCatalog>('list_embedding_catalog')
+}
+
+export function saveEmbeddingProfile(input: EmbeddingProfileInput): Promise<SaveProfileResult> {
+  return invoke<SaveProfileResult>('save_embedding_profile', { input })
+}
+
+export function deleteEmbeddingProfile(id: string): Promise<void> {
+  return invoke<void>('delete_embedding_profile', { id })
+}
+
+export function setEmbeddingApiKey(profileId: string, key: string): Promise<ApiKeySaveResult> {
+  return invoke<ApiKeySaveResult>('set_embedding_api_key', { profileId, key })
+}
+
+export function clearEmbeddingApiKey(profileId: string): Promise<void> {
+  return invoke<void>('clear_embedding_api_key', { profileId })
+}
+
+export function testEmbeddingProfile(
+  input: EmbeddingProfileInput,
+  apiKey?: string,
+): Promise<EmbeddingTestResult> {
+  return invoke<EmbeddingTestResult>('test_embedding_profile', { input, apiKey: apiKey ?? null })
+}
+
+export function setEmbeddingGrant(
+  profileId: string,
+  revision: number,
+  purpose: string,
+  rootScope: string,
+  allow: boolean,
+  maxItems?: number | null,
+): Promise<void> {
+  return invoke<void>('set_embedding_grant', {
+    profileId,
+    revision,
+    purpose,
+    rootScope,
+    allow,
+    maxItems: maxItems ?? null,
+  })
+}
+
+export function embeddingStats(profileId?: string | null): Promise<EmbeddingStats> {
+  return invoke<EmbeddingStats>('embedding_stats', { profileId: profileId ?? null })
+}
+
+export function searchSemantic(query: string): Promise<SemanticResult> {
+  return invoke<SemanticResult>('search_semantic', { query })
+}
+
+export function rerankSemantic(searchId: string): Promise<SemanticRerankResult> {
+  return invoke<SemanticRerankResult>('rerank_semantic', { searchId })
+}
+
+export function clearSemanticSearch(searchId?: string | null): Promise<void> {
+  return invoke<void>('clear_semantic_search', { searchId: searchId ?? null })
+}
+
+export function saveRerankProfile(input: RerankProfileInput): Promise<SaveRerankProfileResult> {
+  return invoke<SaveRerankProfileResult>('save_rerank_profile', { input })
+}
+
+export function deleteRerankProfile(id: string): Promise<void> {
+  return invoke<void>('delete_rerank_profile', { id })
+}
+
+export function setRerankApiKey(profileId: string, key: string): Promise<ApiKeySaveResult> {
+  return invoke<ApiKeySaveResult>('set_rerank_api_key', { profileId, key })
+}
+
+export function clearRerankApiKey(profileId: string): Promise<void> {
+  return invoke<void>('clear_rerank_api_key', { profileId })
+}
+
+export function testRerankProfile(
+  input: RerankProfileInput,
+  apiKey?: string,
+): Promise<RerankTestResult> {
+  return invoke<RerankTestResult>('test_rerank_profile', { input, apiKey: apiKey ?? null })
+}
+
+export function saveEmbeddingTemplate(
+  id: string | null,
+  kind: string,
+  name: string,
+  templateJson: string,
+): Promise<SavedTemplate> {
+  return invoke<SavedTemplate>('save_embedding_template', { id, kind, name, templateJson })
+}
+
+export function deleteEmbeddingTemplate(id: string): Promise<void> {
+  return invoke<void>('delete_embedding_template', { id })
+}
+
+export async function onEmbeddingIndexChanged(
+  cb: (payload: EmbeddingIndexChanged) => void,
+): Promise<Unlisten> {
+  return listen<EmbeddingIndexChanged>('embedding-index-changed', (event) => cb(event.payload))
+}
+
+export function downloadEmbeddingModel(packId: string): Promise<void> {
+  return invoke<void>('download_embedding_model', { packId })
+}
+
+export function cancelEmbeddingModelDownload(): Promise<void> {
+  return invoke<void>('cancel_embedding_model_download')
+}
+
+export function removeEmbeddingModel(packId: string): Promise<void> {
+  return invoke<void>('remove_embedding_model', { packId })
+}
+
+export async function onEmbeddingModelProgress(
+  cb: (payload: EmbeddingModelProgress) => void,
+): Promise<Unlisten> {
+  return listen<EmbeddingModelProgress>('embedding-model-progress', (event) => cb(event.payload))
+}
+
+export async function onEmbeddingModelsChanged(cb: () => void): Promise<Unlisten> {
+  return listen('embedding-models-changed', () => cb())
+}
 
 export function cancelCacheJob(): Promise<boolean> {
   return invoke<boolean>('cancel_cache_job')

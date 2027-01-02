@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 
+use crate::embedding::EmbeddingJobTarget;
 use crate::error::AppError;
 
 /// 旧版把缓存设置整体存成一个 JSON 字符串；启动时会迁移为下面三个独立键。
@@ -136,9 +137,12 @@ impl Default for CacheSettings {
 #[serde(rename_all = "camelCase")]
 pub struct RunningJob {
     pub root_id: i64,
-    /// 维护模式：update / rebuild / scan-cache / clean
+    /// 维护模式：update / rebuild / scan-cache / clean / ocr / embed
     pub mode: String,
     pub phase: String,
+    /// 语义嵌入任务入队时绑定的不可变目标。
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<EmbeddingJobTarget>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -170,6 +174,11 @@ pub struct JobProgress {
 pub struct JobDone {
     pub root_id: i64,
     pub mode: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub target: Option<EmbeddingJobTarget>,
+    /// Update job incremental change manifest id (only for complete updates with changes).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub update_id: Option<String>,
     pub cancelled: bool,
     pub error: Option<AppError>,
     pub total: u64,

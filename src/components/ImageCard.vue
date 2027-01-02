@@ -175,6 +175,13 @@ async function onToggleFav(): Promise<void> {
     </template>
 
     <div v-if="usingOrig && loaded" class="card-badge orig">{{ t('imageCard.original') }}</div>
+    <div
+      v-if="item.score != null"
+      class="card-badge semantic-score"
+      :title="t('embedding.similarityTitle')"
+    >
+      {{ item.score.toFixed(2) }}
+    </div>
     <div class="card-badge right card-ext">{{ item.ext.toUpperCase() }}</div>
     <div v-if="ocrEnabled && item.matched" class="ocr-hit" :title="item.snippet || item.name">
       <span>{{ t(`ocr.match.${item.matched}`) }}</span>

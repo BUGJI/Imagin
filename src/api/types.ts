@@ -23,6 +23,8 @@ export interface RootInfo {
 export interface ImageItem {
   matched?: 'ocr' | 'filename' | 'both'
   snippet?: string | null
+  /** 语义搜索结果相似度（仅语义模式） */
+  score?: number | null
   /** 所属根目录 id（跨根目录搜索时结果可能来自不同根） */
   rootId: number
   rel: string
@@ -54,7 +56,8 @@ export interface TagInfo {
 
 /** 缓存维护模式：更新索引 / 重建缓存 / 扫描缓存 / 清理缓存 */
 export type OcrMode = 'ocr' | 'ocr-rebuild' | 'ocr-clear'
-export type CacheJobMode = 'update' | 'rebuild' | 'scan-cache' | 'clean' | OcrMode
+export type EmbedMode = 'embed' | 'embed-retry' | 'embed-rebuild' | 'embed-clear'
+export type CacheJobMode = 'update' | 'rebuild' | 'scan-cache' | 'clean' | OcrMode | EmbedMode
 
 export interface OcrModel {
   installed: boolean
@@ -80,6 +83,7 @@ export interface RunningJob {
   rootId: number
   mode: CacheJobMode
   phase: string
+  target?: EmbeddingJobTarget | null
 }
 
 export interface JobProgress {
@@ -105,6 +109,9 @@ export interface JobProgress {
 export interface JobDone {
   rootId: number
   mode: CacheJobMode
+  target?: EmbeddingJobTarget | null
+  /** 更新索引任务产生的增量变更清单 ID（仅完整更新且有变更时） */
+  updateId?: string | null
   cancelled: boolean
   error: BackendError | null
   total: number
@@ -140,4 +147,367 @@ export interface UpdateCheckResult {
   /** Release 页面链接；暂无 Release 时指向仓库 Releases 列表页 */
   releaseUrl: string
   publishedAt: string | null
+}
+
+// ---------- 语义搜图（嵌入配置 / 模板 / 自动授权） ----------
+
+export interface EmbeddingDefaults {
+  dim: number
+  queryInstruction: string
+  docInstruction: string
+  maxSide: number
+  format: 'jpeg' | 'png' | 'webp' | string
+  quality: number
+}
+
+export interface HeaderTemplate {
+  name: string
+  value: string
+}
+
+export interface EmbeddingRequestTemplate {
+  url: string
+  headers: HeaderTemplate[]
+  imageBody: string
+  textBody: string
+}
+
+export interface EmbeddingResponseTemplate {
+  embeddingPath: string
+}
+
+export interface EmbeddingTemplate {
+  schemaVersion: number
+  id: string
+  name: string
+  modalities: string[]
+  model: string
+  deploymentRevision: string
+  defaults: EmbeddingDefaults
+  request: EmbeddingRequestTemplate
+  response: EmbeddingResponseTemplate
+  docsUrl?: string | null
+  verifiedAt?: string | null
+}
+
+export interface RerankDefaults {
+  instruction: string
+  maxSide: number
+  format: string
+  quality: number
+}
+
+export interface RerankRequestTemplate {
+  url: string
+  headers: HeaderTemplate[]
+  body: string
+  documentTemplate: string
+}
+
+export interface RerankResponseTemplate {
+  listPath: string
+  scorePath: string
+  indexPath: string
+  order: 'index' | 'input' | string
+  scoreTransform: 'none' | 'sigmoid' | string
+}
+
+export interface RerankTemplate {
+  schemaVersion: number
+  id: string
+  name: string
+  model: string
+  deploymentRevision: string
+  defaults: RerankDefaults
+  request: RerankRequestTemplate
+  response: RerankResponseTemplate
+  docsUrl?: string | null
+  verifiedAt?: string | null
+}
+
+export interface EmbeddingPreset extends EmbeddingTemplate {
+  supportsImage: boolean
+  verified: boolean
+}
+
+export interface RerankPreset extends RerankTemplate {
+  verified: boolean
+}
+
+export interface RerankProfileConfig {
+  template: RerankTemplate
+  model: string
+  deploymentRevision: string
+  instruction: string
+  maxSide: number
+  format: string
+  quality: number
+}
+
+export interface RerankProfile {
+  id: string
+  name: string
+  revision: number
+  config: RerankProfileConfig
+  hasApiKey: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface RerankProfileInput {
+  id?: string | null
+  name: string
+  config: RerankProfileConfig
+}
+
+export interface SaveRerankProfileResult {
+  profile: RerankProfile
+  revisionChanged: boolean
+}
+
+export interface RerankTestResult {
+  count: number
+  origin: string
+  ms: number
+}
+
+export interface LocalPackFile {
+  name: string
+  url: string
+  size: number
+  sha256: string
+}
+
+export interface LocalLicense {
+  name: string
+  url: string
+}
+
+export interface LocalPreprocess {
+  version: number
+  shortestSide: number
+  cropSize: number
+  resize: 'shortest_side_then_center_crop' | 'direct' | string
+  mean: number[]
+  std: number[]
+  interpolation: 'bicubic' | 'bilinear' | 'nearest' | string
+}
+
+export interface LocalTokenizerSpec {
+  kind: string
+  vocab: string
+  maxTokens: number
+  lowercase: boolean
+  dtype: 'int64' | 'int32' | string
+}
+
+export interface LocalProjection {
+  file: string
+  inDim: number
+  outDim: number
+  biasFile?: string | null
+}
+
+export interface LocalVisionSpec {
+  file: string
+  input: string
+  output: string
+  pooling: 'none' | 'mean' | 'cls' | string
+  projection?: LocalProjection | null
+}
+
+export interface LocalTextSpec {
+  file: string
+  inputIds: string
+  attentionMask: string
+  tokenTypeIds?: string | null
+  output: string
+  pooling: 'none' | 'mean' | 'cls' | string
+  projection?: LocalProjection | null
+}
+
+export interface LocalPackManifest {
+  schemaVersion: number
+  id: string
+  version: string
+  displayName: string
+  dim: number
+  modalities: string[]
+  instructionAware: boolean
+  queryTemplate: string
+  preprocess: LocalPreprocess
+  tokenizer: LocalTokenizerSpec
+  vision: LocalVisionSpec
+  text: LocalTextSpec
+  files: LocalPackFile[]
+  license?: LocalLicense | null
+  docsUrl?: string | null
+  verifiedAt?: string | null
+}
+
+export interface LocalPackInfo extends LocalPackManifest {
+  installed: boolean
+  downloading: boolean
+  downloaded: number
+  total: number
+}
+
+export interface EmbeddingModelProgress {
+  packId: string
+  phase: string
+  fileIndex: number
+  fileCount: number
+  downloadedBytes: number
+  totalBytes: number
+  error?: string | null
+}
+
+export interface EmbeddingProfileConfig {
+  kind?: 'remote' | 'local' | string
+  source: 'preset' | 'custom' | 'local' | string
+  presetId?: string | null
+  template: EmbeddingTemplate
+  model: string
+  deploymentRevision: string
+  dim: number
+  queryInstruction: string
+  docInstruction: string
+  maxSide: number
+  format: string
+  quality: number
+  minSimilarity?: number | null
+  localPack?: LocalPackManifest | null
+}
+
+export interface EmbeddingProfile {
+  id: string
+  kind: 'remote' | 'local' | string
+  name: string
+  revision: number
+  imageKey: string
+  textKey: string
+  config: EmbeddingProfileConfig
+  hasApiKey: boolean
+  createdAt: number
+  updatedAt: number
+}
+
+export interface EmbeddingProfileInput {
+  id?: string | null
+  name: string
+  config: EmbeddingProfileConfig
+}
+
+export interface SaveProfileResult {
+  profile: EmbeddingProfile
+  imageKeyChanged: boolean
+  textKeyChanged: boolean
+  needsRebuild: boolean
+}
+
+export interface SavedTemplate {
+  id: string
+  kind: 'embedding' | 'rerank' | string
+  name: string
+  templateJson: string
+  createdAt: number
+  updatedAt: number
+}
+
+export type EmbeddingPurpose = 'query' | 'build' | 'auto-add' | 'rerank'
+
+export interface GrantInfo {
+  profileId: string
+  revision: number
+  purpose: EmbeddingPurpose
+  origin: string
+  rootScope: string
+  maxItems: number | null
+}
+
+export interface EmbeddingCatalog {
+  embeddingPresets: EmbeddingPreset[]
+  rerankPresets: RerankPreset[]
+  localPacks: LocalPackInfo[]
+  profiles: EmbeddingProfile[]
+  rerankProfiles: RerankProfile[]
+  savedTemplates: SavedTemplate[]
+  grants: GrantInfo[]
+}
+
+export interface ApiKeySaveResult {
+  persisted: boolean
+}
+
+export interface EmbeddingTestResult {
+  dim: number
+  origin: string
+  imageMs: number
+  textMs: number
+}
+
+export interface SpaceInfo {
+  imageKey: string
+  count: number
+  dim: number
+  codec: string
+}
+
+export interface RootEmbeddingStats {
+  rootId: number
+  scope: string
+  available: boolean
+  total: number
+  usable: number
+  pending: number
+  failed: number
+  refreshFailed: number
+  oldSpaces: SpaceInfo[]
+}
+
+export interface EmbeddingStats {
+  profileId: string | null
+  profileName: string | null
+  imageKey: string | null
+  dim: number | null
+  roots: RootEmbeddingStats[]
+}
+
+export interface EmbeddingJobTarget {
+  profileId?: string | null
+  revision?: number | null
+  imageKey: string
+  trigger?: 'manual' | 'auto' | string | null
+  updateId?: string | null
+}
+
+export interface EmbeddingIndexChanged {
+  rootId: number
+  imageKey: string
+  vectorGeneration: number
+}
+
+export interface SemanticCoverage {
+  total: number
+  usable: number
+  pending: number
+  failed: number
+  refreshFailed: number
+}
+
+export interface SemanticResult {
+  items: ImageItem[]
+  imageKey: string
+  searchId: string | null
+  profileName: string
+  coverage: SemanticCoverage
+  skippedRoots: number[]
+}
+
+export interface SemanticRerankResult {
+  searchId: string
+  items: ImageItem[]
+  rerankedCount: number
+  rerankProfileName: string
+  imageKey: string
 }

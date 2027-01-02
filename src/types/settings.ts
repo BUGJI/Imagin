@@ -117,6 +117,18 @@ export const SETTINGS = {
   ocrMinConfidence: { type: 'number', default: 50, min: 0, max: 100, precision: 0 },
   ocrThreads: { type: 'number', default: 2, min: 1, max: 4, precision: 0 },
 
+  // ---------- 语义搜图 ----------
+  embeddingEnabled: { type: 'bool', default: false },
+  embeddingProfileId: { type: 'string', default: '' },
+  embeddingAutoAfterUpdate: { type: 'bool', default: false },
+  rerankProfileId: { type: 'string', default: '' },
+  rerankMode: { type: 'enum', default: 'off', values: ['off', 'manual', 'auto'] },
+  embeddingMemoryMiB: { type: 'number', default: 512, min: 64, max: 4096, precision: 0 },
+  embeddingConcurrency: { type: 'number', default: 2, min: 1, max: 8, precision: 0 },
+  semanticTopK: { type: 'number', default: 60, min: 10, max: 200, precision: 0 },
+  rerankTopK: { type: 'number', default: 30, min: 5, max: 50, precision: 0 },
+  embeddingQueryCacheSize: { type: 'number', default: 128, min: 0, max: 512, precision: 0 },
+
   // ---------- 缓存（对应后端 CacheSettings 的 thumbWidth / thumbQuality / decodeMemoryBudgetMb） ----------
   thumbWidth: { type: 'number', default: 512, min: 64, max: 4096 },
   thumbQuality: { type: 'number', default: 80, min: 1, max: 100 },
@@ -209,6 +221,7 @@ export type SettingsSection =
   | 'shortcuts'
   | 'cache'
   | 'ocr'
+  | 'embedding'
   | 'favorites'
   | 'tags'
   | 'dev-options'

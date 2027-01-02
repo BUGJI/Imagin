@@ -114,6 +114,8 @@ pub fn run(
     let mut done = JobDone {
         root_id,
         mode: mode.as_str().into(),
+        target: None,
+        update_id: None,
         cancelled: false,
         error: None,
         total: 0,

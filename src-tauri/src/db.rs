@@ -74,6 +74,7 @@ impl AppDb {
                 PRIMARY KEY (tag_id, rel)
             );",
         )?;
+        crate::embedding::profile::ensure_schema(&conn)?;
         let db = Self {
             conn: Mutex::new(conn),
         };
@@ -109,7 +110,7 @@ impl AppDb {
         Ok(())
     }
 
-    fn lock(&self) -> MutexGuard<'_, Connection> {
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Connection> {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 

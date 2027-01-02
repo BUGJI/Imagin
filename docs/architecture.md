@@ -46,6 +46,41 @@ cargo test --manifest-path src-tauri/Cargo.toml --locked --lib benchmark_ocr_100
 cargo test --manifest-path src-tauri/Cargo.toml --locked --lib real_ocr_roundtrip -- --ignored --nocapture
 ```
 
+## 向量与语义搜索（M1）
+
+### 模块与数据
+
+- 后端模块位于 `src-tauri/src/embedding/`：`template`（占位符解析、单次替换、JSON/URL/请求头安全、响应路径提取）、`catalog`（`embedding_presets.json` 内置预设）、`profile`（配置档、配置版本、缓存键、授权、钥匙串）、`remote`（HTTP 客户端、超时、限流与错误分级）、`preprocess`（解码、EXIF 方向、透明合成白底、缩放与去元数据重编码）、`index`（`cache.db` 向量表与覆盖统计）、`vector_cache`（有界内存向量缓存与只读召回）、`job`（嵌入任务）和 `search`（查询与召回）。
+- 应用级数据库新增 `embedding_profiles`、`rerank_profiles`、`saved_templates` 与 `embedding_grants` 表。API Key 使用 `keyring` 存入系统钥匙串（服务名 `com.bugji.imagin`，账号 `embedding-profile.<id>`）；钥匙串不可用时仅保留进程内会话内存密钥并提示用户，不会写入数据库。
+- 每个根的 `cache.db` 仅在嵌入任务执行时创建/迁移 `embedding_vectors` 与 `embedding_attempts` 表及触发器。普通列表与搜索只读打开，缺表视为该根没有向量。向量默认以小端 f16 归一化存储，读取时校验长度、维度、有限值与非零范数，损坏记录跳过并等待任务重算。
+- 缓存键由配置快照推导：`pairId` 包含服务 origin、模型、部署修订号、图文配对版本、维度与输出约定；`image_key` / `text_key` 分别只包含对应侧请求结构、实际生效的指令和预处理/查询参数（占位符未使用时忽略该指令）。键中不包含密钥或渲染后的认证头。修改图片预处理只使图片空间失效，修改查询指令只使查询缓存失效。
+
+### 授权与任务
+
+- 授权按用途（`query` / `build` / `auto-add` / `rerank`）与配置版本、服务 origin、图库实例标识（根 ID + 路径哈希）分别存储。查询授权使用空图库标识；建库授权逐图库检查。上传相关配置变更递增 `revision` 并撤销旧授权；切换目标服务会清除旧 API Key。后端在任务入队目标中冻结配置 ID/版本/图片空间，发送与重试前再次核对配置版本、启用开关与授权。
+- 嵌入任务复用全局 `JobManager` 与单任务队列：`embed` 处理待建立与损坏修复项，跳过已记录失败项；`embed-retry` 只处理失败及刷新失败项；`embed-rebuild` 逐项覆盖并保留未完成项旧结果；`embed-clear` 仅需图片空间键，不要求启用语义功能、密钥或联网，缺库直接成功。清理最后一个空间时在同一事务内删除两张表与触发器；普通「清理缓存」额外清理没有对应 `files` 行的孤儿向量/尝试行。
+- 写入前在批事务内执行指纹条件 upsert，文件已变化/删除时跳过；成功与失败共用同一指纹检查，失败不覆盖已有可用向量。预处理后的图片先去 EXIF/GPS 并限制最长边与编码质量，默认单张上限 8 MiB。远端默认并发 2，暂时错误（网络、408、429、5xx）最多重试两次并遵守 `Retry-After`（等待超过 30 秒则暂停），认证/模板/维度/格式等永久错误终止任务；单图解码或格式错误记录失败后继续。取消后丢弃未提交批次，保留已提交结果。
+
+### 检索与降级
+
+- 语义搜索先只读统计覆盖率；没有任何可用向量时直接返回空结果与覆盖提示，不发送查询文本、不加载密钥。查询向量先查内存 LRU（`embeddingQueryCacheSize`），未命中时在确认查询授权后发送一次 `textBody` 请求（默认超时 15 秒，不自动重试），校验并 L2 归一化。
+- 向量缓存按 `(根 ID, image_key, 根代际, 维度)` 存整块解码后的 f32 向量，所有图库共享 `embeddingMemoryMiB` 预算并做 LRU 淘汰；估算超出预算或加载失败时按 `rel` 顺序只读流式扫描并用大小为 K 的堆维护前 K 名。排序为分数降序、根 ID 升序、`rel` 二进制升序；`minSimilarity = null` 不过滤，数值 0 会排除负分。
+- 命中后在同一次只读连接快照中用大小与纳秒修改时间回查 `files` 组装 `ImageItem`，已失效结果不发布。更新索引、清除空间或提交向量后使对应根的向量缓存失效；索引事件只刷新覆盖统计，不自动重发远端查询。语义模式仅在回车时提交非空查询，`*` / `?` 按普通文本处理；查询失败显示错误、重试与切换关键词入口，关键词搜索不受影响。
+### 本地 ONNX 模型包（M2）
+
+- 公共下载/校验逻辑抽取到 `src-tauri/src/model_pack.rs`，OCR 与本地嵌入共用：相对路径白名单、仅 HTTPS 固定来源、逐文件大小与 SHA-256 校验、暂存目录下载完成后原子重命名为 `<app_data_dir>/models/embedding/<pack-id>/<version>/`；单一下载任务，取消/失败清理暂存目录。OCR 保持原有状态轮询与错误码；本地嵌入通过 `embedding-model-progress`（约 100ms 节流）与 `embedding-models-changed` 事件通知前端。
+- 内置模型包清单位于 `embedding_presets.json` 的 `localPacks`，包含预处理（缩放/裁剪/均值方差/插值）、BERT WordPiece 词表分词配置、视觉/文本 ONNX 文件、输入输出张量名、池化与可选线性投影矩阵、许可证与文件大小/SHA-256。当前内置 Chinese-CLIP ViT-B/16 ONNX 候选包（`verifiedAt: null`，文件信息来自上游 `meta.json`，vocab SHA-256 已核对）。
+- `embedding/local/` 实现：`tokenizer.rs`（`bert-vocab`：小写、标点与 CJK 单字切分、WordPiece、`[CLS]/[SEP]` 截断填充与 attention mask）、`engine.rs`（`tract-onnx` 进程内加载视觉/文本编码器，按清单绑定输入输出名、池化与可选投影，L2 归一化并校验有限值/维度）、`mod.rs`（图片预处理张量、探针图、配置快照、下载管理与本地推理实例缓存）。
+- 本地配置档 `kind = "local"` 保存内置模型包快照，缓存键由模型包 id/版本/文件 SHA-256/维度、预处理参数、分词器与实际生效的查询指令推导；未使用的指令不改变缓存键或配置版本。保存时要求快照与内置清单完全一致，拒绝用户自带 ONNX。本地任务和搜索不需要远端授权或 API Key，但仍受 `embeddingEnabled`、配置版本、图片指纹与任务目标校验约束；本地推理实例在进程内互斥复用，卸载模型前清空缓存并拒绝正在使用该模型的任务。
+- 本地任务按 `embeddingConcurrency` 限制并发（最多 4），解码/预处理失败记为单图失败，模型加载或推理失败终止任务并保留已提交批次；搜索无可用向量时仍先返回覆盖提示，不加载模型。手动真实冒烟与基准需设置 `IMAGIN_EMBED_LOCAL_PACK_DIR` 指向已安装包目录后运行 ignored 测试 `real_local_pack_smoke` / `real_local_pack_benchmark`（例如 `cargo test --manifest-path src-tauri/Cargo.toml --lib real_local_pack_smoke -- --ignored --nocapture`）。
+### 精排与自动补图（M3）
+
+- 精排配置独立存储于 `rerank_profiles`（`RerankProfileConfig` 保存模板快照、模型/部署修订号、指令与图片重编码参数），API Key 使用钥匙串账号 `rerank-profile.<id>`；配置上传相关变更递增 `revision`、撤销旧授权并在 origin 变化时清除旧 Key。内置 `rerankPresets` 包含硅基流动 Qwen3-VL 图文精排候选模板（`verifiedAt: null`）。
+- `template.rs` 支持精排模板校验与渲染：`{query}` / `{instruction}` 文本 JSON 转义、`{documents}` 原始 JSON 拼接每个 `documentTemplate` 渲染结果，整体请求体限制 16 MiB；响应解析支持 `order: index`（下标必须覆盖 `0..n-1` 且不重复）与 `input`、`scorePath` 为空取元素本身、`scoreTransform: none/sigmoid`，解析失败统一 `rerankInvalidResponse`。
+- 语义搜索在召回后由 `EmbeddingRuntime` 保存约 5 分钟的短期搜索快照并返回不透明 `searchId`；新查询、切换模式/配置、撤销授权、索引/图库变化、超时或显式 `clear_semantic_search` 均释放快照。`rerank_semantic(searchId)` 只接受后端签发的当前快照：先验证候选涉及的全部图库的精排授权并按最小 `max_items` 与 `rerankTopK` 截断，再校验路径归属与文件指纹，重新解码/缩放/去元数据后构造请求；授权或版本变化、候选被替换、请求超限或请求失败时整批回退，前端保留召回顺序并显示非阻塞提示。成功时仅重排精排候选项（分数降序、同分保持召回顺序），其余召回项按原顺序保留在其后。
+- 精排模式 `off` / `manual` / `auto`：`off` 不显示入口也不发送；`manual` 由结果头部按钮触发；`auto` 仅对用户主动提交的查询自动发送一次，后端在发送前原子标记快照，缓存更新/重绘/失败均不自动重发。测试命令使用程序生成的探针图验证分数与下标覆盖，不读取用户图片。
+- 更新索引任务在扫描完整且新增/更新内容变化时生成增量清单（`update_manifests` 表，保留最近 16 个）并在 `JobDone.updateId` 返回。`updateId` 仅用于自动补图：前端在开启 `embeddingAutoAfterUpdate`、语义搜图启用、当前配置就绪且该图库已有可用向量时入队 `trigger=auto` 的 `embed` 任务；远端还要求该图库单独的 `auto-add` 授权，本地不要求授权。后端仅从清单中按指纹挑选待处理项，发送前复核目标、授权与清单；`auto` 任务拒绝 `embed-retry` / `embed-rebuild`，且图库没有可用向量时返回 `embeddingAutoAddUnavailable`，不会替代首次建立或整库重建。
+
 ## 图库加载与交互
 
 - 启动时只读取当前图库的收藏。跨库搜索先显示结果，按命中的根目录补齐星标，首次点星与进行中的查询共享请求。收藏列表与网格共享同一份浅层快照，更新时整体替换。

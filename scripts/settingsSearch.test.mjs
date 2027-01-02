@@ -117,7 +117,7 @@ test('导航和搜索共用同一份有序目录，每个页面只出现一次',
   assert.deepEqual(nav.map((group) => group.children.map((item) => item.key)), [
     ['theme', 'interface'],
     ['grid', 'card', 'lightbox', 'shortcuts'],
-    ['folders', 'favorites', 'tags', 'cache', 'ocr'],
+    ['folders', 'favorites', 'tags', 'cache', 'ocr', 'embedding'],
     ['dev-options', 'about'],
   ])
   assert.deepEqual(nav.flatMap((group) => group.children.map((item) => item.key)).sort(),

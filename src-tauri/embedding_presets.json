@@ -1,0 +1,135 @@
+{
+  "embeddingPresets": [
+    {
+      "schemaVersion": 1,
+      "id": "siliconflow-qwen3-vl-embedding-8b",
+      "name": "硅基流动 Qwen3-VL 图文嵌入",
+      "modalities": ["text", "image"],
+      "model": "Qwen/Qwen3-VL-Embedding-8B",
+      "deploymentRevision": "siliconflow-qwen3-vl-embedding-8b-2026-01",
+      "defaults": {
+        "dim": 2048,
+        "queryInstruction": "",
+        "docInstruction": "",
+        "maxSide": 768,
+        "format": "jpeg",
+        "quality": 85
+      },
+      "request": {
+        "url": "https://api.siliconflow.cn/v1/embeddings",
+        "headers": [
+          { "name": "Authorization", "value": "Bearer {api_key}" },
+          { "name": "Content-Type", "value": "application/json" }
+        ],
+        "imageBody": "{\"model\":\"{model}\",\"input\":{\"image\":\"{image_data_url}\"},\"dimensions\":{dimensions},\"encoding_format\":\"float\"}",
+        "textBody": "{\"model\":\"{model}\",\"input\":\"{text}\",\"dimensions\":{dimensions},\"encoding_format\":\"float\"}"
+      },
+      "response": {
+        "embeddingPath": "data[0].embedding"
+      },
+      "docsUrl": "https://docs.siliconflow.cn/cn/api-reference/embeddings/create-embeddings",
+      "verifiedAt": null
+    }
+  ],
+  "rerankPresets": [
+    {
+      "schemaVersion": 1,
+      "id": "siliconflow-qwen3-vl-reranker-8b",
+      "name": "硅基流动 Qwen3-VL 图文精排",
+      "model": "Qwen/Qwen3-VL-Reranker-8B",
+      "deploymentRevision": "siliconflow-qwen3-vl-reranker-8b-2026-01",
+      "defaults": {
+        "instruction": "Retrieve images relevant to the user's query.",
+        "maxSide": 512,
+        "format": "jpeg",
+        "quality": 80
+      },
+      "request": {
+        "url": "https://api.siliconflow.cn/v1/rerank",
+        "headers": [
+          { "name": "Authorization", "value": "Bearer {api_key}" },
+          { "name": "Content-Type", "value": "application/json" }
+        ],
+        "body": "{\"model\":\"{model}\",\"query\":{\"text\":\"{query}\"},\"documents\":[{documents}],\"instruction\":\"{instruction}\",\"return_documents\":false}",
+        "documentTemplate": "{\"image\":\"{image_data_url}\"}"
+      },
+      "response": {
+        "listPath": "results",
+        "scorePath": "relevance_score",
+        "indexPath": "index",
+        "order": "index",
+        "scoreTransform": "none"
+      },
+      "docsUrl": "https://docs.siliconflow.cn/cn/api-reference/rerank/create-rerank",
+      "verifiedAt": null
+    }
+  ],
+  "localPacks": [
+    {
+      "schemaVersion": 1,
+      "id": "chinese-clip-vit-b-16-onnx",
+      "version": "1.0.0",
+      "displayName": "Chinese-CLIP ViT-B/16 (ONNX)",
+      "dim": 512,
+      "modalities": ["text", "image"],
+      "instructionAware": false,
+      "queryTemplate": "",
+      "preprocess": {
+        "version": 1,
+        "shortestSide": 224,
+        "cropSize": 224,
+        "resize": "direct",
+        "mean": [0.48145466, 0.4578275, 0.40821073],
+        "std": [0.26862954, 0.26130258, 0.27577711],
+        "interpolation": "bicubic"
+      },
+      "tokenizer": {
+        "kind": "bert-vocab",
+        "vocab": "vocab.txt",
+        "maxTokens": 52,
+        "lowercase": true,
+        "dtype": "int64"
+      },
+      "vision": {
+        "file": "visual.onnx",
+        "input": "pixel_values",
+        "output": "embedding",
+        "pooling": "none"
+      },
+      "text": {
+        "file": "text.onnx",
+        "inputIds": "input_ids",
+        "attentionMask": "attention_mask",
+        "tokenTypeIds": "token_type_ids",
+        "output": "embedding",
+        "pooling": "none"
+      },
+      "files": [
+        {
+          "name": "visual.onnx",
+          "url": "https://huggingface.co/i-dj/chinese-clip-onnx/resolve/main/chinese-clip-vit-b-16/visual.onnx",
+          "size": 344958414,
+          "sha256": "411673a1bfcc3be93e88a1cff20efdbc00fbe4643151a49a9621dfc0d0fa3f5a"
+        },
+        {
+          "name": "text.onnx",
+          "url": "https://huggingface.co/i-dj/chinese-clip-onnx/resolve/main/chinese-clip-vit-b-16/text.onnx",
+          "size": 408498740,
+          "sha256": "9374b34d74a1a78a1c94d965ad1406a69993099787703e18e98e278f1e52b272"
+        },
+        {
+          "name": "vocab.txt",
+          "url": "https://huggingface.co/i-dj/chinese-clip-onnx/resolve/main/chinese-clip-vit-b-16/vocab.txt",
+          "size": 109540,
+          "sha256": "45bbac6b341c319adc98a532532882e91a9cefc0329aa57bac9ae761c27b291c"
+        }
+      ],
+      "license": {
+        "name": "MIT",
+        "url": "https://github.com/OFA-Sys/Chinese-CLIP/blob/master/LICENSE"
+      },
+      "docsUrl": "https://huggingface.co/i-dj/chinese-clip-onnx",
+      "verifiedAt": null
+    }
+  ]
+}

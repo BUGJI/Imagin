@@ -1,18 +1,17 @@
 //! One immutable, versioned pack. Installation is the atomic publication of a
 //! verified directory. No second database flag can get out of sync with it.
-use std::fmt::Write as _;
 use std::fs;
-use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-use std::time::Duration;
 
-use anyhow::{ensure, Result};
+#[cfg(test)]
+use anyhow::ensure;
+use anyhow::Result;
 use serde::Serialize;
-use sha2::{Digest, Sha256};
 
 use crate::error::AppError;
+use crate::model_pack::{self, PackFile};
 
 const DET: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/e6f4fa85f00e168c862bc462aebca69eef9b3d3d";
 const REC: &str = "https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_rec_onnx/resolve/ed152b8b495f84de93cda5709d768548a9127622";
@@ -56,26 +55,20 @@ const FILES: [FileSpec; 4] = [
     },
 ];
 
+fn pack_files() -> Vec<PackFile> {
+    FILES
+        .iter()
+        .map(|spec| PackFile {
+            name: format!("{}/{}", spec.dir, spec.name),
+            url: format!("{}/{}", spec.base, spec.name),
+            size: spec.size,
+            sha256: spec.sha.to_string(),
+        })
+        .collect()
+}
+
 pub fn verify(path: &Path) -> Result<()> {
-    for spec in &FILES {
-        let mut file = fs::File::open(path.join(spec.dir).join(spec.name))?;
-        ensure!(file.metadata()?.len() == spec.size, "{}", spec.name);
-        let mut hash = Sha256::new();
-        let mut buf = [0; 65536];
-        loop {
-            let len = file.read(&mut buf)?;
-            if len == 0 {
-                break;
-            }
-            hash.update(&buf[..len]);
-        }
-        let mut actual = String::with_capacity(64);
-        for byte in hash.finalize() {
-            write!(actual, "{byte:02x}")?;
-        }
-        ensure!(actual == spec.sha, "{}/{}", spec.dir, spec.name);
-    }
-    Ok(())
+    model_pack::verify_dir(path, &pack_files())
 }
 
 #[derive(Serialize)]
@@ -162,47 +155,28 @@ impl Models {
         })
     }
 
+    #[cfg(test)]
     fn check_cancel(&self) -> Result<()> {
         ensure!(!self.cancel.load(Ordering::Acquire), "cancelled");
         Ok(())
     }
 
     async fn fetch(&self) -> Result<()> {
-        let client = reqwest::Client::builder()
-            .https_only(true)
-            .connect_timeout(Duration::from_secs(15))
-            .read_timeout(Duration::from_secs(30))
-            .build()?;
-        if self.staging.exists() {
-            fs::remove_dir_all(&self.staging)?;
-        }
-        fs::create_dir_all(&self.staging)?;
-        for spec in &FILES {
-            self.check_cancel()?;
-            let parent = self.staging.join(spec.dir);
-            fs::create_dir_all(&parent)?;
-            let mut out = fs::File::create_new(parent.join(spec.name))?;
-            let mut response = client
-                .get(format!("{}/{}", spec.base, spec.name))
-                .send()
-                .await?
-                .error_for_status()?;
-            let mut size = 0;
-            while let Some(chunk) = response.chunk().await? {
-                self.check_cancel()?;
-                size += chunk.len() as u64;
-                ensure!(size <= spec.size, "{}", spec.name);
-                out.write_all(&chunk)?;
-                self.downloaded
-                    .fetch_add(chunk.len() as u64, Ordering::Relaxed);
-            }
-            ensure!(size == spec.size, "{}", spec.name);
-            out.sync_all()?;
-        }
-        verify(&self.staging)?;
-        self.check_cancel()?;
-        fs::rename(&self.staging, &self.dir)?;
-        Ok(())
+        let client = model_pack::build_client(true)?;
+        let files = pack_files();
+        let downloaded = &self.downloaded;
+        let progress = move |bytes: u64, _index: usize| {
+            downloaded.store(bytes, Ordering::Relaxed);
+        };
+        model_pack::install_pack(
+            &client,
+            &self.staging,
+            &self.dir,
+            &files,
+            &self.cancel,
+            &progress,
+        )
+        .await
     }
 }
 

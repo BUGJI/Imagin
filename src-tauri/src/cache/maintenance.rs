@@ -421,6 +421,8 @@ pub(super) fn run_scan_cache_job(
     Ok(JobDone {
         root_id,
         mode: mode.to_string(),
+        target: None,
+        update_id: None,
         cancelled,
         error: None,
         total,
@@ -477,11 +479,17 @@ pub(super) fn run_clean_job(
             emit_progress(s, total)
         })
         .map_err(|e| AppError::with_detail("cleanCacheFailed", e))?;
+    // Clean also removes orphan vector/attempt rows; missing embedding tables are a no-op.
+    if let Err(err) = crate::embedding::index::clean_orphans(&conn) {
+        return Err(AppError::with_detail("cleanCacheFailed", err));
+    }
     emit_progress(&stats, total);
 
     Ok(JobDone {
         root_id,
         mode: mode.to_string(),
+        target: None,
+        update_id: None,
         cancelled,
         error: None,
         total,

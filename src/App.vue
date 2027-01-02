@@ -31,6 +31,7 @@ import TitleBar from './components/TitleBar.vue'
 import Toolbar from './components/Toolbar.vue'
 import { addFolderFlow, addingFolder } from './stores/actions'
 import { removeRootAndCleanup } from './stores/coordinator'
+import { disposeEmbedding, initEmbedding, rerankMode, rerankReady } from './stores/embedding'
 import { disposeJob, enqueue, initJob, job } from './stores/job'
 import {
   activeRoot,
@@ -39,7 +40,10 @@ import {
   exitSpecialView,
   imageItems,
   library,
+  reloadCurrentView,
+  rerankCurrent,
   selectFolder,
+  setSearchMode,
 } from './stores/library'
 import { sidebarCollapsed } from './stores/preferences'
 import { recheckRootPath } from './stores/rootActions'
@@ -73,6 +77,21 @@ const dragActive = ref(false)
 const toolbarRef = ref<InstanceType<typeof Toolbar> | null>(null)
 const gridRef = ref<InstanceType<typeof ImageGrid> | null>(null)
 
+const semanticCoverage = computed(() => library.semanticCoverage)
+const semanticErrorText = computed(() =>
+  library.semanticError ? errorText(library.semanticError) : '',
+)
+const showSemanticBanner = computed(
+  () =>
+    !booting.value &&
+    !bootError.value &&
+    activeRoot.value !== null &&
+    library.searchMode === 'semantic' &&
+    library.query !== '' &&
+    imageItems.value.length > 0 &&
+    library.semanticCoverage !== null,
+)
+
 let disposed = false
 let unlistenDrag: (() => void) | null = null
 const pendingDropPaths: string[] = []
@@ -82,6 +101,11 @@ async function boot(): Promise<void> {
   bootError.value = ''
   try {
     await initJob()
+    if (!disposed) {
+      await initEmbedding().catch((err) => {
+        console.error('Failed to initialize embedding catalog', err)
+      })
+    }
     if (!disposed) await bootLibrary()
     if (!disposed && pendingDropPaths.length > 0) {
       handleDroppedPaths(pendingDropPaths.splice(0))
@@ -153,6 +177,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   disposed = true
   disposeJob()
+  disposeEmbedding()
   window.removeEventListener('keydown', onGlobalKeydown)
   unlistenDrag?.()
   unlistenDrag = null
@@ -175,6 +200,43 @@ watch(
     } else if (lightboxIndex.value >= length) {
       lightboxIndex.value = length - 1
     }
+  },
+)
+
+// Automatic rerank sends at most once per user-submitted semantic query. The
+// backend atomically marks the snapshot before sending; a failed rerank keeps
+// the recall order and is not retried automatically.
+watch(
+  () => [
+    library.searchMode,
+    library.query,
+    library.semanticQueried,
+    library.semanticSearchId,
+    library.semanticError,
+    library.semanticReranked,
+    library.semanticRerankLoading,
+    library.semanticRerankError,
+    imageItems.value.length,
+    rerankMode.value,
+    rerankReady.value,
+  ],
+  () => {
+    if (
+      library.searchMode !== 'semantic' ||
+      library.query === '' ||
+      !library.semanticQueried ||
+      library.semanticError ||
+      !library.semanticSearchId ||
+      imageItems.value.length === 0 ||
+      rerankMode.value !== 'auto' ||
+      !rerankReady.value ||
+      library.semanticReranked ||
+      library.semanticRerankLoading ||
+      library.semanticRerankError
+    ) {
+      return
+    }
+    void rerankCurrent()
   },
 )
 
@@ -264,7 +326,7 @@ function onClosePromptClose(remember: boolean): void {
           ref="toolbarRef"
           :sidebar-collapsed="sidebarCollapsed"
           @toggle-sidebar="sidebarCollapsed = !sidebarCollapsed"
-          @open-settings="openSettings()"
+          @open-settings="openSettings"
         />
 
         <section class="content">
@@ -293,13 +355,135 @@ function onClosePromptClose(remember: boolean): void {
           </div>
 
           <template v-else>
+            <div v-if="showSemanticBanner && semanticCoverage" class="semantic-banner">
+              <div class="semantic-banner-main">
+                <span>
+                  {{
+                    t('embedding.coverageBanner', {
+                      profile: library.semanticProfileName,
+                      usable: semanticCoverage.usable,
+                      total: semanticCoverage.total,
+                    })
+                  }}
+                </span>
+                <span v-if="library.semanticSkippedRoots.length" class="semantic-banner-warn">
+                  {{ t('embedding.skippedRoots', { count: library.semanticSkippedRoots.length }) }}
+                </span>
+                <span v-if="library.semanticStale" class="semantic-banner-warn">
+                  {{ t('embedding.staleHint') }}
+                </span>
+                <span v-if="library.semanticReranked" class="semantic-banner-warn">
+                  {{
+                    t('embedding.rerankedWith', {
+                      profile: library.semanticRerankProfileName,
+                      count: library.semanticRerankedCount,
+                    })
+                  }}
+                </span>
+                <span v-if="library.semanticRerankError" class="semantic-banner-warn">
+                  {{ t('embedding.rerankFailedHint', { reason: errorText(library.semanticRerankError) }) }}
+                </span>
+                <span v-if="rerankMode === 'auto' && library.semanticRerankLoading" class="settings-desc">
+                  {{ t('embedding.reranking') }}
+                </span>
+              </div>
+              <div class="semantic-banner-actions">
+                <el-button
+                  v-if="rerankMode === 'manual' && library.semanticSearchId"
+                  size="small"
+                  :loading="library.semanticRerankLoading"
+                  :disabled="!rerankReady || library.semanticRerankLoading || library.semanticStale"
+                  :title="rerankReady ? t('embedding.rerankCurrentHint') : t('embedding.rerankNotConfiguredHint')"
+                  @click="rerankCurrent()"
+                >
+                  {{ library.semanticReranked ? t('embedding.rerankAgain') : t('embedding.rerankCurrent') }}
+                </el-button>
+                <el-button
+                  v-if="library.semanticStale"
+                  size="small"
+                  type="primary"
+                  @click="reloadCurrentView()"
+                >
+                  {{ t('embedding.searchAgain') }}
+                </el-button>
+                <el-button
+                  v-if="semanticCoverage.pending > 0"
+                  size="small"
+                  @click="openSettings('embedding')"
+                >
+                  {{ t('embedding.continueBuildCount', { count: semanticCoverage.pending }) }}
+                </el-button>
+                <el-button
+                  v-if="semanticCoverage.failed > 0"
+                  size="small"
+                  @click="openSettings('embedding')"
+                >
+                  {{ t('embedding.retryFailedCount', { count: semanticCoverage.failed }) }}
+                </el-button>
+              </div>
+            </div>
+
             <div v-if="library.loadingImages && imageItems.length === 0" class="state-screen">
               <span class="spinner"></span>
               <p>{{ t('app.loadingImages') }}</p>
             </div>
 
             <div v-else-if="imageItems.length === 0" class="state-screen">
-              <template v-if="!activeRoot.available && !library.query">
+              <template v-if="library.searchMode === 'semantic' && library.query">
+                <template v-if="library.semanticError">
+                  <div class="state-icon">
+                    <ImageOff :size="34" />
+                  </div>
+                  <h3>{{ t('embedding.searchFailedTitle') }}</h3>
+                  <p>{{ semanticErrorText }}</p>
+                  <div class="state-actions">
+                    <el-button type="primary" @click="reloadCurrentView()">
+                      <RefreshCw :size="15" />
+                      <span>{{ t('common.retry') }}</span>
+                    </el-button>
+                    <el-button @click="setSearchMode('keyword')">
+                      {{ t('embedding.switchToKeyword') }}
+                    </el-button>
+                  </div>
+                </template>
+                <template v-else-if="library.semanticCoverage && library.semanticCoverage.usable === 0">
+                  <div class="state-icon">
+                    <ImageOff :size="34" />
+                  </div>
+                  <h3>{{ t('embedding.noVectorsTitle') }}</h3>
+                  <p>
+                    {{
+                      t('embedding.noVectorsDesc', {
+                        total: library.semanticCoverage.total,
+                        pending: library.semanticCoverage.pending,
+                      })
+                    }}
+                  </p>
+                  <el-button type="primary" @click="openSettings('embedding')">
+                    {{ t('embedding.openSettings') }}
+                  </el-button>
+                </template>
+                <template v-else>
+                  <div class="state-icon">
+                    <ImageOff :size="34" />
+                  </div>
+                  <h3>{{ t('embedding.noMatchTitle') }}</h3>
+                  <p>
+                    {{
+                      t('embedding.noMatchDesc', {
+                        query: library.query,
+                        usable: library.semanticCoverage?.usable ?? 0,
+                        total: library.semanticCoverage?.total ?? 0,
+                      })
+                    }}
+                  </p>
+                  <el-button @click="clearSearch">
+                    <X :size="15" />
+                    <span>{{ t('common.clearSearch') }}</span>
+                  </el-button>
+                </template>
+              </template>
+              <template v-else-if="!activeRoot.available && !library.query">
                 <div class="state-icon">
                   <FolderOpen :size="34" />
                 </div>

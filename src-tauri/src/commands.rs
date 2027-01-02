@@ -639,6 +639,7 @@ pub fn set_setting(state: State<'_, AppState>, key: String, value: String) -> Re
     let clears_window_state =
         key == crate::window_state::REMEMBER_WINDOW_STATE_KEY && value == "false";
     state.db.set_setting(&key, &value).map_err(db_error)?;
+    crate::embedding::on_setting_changed(&state, &key, &value);
     if clears_window_state {
         crate::window_state::clear_saved_state(&state.db);
     }
@@ -657,6 +658,9 @@ pub fn set_settings(
         .get(crate::window_state::REMEMBER_WINDOW_STATE_KEY)
         .is_some_and(|value| value == "false");
     state.db.set_settings(&settings).map_err(db_error)?;
+    for (key, value) in &settings {
+        crate::embedding::on_setting_changed(&state, key, value);
+    }
     if clears_window_state {
         crate::window_state::clear_saved_state(&state.db);
     }
@@ -669,15 +673,34 @@ pub fn start_cache_job(
     state: State<'_, AppState>,
     root_id: i64,
     mode: String,
+    target: Option<crate::embedding::EmbeddingJobTarget>,
 ) -> Result<(), AppError> {
     let mode = crate::cache::job::CacheJobMode::parse(&mode)?;
     let settings = state.cache_settings().map_err(db_error)?;
-    let start = || {
-        state
-            .jobs
-            .start(&app, root_id, || state.root_path(root_id), settings, mode)
-    };
     use crate::cache::job::CacheJobMode;
+    let is_embed = matches!(
+        mode,
+        CacheJobMode::Embed
+            | CacheJobMode::EmbedRetry
+            | CacheJobMode::EmbedRebuild
+            | CacheJobMode::EmbedClear
+    );
+    if is_embed && target.is_none() {
+        return Err(AppError::new("embeddingTargetChanged"));
+    }
+    if !is_embed && target.is_some() {
+        return Err(AppError::new("embeddingTargetChanged"));
+    }
+    let start = || {
+        state.jobs.start(
+            &app,
+            root_id,
+            || state.root_path(root_id),
+            settings,
+            mode,
+            target,
+        )
+    };
     if matches!(mode, CacheJobMode::Ocr | CacheJobMode::OcrRebuild) {
         use tauri::Manager;
         if !crate::ocr::enabled(&state) {

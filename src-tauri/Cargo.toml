@@ -57,6 +57,11 @@ sys-locale = "0.3"
 pure-onnx-ocr = "=0.3.2"
 unicode-normalization = "0.1"
 sha2 = "0.11"
+base64 = "0.22"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+tract-onnx = "0.23"
 
 [dev-dependencies]
 tempfile = "3"

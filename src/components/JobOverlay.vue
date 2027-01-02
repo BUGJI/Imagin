@@ -33,8 +33,12 @@ const rootName = computed(() => {
   return root ? rootDisplayName(root) : ''
 })
 
-const indeterminate = computed(() => phase.value === 'scan' || phase.value === 'refresh' ||
-  (phase.value === 'ocr' && !job.progress?.total))
+const indeterminate = computed(() =>
+  phase.value === 'scan' ||
+  phase.value === 'refresh' ||
+  (phase.value === 'ocr' && !job.progress?.total) ||
+  (phase.value === 'embed' && (!job.progress?.total || job.running?.mode === 'embed-clear')),
+)
 
 const statusText = computed(() => {
   if (!job.running) return ''
@@ -45,6 +49,12 @@ const statusText = computed(() => {
   if (phase.value === 'ocr') {
     if (job.running.mode === 'ocr-clear') return t('jobs.modes.ocr-clear')
     return p?.total ? t('ocr.progress', { processed: p.processed, total: p.total }) : t('ocr.preparing')
+  }
+  if (phase.value === 'embed') {
+    if (job.running.mode === 'embed-clear') return t('jobs.modes.embed-clear')
+    return p?.total
+      ? t('embedding.progress', { processed: p.processed, total: p.total })
+      : t('embedding.preparingJob')
   }
   if (phase.value === 'scan') {
     const errors = p?.scanErrors ? tp('jobOverlay.scanErrors', p.scanErrors) : ''
@@ -70,6 +80,12 @@ const detailText = computed(() => {
   if (p && phase.value === 'ocr') return t('ocr.details', {
     found: p.succeeded, empty: p.processed - p.succeeded - p.failed, failed: p.failed,
   })
+  if (p && phase.value === 'embed') {
+    const parts: string[] = []
+    if (p.succeeded > 0) parts.push(t('jobOverlay.succeeded', { count: p.succeeded }))
+    if (p.failed > 0) parts.push(t('jobOverlay.failed', { count: p.failed }))
+    return parts.join(' · ')
+  }
   if (phase.value !== 'thumb' || !p) return ''
   const parts: string[] = []
   if (p.succeeded > 0) parts.push(t('jobOverlay.succeeded', { count: p.succeeded }))
@@ -168,7 +184,13 @@ function onDialogKeydown(event: KeyboardEvent): void {
         </div>
 
         <div class="job-dialog-actions">
-          <el-button v-if="job.running?.mode !== 'ocr-clear'" type="danger" plain :loading="job.cancelling" @click="cancelJob">
+          <el-button
+            v-if="job.running?.mode !== 'ocr-clear' && job.running?.mode !== 'embed-clear'"
+            type="danger"
+            plain
+            :loading="job.cancelling"
+            @click="cancelJob"
+          >
             <Square v-if="!job.cancelling" :size="13" />
             <span>{{ job.cancelling ? t('jobOverlay.cancelling') : t('jobOverlay.cancelTask') }}</span>
           </el-button>
